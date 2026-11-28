@@ -264,7 +264,8 @@ struct DrawingReader {
                                 hints: String,
                                 progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         await progress("写真を準備中…")
-        let prepared = ImagePreprocessor.prepare(images, grid: settings.tileMode.grid)
+        // v4.2: 紙の部分だけを切り出して「全体+2×2」で送る(速く・安く・文字が大きく写る)
+        let prepared = ImagePreprocessor.prepareSimple(images)
         guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
         var rec = base
         rec.readKind = kind.rawValue
@@ -282,19 +283,38 @@ struct DrawingReader {
                                        partHint: "", onProgress: onProgress)
         var part = Self.simplePart(out, kind: kind)
         var f = Self.parseFlat(out)
-        // 形が作れなかったときだけ、理由を添えて1回読み直す
-        if let reason = Self.shapeProblem(f, part: part, settings: settings) {
-            await progress("形を作れなかったので、もう一度読み取り中…")
-            if let again = try? await simpleCall(kind: kind, images: prepared, hints: h,
-                                                 retryNote: "前回の回答では形を作れませんでした(理由: \(reason))。outline か faces を必ず書いてください。",
+        // v4.2: 形が作れない、または検算(穴の数・曲げ線の位置・断面の合計)が合わないときだけ、
+        //  理由を添えて1回だけ読み直す。良くなった方を使う
+        var shape = Self.shapeProblem(f, part: part, settings: settings)
+        var problems = Self.simpleCheck(out, f, kind: kind)
+        if shape != nil || !problems.isEmpty {
+            let reason = ([shape].compactMap { $0 } + problems).joined(separator: " / ")
+            await progress("検算が合わないので、もう一度読み取り中…")
+            var note = "前回の回答は検算が合いませんでした(\(reason))。"
+            note += kind == .bent
+                ? "手順1〜3をやり直し、section・bends・outline・holes・hole_callouts が互いに合うようにしてください。"
+                : "図面の寸法と穴の指示を見直し、outline・holes・hole_callouts が合うようにしてください。"
+            if shape != nil { note += "outline か faces を必ず書いてください。" }
+            if let again = try? await simpleCall(kind: kind, images: prepared, hints: h, retryNote: note,
                                                  previous: nil, partHint: "", onProgress: onProgress) {
                 let f2 = Self.parseFlat(again)
-                if Self.shapeProblem(f2, part: part, settings: settings) == nil {
+                let part2 = Self.simplePart(again, kind: kind)
+                let shape2 = Self.shapeProblem(f2, part: part2, settings: settings)
+                let problems2 = Self.simpleCheck(again, f2, kind: kind)
+                let score1 = (shape == nil ? 0 : 100) + problems.count
+                let score2 = (shape2 == nil ? 0 : 100) + problems2.count
+                if score2 < score1 {
                     out = again
                     f = f2
-                    part = Self.simplePart(again, kind: kind)
+                    part = part2
+                    shape = shape2
+                    problems = problems2
                 }
             }
+        }
+        // それでも合わない所は「要確認」に出す(作業者が見比べ画面で確かめる)
+        if !problems.isEmpty {
+            f.uncertain = problems.map { "検算が合いません: " + $0 } + f.uncertain
         }
         Self.normalizePhotos(&f, images: prepared)
         f.rawJSON = J.pretty(out)
@@ -334,7 +354,8 @@ struct DrawingReader {
         content.append(["type": "text", "text": text])
         let system = Prompts.simpleSystem(kind: kind, tapTable: settings.tapDrills)
         let schema = Prompts.simpleSchema(kind: kind)
-        let budget = kind == .flat ? 3000 : 6000
+        // v4.2: 曲げ板は断面→面→展開の手順を踏むので、考える量を少し増やす
+        let budget = kind == .flat ? 3000 : 8000
         func call(_ c: ClaudeClient, _ maxTokens: Int) async throws -> [String: Any] {
             try await c.callTool(system: system, content: content, toolName: "report_flat_pattern",
                                  toolDescription: "板1枚の形と表題欄を報告する",
@@ -350,6 +371,70 @@ struct DrawingReader {
         } catch ClaudeError.noToolResult(_) {
             return try await call(simpleFallback, 16000)
         }
+    }
+
+    /// v4.2: 平板・曲げ板の答えの検算。合わない所の説明を返す(合っていれば空)
+    ///  1) 穴の数 = 図面の穴の指示(2-M6 など)の数の合計
+    ///  2) 曲げ板(外寸並べ): 曲げ線の位置 = 断面の外寸の積み上げ、外形の長さ = 断面の合計、
+    ///     曲げ線の上に外形の頂点が2つ以上(面がつながっている)
+    static func simpleCheck(_ o: [String: Any], _ f: FlatPattern, kind: ReadKind) -> [String] {
+        var probs: [String] = []
+        let callouts = J.strs(o["hole_callouts"])
+        if !callouts.isEmpty {
+            var expected = 0
+            for c in callouts { expected += calloutCount(c) }
+            var actual = f.holes.count
+            if let fm = f.faces { actual += fm.features.filter { $0.kind == "hole" }.count }
+            if expected != actual {
+                probs.append("穴の数(指示 \(callouts.joined(separator: "、")) で\(expected)個 / 答えは\(actual)個)")
+            }
+        }
+        guard kind == .bent, f.developedBy == .outerDims else { return probs }
+        let sec: [Double] = J.arr(o["section"]).compactMap { J.num($0["outer_length"]) }
+        let bends = f.bends
+        if sec.count >= 2 && bends.isEmpty {
+            probs.append("断面は\(sec.count)面なのに曲げ線がありません")
+            return probs
+        }
+        let allY = bends.allSatisfy { $0.axis == .y }
+        let allX = bends.allSatisfy { $0.axis == .x }
+        if sec.count >= 2, !bends.isEmpty, allY || allX {
+            var cum: [Double] = []
+            var acc = 0.0
+            for v in sec.dropLast() { acc += v; cum.append(acc) }
+            let pos = bends.map { $0.position }.sorted()
+            if pos.count != cum.count {
+                probs.append("曲げ線の数(\(pos.count)本)と断面の折れ(\(cum.count)か所)")
+            } else {
+                for (p, c) in zip(pos, cum) where abs(p - c) > 0.6 {
+                    probs.append("曲げ線の位置 \(Fmt.num(p)) / 断面の外寸の積み上げ \(Fmt.num(c))")
+                }
+            }
+            let bb = Geometry.outlineBBox(f.outline)
+            let span = allY ? bb.h : bb.w
+            let total = sec.reduce(0, +)
+            if abs(span - total) > 0.6 {
+                probs.append("外形の長さ \(Fmt.num(span)) / 断面の外寸の合計 \(Fmt.num(total))")
+            }
+        }
+        for b in bends {
+            let n = f.outline.filter { abs((b.axis == .y ? $0.y : $0.x) - b.position) < 0.05 }.count
+            if n < 2 { probs.append("曲げ線 \(Fmt.num(b.position)) の両端に外形の頂点がありません") }
+        }
+        return probs
+    }
+
+    /// "2-M6" → 2、"4×φ5.5" → 4、"φ8" → 1
+    static func calloutCount(_ s: String) -> Int {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        var digits = ""
+        for ch in t {
+            if ch.isASCII && ch.isNumber { digits.append(ch) } else { break }
+        }
+        guard let n = Int(digits), n > 0 else { return 1 }
+        let rest = t.dropFirst(digits.count).trimmingCharacters(in: .whitespaces)
+        if let first = rest.first, "-−‐ー×xX*".contains(first) { return n }
+        return 1
     }
 
     /// 平板・曲げ板の答えから部品を作る(形はあとで入れる)
@@ -756,7 +841,11 @@ extension DrawingReader {
     /// v2.9: ピクセル → 写真の幅・高さに対する割合(0〜1)。おかしな値は捨てる
     static func normalizePhotos(_ f: inout FlatPattern, images: [PreparedImage]) {
         var sizes: [Int: CGSize] = [:]
-        for im in images { if let sz = im.fullSize { sizes[im.photoNo] = sz } }
+        var crops: [Int: CGRect] = [:]
+        for im in images {
+            if let sz = im.fullSize { sizes[im.photoNo] = sz }
+            if im.fullSize != nil, let c = im.crop { crops[im.photoNo] = c }
+        }
         func fix(_ h: inout Hole) {
             defer {
                 if h.photoX == nil || h.photoY == nil { h.photoNo = nil; h.photoX = nil; h.photoY = nil }
@@ -764,9 +853,14 @@ extension DrawingReader {
             guard let no = h.photoNo, let x = h.photoX, let y = h.photoY,
                   let sz = sizes[no], sz.width > 0, sz.height > 0 else { h.photoX = nil; return }
             // すでに割合(0〜1)で返ってきた場合はそのまま
-            let u = (x <= 1 && y <= 1) ? x : x / Double(sz.width)
-            let v = (x <= 1 && y <= 1) ? y : y / Double(sz.height)
+            var u = (x <= 1 && y <= 1) ? x : x / Double(sz.width)
+            var v = (x <= 1 && y <= 1) ? y : y / Double(sz.height)
             if u < 0 || u > 1 || v < 0 || v > 1 { h.photoX = nil; return }
+            // v4.2: 紙の部分を切り出して送った写真は、元の写真の割合に戻す
+            if let c = crops[no] {
+                u = Double(c.minX) + u * Double(c.width)
+                v = Double(c.minY) + v * Double(c.height)
+            }
             h.photoX = u
             h.photoY = v
         }

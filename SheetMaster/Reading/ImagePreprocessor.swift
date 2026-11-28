@@ -12,6 +12,8 @@ struct PreparedImage {
     /// v2.9: 何枚目の写真か(1〜)。「全体」画像だけ fullSize(ピクセル)を持つ
     var photoNo: Int = 0
     var fullSize: CGSize? = nil
+    /// v4.2: 「全体」画像が写真の一部(紙の部分)を切り出したものなら、その範囲(写真の幅・高さに対する割合)
+    var crop: CGRect? = nil
 }
 
 enum ImagePreprocessor {
@@ -43,6 +45,89 @@ enum ImagePreprocessor {
             }
         }
         return out
+    }
+
+    /// v4.2: 平板・曲げ板用。写真から紙の部分だけを切り出し、「全体 + 2×2拡大」の5枚にする。
+    ///  机・床などの余白を送らないので、同じ画像サイズでも図面の文字が大きく写り、枚数も少なくて済む(速く・安く)
+    static func prepareSimple(_ images: [UIImage]) -> [PreparedImage] {
+        var out: [PreparedImage] = []
+        let grid = images.count > 3 ? 1 : 2   // 写真が多いときは全体だけ(1リクエスト20枚まで)
+        for (pi, raw) in images.enumerated() {
+            let img0 = normalized(raw)
+            let photoNo = pi + 1
+            var img = img0
+            var cropRect: CGRect? = nil
+            if let r = paperRect(img0), let cg = img0.cgImage {
+                let W = CGFloat(cg.width), H = CGFloat(cg.height)
+                let px = CGRect(x: r.minX * W, y: r.minY * H, width: r.width * W, height: r.height * H).integral
+                if let c = cg.cropping(to: px) {
+                    img = UIImage(cgImage: c)
+                    cropRect = CGRect(x: px.minX / W, y: px.minY / H, width: px.width / W, height: px.height / H)
+                }
+            }
+            let fullImg = resized(img, maxEdge: maxEdge)
+            if let full = jpeg(fullImg, quality: 0.85) {
+                let pw = Int((fullImg.size.width * fullImg.scale).rounded())
+                let ph = Int((fullImg.size.height * fullImg.scale).rounded())
+                var p = PreparedImage(label: "写真\(photoNo)・全体(幅\(pw)×高さ\(ph)ピクセル)", jpeg: full,
+                                      photoNo: photoNo, fullSize: CGSize(width: pw, height: ph))
+                p.crop = cropRect
+                out.append(p)
+            }
+            if grid < 2 { continue }
+            let enhanced = enhance(img) ?? img
+            for t in tiles(enhanced, grid: grid) {
+                if let d = jpeg(resized(t.image, maxEdge: maxEdge), quality: 0.85) {
+                    out.append(PreparedImage(label: "写真\(photoNo)・拡大\(t.name)", jpeg: d, photoNo: photoNo))
+                }
+            }
+        }
+        return out
+    }
+
+    /// v4.2: 写真の中の紙(明るい部分)の範囲を、写真の幅・高さに対する割合で返す。
+    ///  見つからない・ほぼ写真いっぱいのときは nil(切り出さない)
+    static func paperRect(_ img: UIImage) -> CGRect? {
+        guard let cg = img.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+        let W = 160
+        let H = max(1, Int((Double(cg.height) / Double(cg.width) * Double(W)).rounded()))
+        var px = [UInt8](repeating: 0, count: W * H)
+        let drawn: Bool = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let c = CGContext(data: buf.baseAddress, width: W, height: H, bitsPerComponent: 8,
+                                    bytesPerRow: W, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.interpolationQuality = .low
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: W, height: H))
+            return true
+        }
+        guard drawn else { return nil }
+        let sorted = px.sorted()
+        let bright = Double(sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.9))])
+        guard bright > 80 else { return nil }
+        let th = UInt8(max(0, min(255, bright * 0.75)))
+        var rowOK: [Int] = []
+        for y in 0..<H {
+            var n = 0
+            for x in 0..<W where px[y * W + x] >= th { n += 1 }
+            if Double(n) >= Double(W) * 0.35 { rowOK.append(y) }
+        }
+        var colOK: [Int] = []
+        for x in 0..<W {
+            var n = 0
+            for y in 0..<H where px[y * W + x] >= th { n += 1 }
+            if Double(n) >= Double(H) * 0.35 { colOK.append(x) }
+        }
+        guard let y0 = rowOK.first, let y1 = rowOK.last, let x0 = colOK.first, let x1 = colOK.last,
+              y1 > y0, x1 > x0 else { return nil }
+        let m = 0.03
+        let minX = max(0, Double(x0) / Double(W) - m)
+        let minY = max(0, Double(y0) / Double(H) - m)
+        let maxX = min(1, Double(x1 + 1) / Double(W) + m)
+        let maxY = min(1, Double(y1 + 1) / Double(H) + m)
+        let area = (maxX - minX) * (maxY - minY)
+        // 小さすぎる(紙を見失った)・ほぼ全体(切る意味が無い)ときは切り出さない
+        if area < 0.2 || area > 0.95 { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
     }
 
     /// 向きを正す(EXIFの回転を反映)

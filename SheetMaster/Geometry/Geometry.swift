@@ -132,7 +132,9 @@ enum Geometry {
             let a = f.outline[i], b = f.outline[(i + 1) % f.outline.count]
             if a.arcToNext != nil || (abs(a.x - b.x) > 0.01 && abs(a.y - b.y) > 0.01) { hasCurveOrSlant = true; break }
         }
-        if f.developedBy == .outerDims && !f.bends.isEmpty && !hasCurveOrSlant {
+        // v4.2: L字・Z字・コの字など一方向だけの曲げは外寸並べが正しい方式なので知らせない(縦横両方に曲げがある箱形だけ)
+        let bothAxes = f.bends.contains { $0.axis == .x } && f.bends.contains { $0.axis == .y }
+        if f.developedBy == .outerDims && bothAxes && !hasCurveOrSlant {
             out.warnings.append("旧方式(外寸並べ)の展開です。箱形の角の寸法がずれることがあります。「指示して読み直す」で新方式になります")
         }
 

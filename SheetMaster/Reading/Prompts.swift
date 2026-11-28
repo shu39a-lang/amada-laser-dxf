@@ -488,17 +488,45 @@ extension Prompts {
 """
         case .bent:
             s += """
-【曲げ板(1枚の板を曲げた部品)】
-- まず断面が見える図(上面図・側面図)で、板の断面が何回折れているかを数え、bends_count に入れる。全体の奥行・高さの寸法(外から外)を、1つの面と取り違えない。
+【曲げ板(1枚の板を曲げた部品)— v4.2 読み方の手順(この順に必ず行う)】
+手順1 ビューの役割を決める
+- 断面図: 板が細い二重線(板厚の幅)で、折れ線のように見える図(側面図・上面図のどれか)。曲げの回数と各面の長さはこの図で読む。
+- 各面の正面図: その面が平らに(実形で)見える図。面の幅・形(台形・細いタブ・R・C)と穴の位置はこの図で読む。
+  1つの面が正面図、別の面が上面図に実形で描かれていることがよくある。斜めの線は「その面が台形・斜めカット」の意味のことが多い。
 - 図面に、この板とは別の板(リブ・補強板・ふた)が描かれていても、それは出さない。questions に「別部品のリブあり」などと書く。
-- 長方形の面が曲げでつながる部品(L字・コの字・Z字・ハット・箱)は developed_by="faces":
+
+手順2 断面を section に書く(曲げの順に、端の面から)
+- section の各行 = 断面の直線部(面)1つ。outer_length = その面の「外寸」= 両端の曲げの外側の面までの長さ。端の面は自由端まで。
+- 外寸の取り方(重要):
+  ・L字・コの字・ハット: 図面の外から外の寸法がそのまま外寸。内側から測った寸法は 板厚を足す。
+  ・Z字(クランク・段曲げ)は、2つの曲げで外側の面が反対になる。全高などの寸法が反対側の面まで測られていたら、板厚を足し引きして直す。
+    例) 全高100、上の脚の上端〜中段の下面が40、板厚2、段の外から外30 のZ曲げ:
+        上の脚 = 40(曲げ1の外側は中段の下面)、中段 = 30、下の脚 = 100 − (40 − 2) = 62(曲げ2の外側は中段の上面)。合計132。
+  ・how に、その外寸をどう出したか(足し引きの式)を短く書く。
+- 曲げ角度が90°でない所は angle_deg に書く。bends_count = section の行数 − 1。
+
+手順3 展開の座標を書く(1方向に曲げる部品は developed_by="outer_dims"。L字・Z字・コの字・ハット・クランク・台形の面・細いタブがある部品は全部これ)
+- section の1行目の面を一番下(Y=0〜)に置き、外寸を下から積み上げる。曲げ線は横の線(axis="y")。
+  bends の position = 外寸の積み上げ(1本目 = section[0]、2本目 = section[0]+section[1] …)。控除はアプリが引くので引かない。
+- X(横)は、各面の正面図で見た幅と形をそのまま置く。左右の向きは「図面に描かれた正面図のとおり」(みがき面・裏表で左右を入れ替えない。勝手違いはアプリで作る)。
+- 面ごとに幅が違ってよい(例: 上の脚120幅、下の脚は右寄せの30幅のタブ、中段は120→30に細くなる台形)。外形 outline はそれらを1本につないだ多角形。
+- 曲げ線の上には、その曲げ線の両端(板の左右の端)の頂点を必ず置く(Y=position の頂点が2つ以上)。
+- 穴は、その面の正面図で測った位置を、この展開の座標に置く(その面の下端Yの位置 + 面の中での高さ)。面の上端から測った寸法は、面の上端のY − 寸法。
+- 面の角のR・Cはその頂点に corner_type を付ける。
+例) 上のZ曲げで、下の脚が右寄せ30幅(φ9が2個、タブ左端から15、下から15と40、下の角2-R4)、中段は台形(上の脚の側は120幅、下の脚の側は30幅、左端は上の脚から8の所まで直線)、上の脚120幅(M5が2個、左から15、上から8と28):
+ section: [{name:"下の脚", outer_length:62}, {name:"中段", outer_length:30}, {name:"上の脚", outer_length:40}]
+ outline: (90,0,R4)(120,0,R4)(120,62)(120,92)(120,132)(0,132)(0,92)(0,84)(90,62)
+ bends: {axis:"y", position:62}, {axis:"y", position:92}
+ holes: φ9 (105,15)(105,40)、M5の下穴 (15,124)(15,104)
+- 基準面の2つ以上の辺(上下と左右の両方)にフランジが付く箱形・トレーだけ developed_by="faces":
   ・基準面(base): 一番大きい面か穴の多い面を選び、外側(みがき面・見える面)を手前にした向きで width・height を外寸で書く。左下が原点。
   ・flanges: 基準面の辺から曲がる面。edge は bottom/top/left/right。その先でさらに曲がる面は parent=そのフランジのid、edge="free"。
     length=曲げの外側の面から先端までの外寸(内側から測った寸法なら、その数字のまま length_ref="inner")。direction は外側を手前にして奥へ="down"、手前へ="up"。angle_deg は曲げ角度。
     フランジが辺の一部だけなら start / end(下辺・上辺ならX、左辺・右辺ならY)。全長なら null。
   ・holes: face に "base" かフランジのid。base は a=X, d=Y(基準面の左下から)。フランジは a=辺に沿った位置(基準面と同じ座標)、d=そのフランジの先端からの距離。丸穴は dia。
   ・控除・展開長・角の逃げはアプリが計算する。outline・holes・bends は空の配列にする。
-- faces で表せない形(斜めの辺・円弧の端がある基準面の一部の辺だけ曲げる等)だけ developed_by="outer_dims": 外寸を曲げ線をはさんで並べた座標で outline と holes を書き、bends(axis, position=曲げ線の位置, angle_deg, 一部だけなら start/end)を書く。控除は引かない。
+  ・faces でも section は書く(基準面から一方向の断面)。
+- 曲げ線の一部の範囲だけに曲げがあるときは bends に start / end を入れる。
 - 図面に手書きの控除(例:「−0.8」)があれば、その曲げの deduction に1回分の値を入れる。無ければ省く。
 
 """
@@ -506,9 +534,11 @@ extension Prompts {
             break
         }
         s += """
-【検算(必須)】
+【検算(必須。アプリも同じ検算をして、合わなければ読み直しになる)】
+- hole_callouts: 図面の穴の指示を、書かれたとおりに1つずつ並べる(例: "2-M6", "2-φ11", "4-φ5.5", "φ8")。同じ穴の指示を2回書かない。アプリは「先頭の数の合計 = 穴の数」を確かめる。
 - 寸法の連鎖を足し算で確かめ、合わなければ analysis と uncertain に書く。
-- key_dimensions に全体の横(axis="x")と縦(axis="y")を外寸で入れる(曲げ板は外寸を並べた合計)。
+- key_dimensions に全体の横(axis="x")と縦(axis="y")を外寸で入れる(曲げ板は外寸を並べた合計 = section の合計)。
+- 返す前に、自分の outline を頭の中で描き、図面の正面図と形(どこが広く・どこが細いか、穴がどちら側か)が同じかを確かめる。
 - 図面に寸法が無く推定した頂点・穴には check に理由を書く(図面どおりの所には付けない)。
 
 【写真上の位置(見比べ用・必須)】
@@ -542,7 +572,31 @@ report_flat_pattern ツールで1回だけ返す。analysis は300字以内、un
         props["bends_count"] = num
         props["notes"] = ["type": "array", "items": str]
         props["questions"] = ["type": "array", "items": str]
+        // v4.2: 検算用。穴の指示(2-M6 など)と、曲げ板の断面(面ごとの外寸)
+        let callouts: [String: Any] = ["type": "array", "items": str,
+                                       "description": "図面の穴の指示を書かれたとおりに(例: 2-M6, 2-φ11)"]
+        props["hole_callouts"] = callouts
+        if kind != .flat {
+            let secItem: [String: Any] = [
+                "type": "object",
+                "properties": [
+                    "name": str,
+                    "outer_length": ["type": "number"] as [String: Any],
+                    "how": str
+                ] as [String: Any],
+                "required": ["name", "outer_length"]
+            ]
+            let section: [String: Any] = ["type": "array", "items": secItem,
+                                          "description": "断面の各面の外寸(曲げの順に端から)"]
+            props["section"] = section
+        }
         o["properties"] = props
+        // v4.2: 検算の項目を必ず書かせる
+        if var req = o["required"] as? [String] {
+            req.append("hole_callouts")
+            if kind != .flat { req.append("section") }
+            o["required"] = req
+        }
         guard let out = try? JSONSerialization.data(withJSONObject: o),
               let s = String(data: out, encoding: .utf8) else { return flatSchema }
         return s
