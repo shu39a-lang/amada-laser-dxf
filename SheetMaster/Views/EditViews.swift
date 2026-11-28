@@ -45,6 +45,13 @@ struct PartEditSheet: View {
                         Stepper("数量 \(part.quantity)枚", value: binding.quantity, in: 1...999)
                         Toggle("勝手違い(左右反転)も作る", isOn: binding.mirrorPair)
                     }
+                    // v4.0: 取り込んだDXFは形を直せない(材質・板厚・数量だけ)
+                    if part.importedDXF != nil {
+                        Section {
+                            Text("パソコンで作ったDXFを取り込んだ部品です。形・穴はDXFのまま使います。ここでは材質・板厚・数量だけを直せます。形を変えるときは、パソコンで直したDXFを取り込み直してください。")
+                                .font(.footnote)
+                        }
+                    } else {
                     if flat.wrappedValue.developedBy == .faces, flat.wrappedValue.faces != nil {
                         FacesEditor(faces: Binding<FaceModel>(
                             get: { flat.wrappedValue.faces ?? FaceModel() },
@@ -115,6 +122,7 @@ struct PartEditSheet: View {
                         Text("外形が大きく違うときは、ここを直すより「指示して読み直す」の方が簡単です。")
                     }
                     }
+                    }   // v4.0: 取り込んだDXFの部品でなければ(ここまで)
                     Section {
                         Picker("区分", selection: binding.process) {
                             ForEach(PartProcess.allCases) { Text($0.label).tag($0) }

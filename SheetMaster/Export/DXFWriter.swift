@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 /// AutoCAD R12 形式(AC1009)のASCII DXF。LINE / ARC / CIRCLE だけを使う(古いCAM・アマダ系ソフトでも読める形)
 enum DXFWriter {
@@ -163,7 +164,9 @@ enum Exporter {
         var files: [ExportedFile] = []
         var skipped: [String] = []
         for it in items where it.part.include {
-            let variants: [(Bool, String)] = it.part.mirrorPair ? [(false, ""), (true, "_MIRROR")] : [(false, "")]
+            // v4.0: 取り込んだDXFは、そのファイルをそのまま送る(勝手違いは作らない)
+            let imported = it.part.importedDXF
+            let variants: [(Bool, String)] = (it.part.mirrorPair && imported == nil) ? [(false, ""), (true, "_MIRROR")] : [(false, "")]
             for (mir, suffix) in variants {
                 let built = Geometry.build(part: it.part, settings: settings, mirrored: mir)
                 if !built.blocking.isEmpty {
@@ -172,8 +175,14 @@ enum Exporter {
                 }
                 let name = fileName(it, suffix: suffix, ascii: settings.asciiFileNames)
                 let url = dir.appendingPathComponent(name)
-                let text = DXFWriter.dxf(built, includeBendLayer: settings.includeBendLayer)
-                if (try? text.data(using: .ascii, allowLossyConversion: true)?.write(to: url)) != nil {
+                let data: Data?
+                if let n = imported {
+                    data = try? Data(contentsOf: ImportedDXF.url(n))
+                } else {
+                    data = DXFWriter.dxf(built, includeBendLayer: settings.includeBendLayer)
+                        .data(using: .ascii, allowLossyConversion: true)
+                }
+                if let d = data, (try? d.write(to: url)) != nil {
                     let title = "\(it.part.partKey) \(it.part.name)" + (mir ? "(勝手違い)" : "")
                     var ef = ExportedFile(url: url, title: title, quantity: it.part.quantity, built: built)
                     ef.savedFolder = saveToFiles(url, drawing: it.drawing, part: it.part)
@@ -209,5 +218,59 @@ enum Exporter {
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyyMMdd_HHmmss"
         return f.string(from: Date())
+    }
+}
+
+
+// MARK: - v4.0 パソコンで作ったDXFの取り込み
+
+enum ImportedDXF {
+    /// アプリの中の保存場所(「ファイル」アプリには見えない場所)
+    static var dir: URL {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("SheetMasterData", isDirectory: true)
+            .appendingPathComponent("imported_dxf", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: u.path) {
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        }
+        return u
+    }
+
+    static func url(_ name: String) -> URL { dir.appendingPathComponent(name) }
+
+    /// 取り込むファイルの種類(.dxf。種類が登録されていない端末でも選べるよう、そのときはデータ全般)
+    static var contentType: UTType { UTType(filenameExtension: "dxf") ?? .data }
+
+    /// 選んだファイルをアプリの中にコピーし、保存した名前を返す
+    static func copyIn(_ src: URL) -> String? {
+        let access = src.startAccessingSecurityScopedResource()
+        defer { if access { src.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: src) else { return nil }
+        let name = UUID().uuidString + ".dxf"
+        do {
+            try data.write(to: url(name))
+            return name
+        } catch {
+            return nil
+        }
+    }
+
+    static func remove(_ name: String) {
+        try? FileManager.default.removeItem(at: url(name))
+    }
+
+    /// ファイル名から材質・板厚・枚数を推し量る(例: SUS304_t1.5_xxx_x2.dxf)。分からなければ nil
+    static func guess(from fileName: String) -> (material: String?, thickness: Double?, quantity: Int?) {
+        func first(_ pattern: String) -> String? {
+            guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+            let ns = fileName as NSString
+            guard let m = re.firstMatch(in: fileName, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges > 1 else { return nil }
+            let r = m.range(at: 1)
+            return r.location == NSNotFound ? nil : ns.substring(with: r)
+        }
+        let mat = first("(SUS[0-9]+[A-Z]*|SPCC|SPHC|SECC|SS400|A[0-9]{4}|JFE[0-9A-Z]+)")?.uppercased()
+        let t = first("(?:^|[_ -])t([0-9]+(?:\\.[0-9]+)?)").flatMap { Double($0) }
+        let q = first("_x([0-9]+)").flatMap { Int($0) }
+        return (mat, t, q)
     }
 }

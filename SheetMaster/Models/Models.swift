@@ -292,6 +292,10 @@ struct Part: Codable, Hashable, Identifiable {
     var confirmedFlat: FlatPattern? = nil
     var confirmedThickness: Double? = nil
     var confirmedQuantity: Int? = nil
+    /// v4.0: パソコンで作って取り込んだDXF(アプリの中に保存した名前)と、元のファイル名。
+    ///  これがある部品はAIで読まず、このDXFをそのまま表示・送信する
+    var importedDXF: String? = nil
+    var importedName: String? = nil
 
     var isConfirmed: Bool {
         guard confirmed == true else { return false }
@@ -312,7 +316,8 @@ struct Part: Codable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case partKey, name, material, thickness, thicknessSource, thicknessEvidence, process,
              quantity, mirrorPair, bendsCount, viewsDescription, confidence, flat, readError, userHint, include, addedBy, manualAlign, shapeKind,
-             confirmed, confirmedFlat, confirmedThickness, confirmedQuantity
+             confirmed, confirmedFlat, confirmedThickness, confirmedQuantity,
+             importedDXF, importedName
     }
 }
 
@@ -364,6 +369,10 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 
 enum AppInfo {
     static let version = "4.0"
+    /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
+    static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
+    /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)
+    static var label: String { "\(version)(ビルド \(build))・検索/DXF取り込み対応" }
 }
 
 enum Fmt {

@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// ③ DXFファイルを作る(できたファイルの中身を確認してから送る)
 struct ExportView: View {
@@ -196,11 +197,24 @@ enum DXFReader {
         var lines = 0
         var arcs = 0
         var circles = 0
+        /// v4.0: ポリライン(LWPOLYLINE / POLYLINE)の数
+        var polylines = 0
+        /// v4.0: 表示できない図形(SPLINE・楕円・ブロックなど)の数
+        var unsupported = 0
+    }
+
+    /// ポリラインを組み立てる途中の状態
+    private struct PolyState {
+        var layer: String
+        var closed: Bool
+        var verts: [(P2, Double)]
     }
 
     static func load(_ url: URL) -> Loaded? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        guard let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else { return nil }
+        guard let text = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .shiftJIS)
+                ?? String(data: data, encoding: .ascii) else { return nil }
         let raw = text.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n")
@@ -214,37 +228,93 @@ enum DXFReader {
             i += 2
         }
 
-        var out = Loaded()
-        var segs: [(Seg, String)] = []
+        // ENTITIES セクションの図形を、種類と中身(グループコードの列)に分ける
+        var ents: [(String, [(Int, String)])] = []
         var inEntities = false
         var cur: String? = nil
-        var v: [Int: String] = [:]
-        func num(_ c: Int) -> Double { Double(v[c] ?? "") ?? 0 }
-        func flush() {
-            guard let t = cur else { return }
-            let layer = v[8] ?? "0"
-            switch t {
-            case "LINE":
-                segs.append((.line(P2(x: num(10), y: num(20)), P2(x: num(11), y: num(21))), layer)); out.lines += 1
-            case "ARC":
-                segs.append((.arc(center: P2(x: num(10), y: num(20)), r: num(40), startDeg: num(50), endDeg: num(51)), layer)); out.arcs += 1
-            case "CIRCLE":
-                segs.append((.circle(center: P2(x: num(10), y: num(20)), r: num(40)), layer)); out.circles += 1
-            default:
-                break
-            }
-        }
+        var buf: [(Int, String)] = []
         for (c, s) in pairs {
             if c == 0 {
-                if inEntities { flush() }
+                if inEntities, let t = cur { ents.append((t, buf)) }
                 cur = nil
-                v = [:]
+                buf = []
                 if s == "ENDSEC" { inEntities = false }
                 else if inEntities { cur = s }
                 continue
             }
             if !inEntities && c == 2 && s == "ENTITIES" { inEntities = true; continue }
-            if inEntities && cur != nil { v[c] = s }
+            if inEntities && cur != nil { buf.append((c, s)) }
+        }
+
+        var out = Loaded()
+        var segs: [(Seg, String)] = []
+        func num(_ e: [(Int, String)], _ code: Int) -> Double? {
+            e.first(where: { $0.0 == code }).flatMap { Double($0.1) }
+        }
+        func str(_ e: [(Int, String)], _ code: Int) -> String? {
+            e.first(where: { $0.0 == code })?.1
+        }
+        func addPoly(_ verts: [(P2, Double)], closed: Bool, layer: String) {
+            let n = verts.count
+            guard n >= 2 else { return }
+            let last = closed ? n : n - 1
+            for k in 0..<last {
+                let a = verts[k].0
+                let bulge = verts[k].1
+                let b = verts[(k + 1) % n].0
+                if abs(bulge) < 1e-9 {
+                    segs.append((.line(a, b), layer))
+                } else if let arc = bulgeArc(a, b, bulge) {
+                    segs.append((arc, layer))
+                }
+            }
+            out.polylines += 1
+        }
+        var poly: PolyState? = nil
+        for (t, e) in ents {
+            let layer = str(e, 8) ?? "0"
+            switch t {
+            case "LINE":
+                segs.append((.line(P2(x: num(e, 10) ?? 0, y: num(e, 20) ?? 0),
+                                   P2(x: num(e, 11) ?? 0, y: num(e, 21) ?? 0)), layer))
+                out.lines += 1
+            case "ARC":
+                segs.append((.arc(center: P2(x: num(e, 10) ?? 0, y: num(e, 20) ?? 0), r: num(e, 40) ?? 0,
+                                  startDeg: num(e, 50) ?? 0, endDeg: num(e, 51) ?? 0), layer))
+                out.arcs += 1
+            case "CIRCLE":
+                segs.append((.circle(center: P2(x: num(e, 10) ?? 0, y: num(e, 20) ?? 0), r: num(e, 40) ?? 0), layer))
+                out.circles += 1
+            case "LWPOLYLINE":
+                var verts: [(P2, Double)] = []
+                var x: Double? = nil
+                for (c, s) in e {
+                    if c == 10 {
+                        x = Double(s)
+                    } else if c == 20, let xv = x, let yv = Double(s) {
+                        verts.append((P2(x: xv, y: yv), 0))
+                        x = nil
+                    } else if c == 42, let b = Double(s), !verts.isEmpty {
+                        verts[verts.count - 1].1 = b
+                    }
+                }
+                let flags = Int(str(e, 70) ?? "0") ?? 0
+                addPoly(verts, closed: flags & 1 == 1, layer: layer)
+            case "POLYLINE":
+                let flags = Int(str(e, 70) ?? "0") ?? 0
+                poly = PolyState(layer: layer, closed: flags & 1 == 1, verts: [])
+            case "VERTEX":
+                if poly != nil, let x = num(e, 10), let y = num(e, 20) {
+                    poly?.verts.append((P2(x: x, y: y), num(e, 42) ?? 0))
+                }
+            case "SEQEND":
+                if let p = poly { addPoly(p.verts, closed: p.closed, layer: p.layer) }
+                poly = nil
+            case "TEXT", "MTEXT", "DIMENSION", "POINT", "HATCH", "LEADER", "SOLID":
+                break   // 文字・寸法などは切断形状ではないので描かない
+            default:
+                out.unsupported += 1   // SPLINE・ELLIPSE・INSERT(ブロック)など
+            }
         }
         guard !segs.isEmpty else { return nil }
 
@@ -290,6 +360,24 @@ enum DXFReader {
         out.built.width = maxX - minX
         out.built.height = maxY - minY
         return out
+    }
+
+    /// ポリラインのふくらみ(bulge)付きの辺を円弧にする。bulge = tan(中心角/4)、正なら反時計回り
+    static func bulgeArc(_ a: P2, _ b: P2, _ bulge: Double) -> Seg? {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let chord = (dx * dx + dy * dy).squareRoot()
+        guard chord > 1e-9 else { return nil }
+        let theta = 4 * atan(abs(bulge))
+        let r = chord / (2 * sin(theta / 2))
+        let h = r * cos(theta / 2)
+        let mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2
+        let nx = -dy / chord, ny = dx / chord
+        let sgn: Double = bulge > 0 ? 1 : -1
+        let cx = mx + sgn * h * nx, cy = my + sgn * h * ny
+        var s = atan2(a.y - cy, a.x - cx) * 180 / .pi
+        var e = atan2(b.y - cy, b.x - cx) * 180 / .pi
+        if bulge < 0 { swap(&s, &e) }   // Seg の円弧は反時計回り(始点→終点)
+        return .arc(center: P2(x: cx, y: cy), r: r, startDeg: DXFWriter.normDeg(s), endDeg: DXFWriter.normDeg(e))
     }
 }
 
@@ -369,9 +457,22 @@ struct SavedDXFListView: View {
     }
     @State private var folders: [Folder] = []
     @State private var viewing: DXFFileRef?
+    /// v4.0: パソコンなど、ほかの場所のDXFを開いて見る
+    @State private var pickingOther = false
+    @State private var otherError: String?
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    pickingOther = true
+                } label: {
+                    Label("ほかの場所のDXFを開いて見る", systemImage: "folder")
+                }
+                if let e = otherError { Text(e).font(.footnote).foregroundStyle(.orange) }
+            } footer: {
+                Text("OneDrive・Googleドライブ・iCloud・「ファイル」アプリにあるDXF(パソコンで作ったものなど)を開いて表示します。図面の部品として一緒にしておくときは、図面の「② 形を確かめる」の「パソコンで作ったDXFを取り込む」を使ってください。")
+            }
             if folders.isEmpty {
                 Text("保存したDXFはまだありません。「③ DXFファイル」を開くと、ここに保存されます。")
                     .font(.footnote)
@@ -396,6 +497,28 @@ struct SavedDXFListView: View {
         .onAppear(perform: reload)
         .refreshable { reload() }
         .sheet(item: $viewing) { r in DXFFileView(url: r.url) }
+        .fileImporter(isPresented: $pickingOther, allowedContentTypes: [ImportedDXF.contentType]) { result in
+            openOther(result)
+        }
+    }
+
+    /// v4.0: 選んだDXFを一時フォルダにコピーして開く(元のファイルは変えない)
+    private func openOther(_ result: Result<URL, Error>) {
+        otherError = nil
+        guard case .success(let src) = result else { otherError = "ファイルを選べませんでした"; return }
+        let access = src.startAccessingSecurityScopedResource()
+        defer { if access { src.stopAccessingSecurityScopedResource() } }
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent(src.lastPathComponent)
+        try? FileManager.default.removeItem(at: dst)
+        guard let data = try? Data(contentsOf: src), (try? data.write(to: dst)) != nil else {
+            otherError = "ファイルを読み込めませんでした"
+            return
+        }
+        guard DXFReader.load(dst) != nil else {
+            otherError = "このDXFは表示できませんでした(線・円弧・円・ポリラインのDXFに対応しています)"
+            return
+        }
+        viewing = DXFFileRef(url: dst)
     }
 
     private func reload() {

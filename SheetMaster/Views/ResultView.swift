@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PartRef: Identifiable, Hashable {
     let id: UUID
@@ -13,6 +14,9 @@ struct ResultView: View {
     @State private var zooming: PartRef?
     @State private var comparing: PartRef?
     @State private var addingPart = false
+    /// v4.0: パソコンで作ったDXFを取り込む
+    @State private var importingDXF = false
+    @State private var importMessage: String?
     @State private var showExport = false
     @State private var showOriginal = false
     /// v3.6
@@ -111,6 +115,23 @@ struct ResultView: View {
                     Text("図面に描かれているのに出てこない板(両端の妻板など)があれば、ここから「①の下の台形も板」のように一言書いて追加できます。")
                         .font(.caption).foregroundStyle(.secondary)
 
+                    // v4.0: パソコンで作ったDXFを、この図面の部品として取り込む
+                    Button {
+                        importingDXF = true
+                    } label: {
+                        Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                    Text("手入力でしか作れない複雑な板などを、パソコンで作ったDXFのまま、この図面の部品として一緒にしておけます。OneDrive・Googleドライブ・iCloud・「ファイル」アプリから選べます(いくつでも)。形もDXFも変えずにそのまま送ります。")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let m = importMessage {
+                        Text(m).font(.caption.bold())
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .attention(.check)
+                    }
+
                     if !others.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("レーザー対象外(データは作りません)").font(.subheadline.bold())
@@ -182,6 +203,10 @@ struct ResultView: View {
             }
             .sheet(isPresented: $addingPart) {
                 AddPartSheet(drawingID: drawingID)
+            }
+            .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
+                          allowsMultipleSelection: true) { result in
+                importDXF(result)
             }
             .sheet(isPresented: $makingShape) {
                 ShapePartSheet(drawingID: drawingID)
@@ -296,6 +321,15 @@ struct PartCard: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(.red)
                 .accessibilityLabel("この部品を削除")
+            }
+            // v4.0: パソコンで作って取り込んだDXF
+            if part.importedDXF != nil {
+                Text("パソコンで作ったDXF(取り込み)" + (part.importedName.map { ": " + $0 } ?? ""))
+                    .font(.caption.bold())
+                    .foregroundStyle(.black)
+                    .lineLimit(2)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(Color.mint))
             }
             if let k = part.shapeKind, let sk = ShapeKind(rawValue: k) {
                 Text("形から作った部品(\(sk.label))")
@@ -434,8 +468,11 @@ struct PartCard: View {
                 Button(action: onEdit) {
                     Label("数値を直す", systemImage: "pencil").frame(maxWidth: .infinity)
                 }
-                Button(action: onReread) {
-                    Label("指示して読み直す", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                // v4.0: 取り込んだDXFはAIで読まないので、読み直しは出さない
+                if part.importedDXF == nil {
+                    Button(action: onReread) {
+                        Label("指示して読み直す", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                    }
                 }
             }
             .buttonStyle(.bordered)
@@ -469,6 +506,9 @@ enum PartOps {
         guard let di = store.drawings.firstIndex(where: { $0.id == drawingID }),
               let p = store.drawings[di].parts.first(where: { $0.id == partID }) else { return }
         let stripPrefix = p.partKey + "-W"
+        if let n = p.importedDXF, !store.drawings[di].parts.contains(where: { $0.id != partID && $0.importedDXF == n }) {
+            ImportedDXF.remove(n)   // v4.0: 取り込んだDXFのファイルも消す(複製した部品が使っていなければ)
+        }
         store.drawings[di].parts.removeAll { $0.id == partID || $0.partKey.hasPrefix(stripPrefix) }
         store.save()
     }
@@ -799,7 +839,7 @@ struct InventoryReviewView: View {
         keep.begin()
         defer { running = false; keep.end() }
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
-        let needsAI = d.parts.contains { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil }
+        let needsAI = d.parts.contains { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }
         if needsAI && imgs.isEmpty { errorText = "元の写真がありません"; return }
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
@@ -1014,5 +1054,49 @@ extension ResultView {
         store.drawings[a].processed = on ? true : nil
         store.drawings[a].processedAt = on ? Date() : nil
         store.save()
+    }
+}
+
+
+extension ResultView {
+    /// v4.0: 選んだDXFファイルを、この図面の部品として追加する
+    @MainActor func importDXF(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result,
+              let di = store.drawings.firstIndex(where: { $0.id == drawingID }) else {
+            importMessage = "ファイルを選べませんでした"
+            return
+        }
+        var added = 0
+        var failed: [String] = []
+        for u in urls {
+            guard let saved = ImportedDXF.copyIn(u) else { failed.append(u.lastPathComponent); continue }
+            guard DXFReader.load(ImportedDXF.url(saved)) != nil else {
+                ImportedDXF.remove(saved)
+                failed.append(u.lastPathComponent)
+                continue
+            }
+            let base = u.deletingPathExtension().lastPathComponent
+            let g = ImportedDXF.guess(from: base)
+            var p = Part()
+            p.partKey = PartOps.newKey(store.drawings[di])
+            p.name = base + "(取り込みDXF)"
+            p.material = g.material ?? (store.drawings[di].parts.first(where: { $0.process == .laser })?.material ?? "")
+            p.thickness = g.thickness
+            p.thicknessSource = g.thickness == nil ? "unknown" : "user"
+            p.quantity = g.quantity ?? 1
+            p.process = .laser
+            p.include = true
+            p.addedBy = "user"
+            p.importedDXF = saved
+            p.importedName = u.lastPathComponent
+            store.drawings[di].parts.append(p)
+            added += 1
+        }
+        store.save()
+        var msg = added > 0 ? "\(added)個のDXFを部品として追加しました。材質・板厚・数量を確かめてください(赤い所は必ず入力)" : ""
+        if !failed.isEmpty {
+            msg += (msg.isEmpty ? "" : "\n") + "読み込めなかったファイル: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
+        }
+        importMessage = msg
     }
 }

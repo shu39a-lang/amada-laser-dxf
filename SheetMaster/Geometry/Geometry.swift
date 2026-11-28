@@ -49,6 +49,21 @@ enum Geometry {
     // MARK: - 部品 → 展開済みの線分
 
     static func build(part: Part, settings: AppSettings, mirrored: Bool = false) -> BuiltPart {
+        // v4.0: パソコンで作って取り込んだDXFは、そのファイルの形をそのまま使う
+        if let name = part.importedDXF {
+            guard let l = DXFReader.load(ImportedDXF.url(name)) else {
+                var o = BuiltPart()
+                o.blocking.append("取り込んだDXFファイルを読み込めませんでした")
+                return o
+            }
+            var o = l.built
+            if part.thickness == nil { o.blocking.append("板厚が未確定です") }
+            if l.unsupported > 0 {
+                o.warnings.append("このアプリで表示できない図形が\(l.unsupported)個あります(SPLINE・ブロックなど)。DXFファイル自体はそのまま送ります")
+            }
+            if mirrored { o.warnings.append("取り込んだDXFは勝手違い(左右反転)を作りません") }
+            return o
+        }
         var out = BuiltPart()
         guard var f = part.flat else {
             out.blocking.append(part.readError ?? "展開形状がまだありません")

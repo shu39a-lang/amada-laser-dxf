@@ -41,9 +41,18 @@ struct SettingsView: View {
                 Toggle("曲げ線もDXFに入れる(BENDレイヤー)", isOn: $store.settings.includeBendLayer)
                 Toggle("ファイル名を英数字のみにする", isOn: $store.settings.asciiFileNames)
             }
+            // v4.0: 保存しているデータの量
+            Section {
+                LabeledContent("保存している図面", value: "\(store.drawings.count)件")
+                LabeledContent("写真・記録の大きさ", value: "約\(store.storageMB())MB")
+            } header: {
+                Text("保存しているデータ")
+            } footer: {
+                Text("容量の大半は図面の写真です(1件あたり数MB)。いらない図面は、最初の画面の一覧で行を左へスワイプすると削除できます(写真も一緒に消えます)。")
+            }
             Section {
                 NavigationLink("会社のパソコンへの送り方") { TransferGuideView() }
-                LabeledContent("バージョン", value: AppInfo.version)
+                LabeledContent("バージョン", value: AppInfo.label)   // v4.0: ビルド番号も出す
             }
         }
         .smScreen() // v3.9: アマダの赤の背景

@@ -118,6 +118,7 @@ final class AppStore {
     func delete(_ rec: DrawingRecord) {
         drawings.removeAll { $0.id == rec.id }
         for f in rec.imageFiles { try? fm.removeItem(at: imagesDir.appendingPathComponent(f)) }
+        for p in rec.parts { if let n = p.importedDXF { ImportedDXF.remove(n) } }   // v4.0
         save()
     }
 
@@ -125,6 +126,19 @@ final class AppStore {
         let name = UUID().uuidString + ".jpg"
         guard let data = img.jpegData(compressionQuality: 0.9) else { return nil }
         do { try data.write(to: imagesDir.appendingPathComponent(name)); return name } catch { return nil }
+    }
+
+    /// v4.0: 保存しているデータ(図面の記録と写真)の大きさ(MB、整数)
+    func storageMB() -> Int {
+        var total: Int64 = 0
+        if let a = try? fm.attributesOfItem(atPath: drawingsURL.path), let n = a[.size] as? NSNumber { total += n.int64Value }
+        if let names = try? fm.contentsOfDirectory(atPath: imagesDir.path) {
+            for n in names {
+                if let a = try? fm.attributesOfItem(atPath: imagesDir.appendingPathComponent(n).path),
+                   let s = a[.size] as? NSNumber { total += s.int64Value }
+            }
+        }
+        return Int(total / 1_000_000)
     }
 
     func loadImage(_ name: String) -> UIImage? {

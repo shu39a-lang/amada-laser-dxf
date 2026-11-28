@@ -124,7 +124,7 @@ struct DrawingReader {
                    prefetched: [UUID: Task<FlatPattern?, Never>] = [:],
                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         var rec = record
-        let targets = rec.parts.filter { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil }
+        let targets = rec.parts.filter { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }
         if targets.isEmpty {
             rec.reviewPending = nil
             rec.appVersion = AppInfo.version
@@ -1017,7 +1017,7 @@ final class Prefetcher {
 
     func start(record: DrawingRecord, images: [UIImage], reader: DrawingReader) {
         cancel(drawingID: record.id)
-        let targets = record.parts.filter { $0.process == .laser && $0.include && $0.shapeKind == nil && $0.flat == nil }
+        let targets = record.parts.filter { $0.process == .laser && $0.include && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }
         guard !targets.isEmpty, !images.isEmpty else { return }
         let prepared = ImagePreprocessor.prepare(images, grid: reader.settings.tileMode.grid)
         guard !prepared.isEmpty else { return }
@@ -1041,7 +1041,7 @@ final class Prefetcher {
     func take(record: DrawingRecord) -> [UUID: Task<FlatPattern?, Never>] {
         guard var map = tasks[record.id] else { return [:] }
         var out: [UUID: Task<FlatPattern?, Never>] = [:]
-        for p in record.parts where p.process == .laser && p.shapeKind == nil && p.flat == nil {
+        for p in record.parts where p.process == .laser && p.shapeKind == nil && p.flat == nil && p.importedDXF == nil {
             if let t = map.removeValue(forKey: Self.signature(p, record)) { out[p.id] = t }
         }
         for t in map.values { t.cancel() }   // 使わなかった先読み(部品を変えた・消した)は止める
