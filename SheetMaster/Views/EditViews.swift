@@ -319,8 +319,20 @@ struct FacesEditor: View {
                         case .polygon:
                             Text("異形の穴").font(.caption)
                         }
+                        // v4.0: 推定した穴は理由を出し、図面で確かめたら「確定」で印を消す
+                        if let c = ft.hole.check {
+                            HStack(alignment: .firstTextBaseline) {
+                                AttentionTag(level: .check)
+                                Text(c).font(.caption2)
+                                Spacer()
+                                Button("確定") { ft.hole.check = nil }
+                                    .font(.caption2).buttonStyle(.bordered)
+                            }
+                        }
                     }
                 }
+                // v4.0: 推定した穴は行全体をオレンジの背景にする
+                .attention(ft.kind != "notch" && ft.hole.check != nil ? .check : .ok)
             }
             .onDelete { faces.features.remove(atOffsets: $0) }
             // v3.6: 形から作った部品などに、面を選んで丸穴を足す

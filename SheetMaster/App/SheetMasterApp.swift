@@ -10,6 +10,8 @@ struct SheetMasterApp: App {
                 .environment(store)
                 // v3.9: アマダの機械の色(赤い本体・白いロゴ)。リンクや小さいボタンは白
                 .tint(Theme.accent)
+                // v4.0: オン・オフのスイッチは、オンで緑になるようにする(白だとオンか分かりにくかった)
+                .toggleStyle(GreenSwitchStyle())
                 .preferredColorScheme(.dark)
         }
     }
@@ -42,5 +44,16 @@ extension View {
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             .toolbarBackground(Theme.background, for: .navigationBar)
+    }
+}
+
+
+/// v4.0: オンのとき緑になるスイッチ。
+///  アプリ全体の色(tint)を白にしているため、普通のスイッチはオンにしても白いままで分かりにくかった
+struct GreenSwitchStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration)
+            .toggleStyle(.switch)
+            .tint(Color.green)
     }
 }
