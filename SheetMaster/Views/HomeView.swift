@@ -16,6 +16,9 @@ struct HomeView: View {
     @State private var hints = ""
     /// v3.9: 使い方の画面
     @State private var showHelp = false
+    /// v4.1: 図面の種類(平板・曲げ板・組立品)。前回選んだものを覚えておく
+    @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
+    private var kind: ReadKind { ReadKind(rawValue: kindRaw) ?? .flat }
     /// v4.0: これまでの図面の検索と、10件ずつの表示
     @State private var searchText = ""
     @State private var pendingLimit = 10
@@ -89,15 +92,30 @@ struct HomeView: View {
                 }
             }
 
+            // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
+            Section {
+                ReadKindPicker(kindRaw: $kindRaw)
+                    .disabled(running)
+            } header: {
+                Text("図面の種類")
+            } footer: {
+                Text(kind.costHint + "。迷ったら安い方で読み、足りなければ結果の画面から上の種類で読み直せます。")
+            }
+
             // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
             Section {
-                TextField("例: 部品は8種類。板厚が違うのは1種類(t3)だけ。大きい板をコの字に曲げて3面を覆う", text: $hints, axis: .vertical)
+                TextField(kind == .assembly
+                          ? "例: 部品は2種類。曲げ板1枚と、側面に付く三角のリブ1枚"
+                          : "例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
                     .lineLimit(2...6)
+                    .disabled(running)
+                // v4.1: 定型文・よく使う文・見本
+                TemplateBar(set: .hints(kind), text: $hints)
                     .disabled(running)
             } header: {
                 Text("前提(わかれば・空でもOK)")
             } footer: {
-                Text("部品の数・板厚の種類・どう曲げて作るかなど、わかっていることを書くと、その通りに部品を分けます。")
+                Text("わかっていることを1行に1つずつ書くと、その通りに読みます。")
             }
 
             Section {
@@ -123,7 +141,11 @@ struct HomeView: View {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
             } footer: {
-                if running { Text("まず部品を洗い出します(1〜2分)。次の画面で部品の分け方を確かめてから、展開を読みます。受信している文字数が増えていれば正常です。") }
+                if running {
+                    Text(kind == .assembly
+                         ? "まず部品を洗い出します(1〜2分)。次の画面で部品の分け方を確かめてから、展開を読みます。受信している文字数が増えていれば正常です。"
+                         : "\(kind.label)として、形と表題欄を1回で読みます。受信している文字数が増えていれば正常です。")
+                }
             }
 
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
@@ -228,11 +250,18 @@ struct HomeView: View {
         rec.imageFiles = images.compactMap { store.storeImage($0) }
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
-            // v3.6: ここでは部品の洗い出しまで。展開は「部品を確かめる」画面で確かめてから読む
-            let result = try await reader.readInventory(images: images, into: rec, hints: hints) { text in progressText = text }
-            store.upsert(result)
-            // v4.0: 部品を確かめている間に、展開を裏で先に読んでおく(時間短縮)
-            Prefetcher.shared.start(record: result, images: images, reader: reader)
+            let result: DrawingRecord
+            if kind == .assembly {
+                // v3.6: ここでは部品の洗い出しまで。展開は「部品を確かめる」画面で確かめてから読む
+                result = try await reader.readInventory(images: images, into: rec, hints: hints) { text in progressText = text }
+                store.upsert(result)
+                // v4.0: 部品を確かめている間に、展開を裏で先に読んでおく(時間短縮)
+                Prefetcher.shared.start(record: result, images: images, reader: reader)
+            } else {
+                // v4.1: 平板・曲げ板はAIに1回で、形まで読む
+                result = try await reader.readSimple(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
+                store.upsert(result)
+            }
             images = []
             picks = []
             hints = ""
@@ -299,9 +328,10 @@ struct HelpView: View {
             "① 図面を入れる:「撮る」か「写真を選ぶ」(最大4枚)。図面全体を真上から、影や光の反射が入らないように撮る。数字が小さい所はアップの写真を足す",
             "以前に同じ品物を作ったことがあれば、抜いた実物の板の写真も一緒に入れる(向き・角度はそのままでよい)。AIが板の分け方と形を実物に合わせる",
             "図面に手書きした曲げの寸法(「260/141.4/170 L=570.6」など)や控除(「−0.8」)は、AIがそのまま使う。わかっている所は書き込んでから撮ると正確になる",
-            "「前提」欄に、部品の数・板厚の種類・どう曲げて作るかなど、わかっていることを書く(空でもよい)",
+            "「図面の種類」を選ぶ: 平板(曲げなし・1枚)/曲げ板(1枚を曲げる)/組立品(部品が複数)。平板・曲げ板はAIに1回で読むので速くて安い。足りなければ、結果の画面の下の「○○として読み直す」で別の種類で読み直せる",
+            "「前提」欄に、わかっていることを1行に1つずつ書く(空でもよい)。欄の下のボタンを押すと決まった言い回しが入る(○の所は数字を入れる)。「見本を見る」で伝わる書き方の例が見られる。よく使う文は「よく使う文に登録」で星のボタンになる",
             "「読み取る」を押す。まず部品を洗い出す(1〜2分)",
-            "② 部品を確かめる: いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。説明の【作り方】(曲げ・溶接)も確かめる",
+            "② 部品を確かめる(組立品のとき): いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。説明の【作り方】(曲げ・溶接)も確かめる",
             "「この部品で展開を読む」を押す",
             "② 形を確かめる で「図面と見比べる」をしたら、部品の下の「確認済み」を押す。形・板厚・数量を直すと自動で外れる。確認済みでない部品があると③で注意が出る",
             "② 形を確かめる: 部品ごとに形と穴の位置を見る。「図面と見比べる」で写真と並べて確かめる。違っていれば「数値を直す」か「指示して読み直す」",
@@ -524,4 +554,31 @@ struct DrawingListSections: View {
         return f.string(from: date)
     }
 
+}
+
+/// v4.1: 図面の種類を選ぶ3つのボタン
+struct ReadKindPicker: View {
+    @Binding var kindRaw: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(ReadKind.allCases) { k in
+                let on = kindRaw == k.rawValue
+                Button {
+                    kindRaw = k.rawValue
+                } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: k.icon).font(.title3)
+                        Text(k.label).font(.subheadline.bold())
+                        Text(k.detail).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.bordered)
+                .tint(on ? Color.green : Color.white)
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.green : Color.clear, lineWidth: 2))
+            }
+        }
+    }
 }

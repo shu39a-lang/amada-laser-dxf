@@ -210,12 +210,14 @@ struct RereadSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("例: 下の正面図の板だけ。U溝は2か所、左端から51と503。板厚t4", text: $hint, axis: .vertical)
+                    TextField("例: 穴3の位置は、左から10・下から263", text: $hint, axis: .vertical)
                         .lineLimit(3...8)
+                    // v4.1: 定型文・よく使う文・見本
+                    TemplateBar(set: .reread, text: $hint)
                 } header: {
                     Text("AIへの指示(空でも可)")
                 } footer: {
-                    Text("違っている所を普通の言葉で書いてください。この部品だけ読み直します。")
+                    Text("違っている所を1行に1つずつ書いてください。下のボタンで決まった言い回しが入ります。この部品だけ読み直します。")
                 }
                 // v4.0: 読み直し方を選ぶ
                 if hasPrevious {
@@ -738,5 +740,288 @@ struct ShapePartSheet: View {
         store.drawings[di].parts.append(p)
         store.save()
         dismiss()
+    }
+}
+
+// MARK: - v4.1 指示の定型文・見本・よく使う文
+
+/// 指示の定型文。text の「○」は、押したときに入力欄が出る所
+struct InstructionTemplate: Identifiable, Hashable {
+    let title: String
+    let text: String
+    var id: String { title + text }
+    var blanks: Int { text.components(separatedBy: "○").count - 1 }
+}
+
+/// どの指示欄の定型文か
+enum TemplateSet {
+    case hintsFlat, hintsBent, hintsAssembly, reread
+
+    static func hints(_ kind: ReadKind) -> TemplateSet {
+        switch kind {
+        case .flat: return .hintsFlat
+        case .bent: return .hintsBent
+        case .assembly: return .hintsAssembly
+        }
+    }
+
+    var items: [InstructionTemplate] {
+        switch self {
+        case .hintsFlat:
+            return [
+                InstructionTemplate(title: "板厚", text: "板厚は t○"),
+                InstructionTemplate(title: "材質", text: "材質は ○"),
+                InstructionTemplate(title: "数量", text: "数量は○枚"),
+                InstructionTemplate(title: "表の行", text: "部品表は●印の行(板厚○・材質○)を使う"),
+                InstructionTemplate(title: "穴の数", text: "穴は全部で○個"),
+                InstructionTemplate(title: "手書き優先", text: "手書きの寸法を優先する"),
+            ]
+        case .hintsBent:
+            return [
+                InstructionTemplate(title: "曲げの回数", text: "曲げは○回"),
+                InstructionTemplate(title: "面の並び", text: "面は ○ → ○ → ○ の順につながる(外寸)"),
+                InstructionTemplate(title: "全体寸法", text: "○は全体の奥行(外から外)で、1つの面の長さではない"),
+                InstructionTemplate(title: "逆向き曲げ", text: "○番目の曲げは逆向き"),
+                InstructionTemplate(title: "別部品は出さない", text: "リブ・補強板は別部品なので、この板には入れない"),
+                InstructionTemplate(title: "板厚", text: "板厚は t○"),
+                InstructionTemplate(title: "手書き優先", text: "手書きの寸法を優先する"),
+            ]
+        case .hintsAssembly:
+            return [
+                InstructionTemplate(title: "部品の数", text: "部品は全部で○種類・○枚"),
+                InstructionTemplate(title: "板厚違い", text: "板厚が違う部品は○種類(t○)"),
+                InstructionTemplate(title: "断面図", text: "上の図は断面図。曲げ板は○回曲げ"),
+                InstructionTemplate(title: "リブ", text: "三角のリブが側面(外側)に付く。別部品として出す"),
+                InstructionTemplate(title: "1枚で曲げる", text: "○と○は1枚の板を曲げて作る"),
+                InstructionTemplate(title: "購入品", text: "○は購入品(溶接ナットなど)なので読まない"),
+                InstructionTemplate(title: "手書き優先", text: "手書きの寸法を優先する"),
+            ]
+        case .reread:
+            return [
+                InstructionTemplate(title: "穴の位置", text: "穴○の位置は、左から○・下から○"),
+                InstructionTemplate(title: "穴の径", text: "穴○の径はφ○"),
+                InstructionTemplate(title: "穴が不要", text: "穴○は不要"),
+                InstructionTemplate(title: "穴が足りない", text: "φ○の穴が○個足りない(左から○・下から○)"),
+                InstructionTemplate(title: "外形", text: "外形は横○×縦○"),
+                InstructionTemplate(title: "曲げの回数", text: "曲げは○回"),
+                InstructionTemplate(title: "逆向き曲げ", text: "○番目の曲げは逆向き"),
+                InstructionTemplate(title: "別部品", text: "○の面は別の部品なので、この板から外す"),
+                InstructionTemplate(title: "寸法の読み違い", text: "○の寸法は○が正しい"),
+                InstructionTemplate(title: "角", text: "○の角はR○"),
+            ]
+        }
+    }
+}
+
+/// よく使う文(作業者が登録した指示)。端末に保存する
+enum SavedPhrases {
+    private static let key = "savedPhrases"
+    static func load() -> [String] { UserDefaults.standard.stringArray(forKey: key) ?? [] }
+    static func add(_ s: String) {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        var a = load().filter { $0 != t }
+        a.insert(t, at: 0)
+        UserDefaults.standard.set(Array(a.prefix(30)), forKey: key)
+    }
+    static func remove(_ s: String) {
+        UserDefaults.standard.set(load().filter { $0 != s }, forKey: key)
+    }
+}
+
+/// 指示欄の下に置く: 定型文のボタン・よく使う文・見本
+struct TemplateBar: View {
+    let set: TemplateSet
+    @Binding var text: String
+    @State private var filling: InstructionTemplate?
+    @State private var showExamples = false
+    @State private var saved: [String] = SavedPhrases.load()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("タップで入る(○の所は数字などを入れる)").font(.caption2).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(set.items) { t in
+                        Button(t.title) { tap(t) }
+                            .buttonStyle(.bordered)
+                            .font(.caption.bold())
+                    }
+                }
+            }
+            if !saved.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(saved, id: \.self) { p in
+                            Button { append(p) } label: {
+                                Label(p, systemImage: "star.fill").lineLimit(1).frame(maxWidth: 220)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(.yellow)
+                            .font(.caption)
+                            .contextMenu {
+                                Button("よく使う文から消す", role: .destructive) {
+                                    SavedPhrases.remove(p)
+                                    saved = SavedPhrases.load()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            HStack {
+                Button { showExamples = true } label: {
+                    Label("見本を見る", systemImage: "text.book.closed")
+                }
+                .buttonStyle(.borderless)
+                Spacer()
+                Button {
+                    SavedPhrases.add(text)
+                    saved = SavedPhrases.load()
+                } label: {
+                    Label("今の文をよく使う文に登録", systemImage: "star")
+                }
+                .buttonStyle(.borderless)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .font(.caption)
+        }
+        .sheet(item: $filling) { t in
+            TemplateFillSheet(template: t) { filled in append(filled) }
+        }
+        .sheet(isPresented: $showExamples) {
+            NavigationStack { InstructionExamplesView(set: set) }
+        }
+    }
+
+    private func tap(_ t: InstructionTemplate) {
+        if t.blanks == 0 { append(t.text) } else { filling = t }
+    }
+
+    private func append(_ s: String) {
+        let cur = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        text = cur.isEmpty ? s : cur + "\n" + s
+    }
+}
+
+/// 定型文の「○」を埋める小さな画面
+struct TemplateFillSheet: View {
+    let template: InstructionTemplate
+    let onDone: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [String] = []
+
+    private var pieces: [String] { template.text.components(separatedBy: "○") }
+
+    private var filled: String {
+        var out = ""
+        for (i, p) in pieces.enumerated() {
+            out += p
+            if i < pieces.count - 1 {
+                let v = i < values.count ? values[i].trimmingCharacters(in: .whitespaces) : ""
+                out += v.isEmpty ? "○" : v
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("入れる文") {
+                    Text(filled).font(.body.bold())
+                }
+                Section {
+                    ForEach(0..<max(0, pieces.count - 1), id: \.self) { i in
+                        TextField("○ の\(i + 1)つ目", text: binding(i))
+                    }
+                } footer: {
+                    Text("数字は半角でも全角でもかまいません。空のままの所は ○ のまま入ります(あとで直せます)。")
+                }
+            }
+            .smScreen()
+            .navigationTitle(template.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("入れる") { onDone(filled); dismiss() }.bold()
+                }
+            }
+            .onAppear { values = Array(repeating: "", count: max(0, pieces.count - 1)) }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func binding(_ i: Int) -> Binding<String> {
+        Binding(get: { i < values.count ? values[i] : "" },
+                set: { v in
+                    while values.count <= i { values.append("") }
+                    values[i] = v
+                })
+    }
+}
+
+/// 伝わる指示・伝わりにくい指示の見本
+struct InstructionExamplesView: View {
+    let set: TemplateSet
+    @Environment(\.dismiss) private var dismiss
+
+    private struct Pair: Identifiable {
+        let bad: String
+        let good: String
+        var id: String { good }
+    }
+
+    private var pairs: [Pair] {
+        switch set {
+        case .reread:
+            return [
+                Pair(bad: "穴がずれてる", good: "穴3の位置は、左から10・下から263"),
+                Pair(bad: "穴が足りない", good: "φ10の穴が2個足りない(右端から29、上から55と155)"),
+                Pair(bad: "形が違う", good: "外形は横250×縦290。曲げは2回(主板250・壁180・しっぽ60)"),
+                Pair(bad: "寸法がおかしい", good: "180は全体の奥行で、壁の高さではない"),
+                Pair(bad: "リブがない", good: "三角のリブは別の部品なので、この板から外す"),
+            ]
+        case .hintsFlat:
+            return [
+                Pair(bad: "普通の板", good: "板厚は t3。数量は2枚"),
+                Pair(bad: "表のとおり", good: "部品表は●印の行(板厚3・SUS304)を使う"),
+                Pair(bad: "穴いっぱい", good: "穴は全部で9個"),
+            ]
+        case .hintsBent:
+            return [
+                Pair(bad: "Z曲げ", good: "面は 主板250 → 壁180 → しっぽ60 の順につながる(外寸)。曲げは2回"),
+                Pair(bad: "上の図を見て", good: "180は全体の奥行(外から外)で、1つの面の長さではない"),
+                Pair(bad: "リブもある", good: "リブ・補強板は別部品なので、この板には入れない"),
+            ]
+        case .hintsAssembly:
+            return [
+                Pair(bad: "いろいろ付いてる", good: "部品は全部で2種類・2枚(曲げ板1枚、三角のリブ1枚)"),
+                Pair(bad: "上の図が三角", good: "三角のリブが側面(外側)に付く。別部品として出す"),
+                Pair(bad: "曲げて作る", good: "前板と底板は1枚の板を曲げて作る"),
+            ]
+        }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Text("・1行に1つのことを書く\n・数字はmmで、「左から○・下から○」のように基準をつける\n・穴の番号は「図面と見比べる」の画面の番号を使う\n・わからない所は書かなくてよい(書いた所だけ直します)")
+                    .font(.footnote)
+            } header: {
+                Text("書き方のこつ")
+            }
+            ForEach(pairs) { p in
+                Section {
+                    Label(p.bad, systemImage: "xmark.circle").foregroundStyle(.orange)
+                    Label(p.good, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+            }
+        }
+        .smScreen()
+        .navigationTitle("指示の見本")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
     }
 }

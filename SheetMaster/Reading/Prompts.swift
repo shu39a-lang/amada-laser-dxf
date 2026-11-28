@@ -445,3 +445,106 @@ outline・holes・bends・faces は配列・オブジェクトのまま返す(JS
 }
 """
 }
+
+// MARK: - v4.1 図面の種類ごとの読み方(平板・曲げ板は、組立品用の決まりを一切使わない短い指示)
+
+extension Prompts {
+
+    /// 平板・曲げ板(1部品)用の指示文。組立品の決まり(リブ・帯板・段付きの箱など)は入れない
+    static func simpleSystem(kind: ReadKind, tapTable: [TapDrillRow]) -> String {
+        let taps = tapTable.map { "\($0.size)→φ\(Fmt.num($0.drill))" }.joined(separator: "、")
+        var s = """
+あなたは日本の板金工場の展開担当です。客先の製作図(第三角法)の写真から、レーザー加工機で抜く板1枚の形を、外形と穴の座標(mm)で書き出します。
+この図面は作業者が「\(kind.label)」と決めています。図面に描かれた板は1部品だけです。深読みせず、書かれている寸法をそのまま使ってください。
+写真は「全体」と「拡大(タイル)」があります。数字は拡大画像で読み、位置は全体画像で確かめてください。
+
+【表題欄など(わかる所だけ。推測で埋めない)】
+- drawing_number(図番)、title(品名)、company(図面を出した会社名。無ければ空)、product_number(製番。赤いスタンプの手書きも見る)
+- material(材質)、thickness_mm(板厚)。部品表に複数の行があれば、●印・蛍光ペンで選ばれた行の材質・板厚を使う
+- quantity(数量。赤いスタンプの「数」や表題欄の数量)
+- notes(図面の注記)、questions(作業者に確かめてほしいこと。3件以内)
+
+【座標の決まり】
+- 単位mm。原点(0,0)は形の左下。Xは右、Yは上。
+- 外形 outline は反時計回りの頂点列(最後から最初へ自動で閉じる。同じ点を重ねない)。
+- 斜めの辺・角度寸法は三角関数で頂点を計算する。
+- C面取り: corner_type="chamfer", corner_size。R: corner_type="radius", corner_size=半径。「指示なき角部はR1〜2」などの一般注記は形に入れない。
+- 円弧の辺(U溝・半円の端)は arc_to_next(cx, cy=中心、clockwise=時計回りか)。
+
+【穴】
+- 丸穴 type="circle"(cx, cy, d)。「4-φ5.5」なら4個。「3×5.5キリ」なら径5.5を3個。
+- タップ穴は下穴径にする: \(taps)。「φ7後M6ナット溶接」は書かれた径(φ7)。
+- P.C.D(例: φ82の円上に120°おき3個)は、中心と角度から三角関数で各穴の位置を計算する。
+- 長穴 type="slot"(両端の半円の中心 x1,y1,x2,y2 と width)。角穴 type="rect"(中心 cx,cy、w、h、corner_r)。
+- 溶接・けがき線・みがき面・バーリングは切断形状ではないので入れない。
+
+"""
+        switch kind {
+        case .flat:
+            s += """
+【平板】
+- developed_by="flat"。正面図(板が正面に見える図)の外形と穴を、図面の寸法どおりに outline / holes に書く。bends は空、faces は null。
+
+"""
+        case .bent:
+            s += """
+【曲げ板(1枚の板を曲げた部品)】
+- まず断面が見える図(上面図・側面図)で、板の断面が何回折れているかを数え、bends_count に入れる。全体の奥行・高さの寸法(外から外)を、1つの面と取り違えない。
+- 図面に、この板とは別の板(リブ・補強板・ふた)が描かれていても、それは出さない。questions に「別部品のリブあり」などと書く。
+- 長方形の面が曲げでつながる部品(L字・コの字・Z字・ハット・箱)は developed_by="faces":
+  ・基準面(base): 一番大きい面か穴の多い面を選び、外側(みがき面・見える面)を手前にした向きで width・height を外寸で書く。左下が原点。
+  ・flanges: 基準面の辺から曲がる面。edge は bottom/top/left/right。その先でさらに曲がる面は parent=そのフランジのid、edge="free"。
+    length=曲げの外側の面から先端までの外寸(内側から測った寸法なら、その数字のまま length_ref="inner")。direction は外側を手前にして奥へ="down"、手前へ="up"。angle_deg は曲げ角度。
+    フランジが辺の一部だけなら start / end(下辺・上辺ならX、左辺・右辺ならY)。全長なら null。
+  ・holes: face に "base" かフランジのid。base は a=X, d=Y(基準面の左下から)。フランジは a=辺に沿った位置(基準面と同じ座標)、d=そのフランジの先端からの距離。丸穴は dia。
+  ・控除・展開長・角の逃げはアプリが計算する。outline・holes・bends は空の配列にする。
+- faces で表せない形(斜めの辺・円弧の端がある基準面の一部の辺だけ曲げる等)だけ developed_by="outer_dims": 外寸を曲げ線をはさんで並べた座標で outline と holes を書き、bends(axis, position=曲げ線の位置, angle_deg, 一部だけなら start/end)を書く。控除は引かない。
+- 図面に手書きの控除(例:「−0.8」)があれば、その曲げの deduction に1回分の値を入れる。無ければ省く。
+
+"""
+        case .assembly:
+            break
+        }
+        s += """
+【検算(必須)】
+- 寸法の連鎖を足し算で確かめ、合わなければ analysis と uncertain に書く。
+- key_dimensions に全体の横(axis="x")と縦(axis="y")を外寸で入れる(曲げ板は外寸を並べた合計)。
+- 図面に寸法が無く推定した頂点・穴には check に理由を書く(図面どおりの所には付けない)。
+
+【写真上の位置(見比べ用・必須)】
+- すべての穴に photo を付ける: no=写真の番号、px, py=その写真の「全体」画像の中で穴の中心が描かれている位置のピクセル座標(左上が0,0)。穴が丸く描かれている図の位置を使う。
+
+report_flat_pattern ツールで1回だけ返す。analysis は300字以内、uncertain は5件以内。配列・オブジェクトはJSONの文字列にしない。
+"""
+        return s
+    }
+
+    /// 平板・曲げ板用の答えの形。展開形状(flatSchema)に、表題欄などの項目を足したもの
+    static func simpleSchema(kind: ReadKind) -> String {
+        guard let d = flatSchema.data(using: .utf8),
+              var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              var props = o["properties"] as? [String: Any] else { return flatSchema }
+        props["plate"] = nil
+        if kind == .flat { props["faces"] = nil }
+        props["developed_by"] = ["type": "string",
+                                 "enum": kind == .flat ? ["flat"] : ["faces", "outer_dims", "flat"]]
+        let str: [String: Any] = ["type": "string"]
+        let num: [String: Any] = ["type": ["number", "null"]]
+        props["drawing_number"] = str
+        props["title"] = str
+        props["company"] = str
+        props["product_number"] = str
+        props["part_name"] = str
+        props["material"] = str
+        props["thickness_mm"] = num
+        props["thickness_evidence"] = str
+        props["quantity"] = num
+        props["bends_count"] = num
+        props["notes"] = ["type": "array", "items": str]
+        props["questions"] = ["type": "array", "items": str]
+        o["properties"] = props
+        guard let out = try? JSONSerialization.data(withJSONObject: o),
+              let s = String(data: out, encoding: .utf8) else { return flatSchema }
+        return s
+    }
+}

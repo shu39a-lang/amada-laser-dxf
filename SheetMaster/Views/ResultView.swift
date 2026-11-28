@@ -115,6 +115,9 @@ struct ResultView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
                     }
 
+                    // v4.1: 図面の種類を変えて読み直す(平板 → 曲げ板 → 組立品)
+                    ReadKindSwitchSection(drawingID: drawingID)
+
                     Button {
                         showOriginal = true
                     } label: {
@@ -732,6 +735,7 @@ struct InventoryReviewView: View {
                         Section {
                             TextField("例: 部品は8種類。板厚違いは1種類。大きい板をコの字に曲げて3面を覆う", text: $reHints, axis: .vertical)
                                 .lineLimit(3...8)
+                            TemplateBar(set: .hintsAssembly, text: $reHints)   // v4.1
                         } header: {
                             Text("前提")
                         } footer: {
@@ -1153,6 +1157,91 @@ struct AICostLine: View {
                 .font(.footnote)
                 .foregroundStyle(.white)
             }
+        }
+    }
+}
+
+/// v4.1: 平板・曲げ板で読んだ図面を、別の種類で読み直す
+struct ReadKindSwitchSection: View {
+    @Environment(AppStore.self) private var store
+    let drawingID: UUID
+    @State private var running = false
+    @State private var progressText = ""
+    @State private var errorText: String?
+    @State private var asking: ReadKind?
+
+    var body: some View {
+        if let d = store.drawings.first(where: { $0.id == drawingID }), d.kind != .assembly {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("今の読み方: \(d.kind.label)(\(d.kind.detail))")
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+                ForEach(ReadKind.allCases.filter { $0 != d.kind }) { k in
+                    Button {
+                        asking = k
+                    } label: {
+                        HStack {
+                            Image(systemName: k.icon)
+                            Text("\(k.label)(\(k.detail))として読み直す")
+                            Spacer()
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(running)
+                }
+                if running {
+                    HStack {
+                        SpinningGear(size: 18)
+                        Text(progressText.isEmpty ? "読み直し中…" : progressText).font(.footnote)
+                    }
+                    .foregroundStyle(.white)
+                }
+                Text("図面の種類を間違えたとき・形が足りないときに使います。今の部品の形は置き換わります(形から作った部品・取り込んだDXFは残ります)。")
+                    .font(.caption).foregroundStyle(.white.opacity(0.7))
+                if let e = errorText { Text(e).foregroundStyle(.red).font(.footnote) }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
+            .confirmationDialog(asking.map { "\($0.label)として読み直しますか?" } ?? "",
+                                isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                                titleVisibility: .visible) {
+                Button("読み直す") {
+                    if let k = asking { Task { await reread(as: k) } }
+                    asking = nil
+                }
+                Button("やめる", role: .cancel) { asking = nil }
+            } message: {
+                Text(asking?.costHint ?? "")
+            }
+        }
+    }
+
+    @MainActor private func reread(as k: ReadKind) async {
+        guard !running, let d = store.drawings.first(where: { $0.id == drawingID }) else { return }
+        errorText = nil
+        running = true
+        let keep = KeepAwake()
+        keep.begin()
+        defer { running = false; keep.end() }
+        let imgs = d.imageFiles.compactMap { store.loadImage($0) }
+        guard !imgs.isEmpty else { errorText = "元の写真がありません"; return }
+        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        do {
+            if k == .assembly {
+                var result = try await reader.readInventory(images: imgs, into: d, hints: d.hints ?? "") { text in progressText = text }
+                let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+                for var p in kept {
+                    if result.parts.contains(where: { $0.partKey == p.partKey }) { p.partKey = PartOps.newKey(result) }
+                    result.parts.append(p)
+                }
+                store.upsert(result)
+                Prefetcher.shared.start(record: result, images: imgs, reader: reader)
+            } else {
+                let result = try await reader.readSimple(kind: k, images: imgs, into: d, hints: d.hints ?? "") { text in progressText = text }
+                store.upsert(result)
+            }
+        } catch {
+            errorText = error.localizedDescription
         }
     }
 }

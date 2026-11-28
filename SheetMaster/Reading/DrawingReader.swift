@@ -49,6 +49,7 @@ struct DrawingReader {
         // 段階A
         await progress("部品を洗い出し中(材質・板厚・数量)…")
         var rec = base
+        rec.readKind = ReadKind.assembly.rawValue   // v4.1
         let counterA = ReceiveCounter()
         let inv = try await inventory(prepared, hints: hintText) { n in
             if let total = counterA.add(n) {
@@ -122,6 +123,7 @@ struct DrawingReader {
         }
 
         rec.hints = hintText.isEmpty ? nil : hintText
+        rec.readKind = ReadKind.assembly.rawValue   // v4.1
         rec.reviewPending = true
         rec.appVersion = AppInfo.version
         return rec
@@ -237,6 +239,137 @@ struct DrawingReader {
         }
     }
 
+    // MARK: - v4.1 平板・曲げ板(AIに1回だけ。組立品用の決まりは使わない)
+
+    /// 平板・曲げ板(1部品)で使うAI。軽めの Sonnet(設定で Sonnet を選んでいればそれ)。
+    ///  断られた・形式が崩れたときは Opus で1回だけ試す
+    private var simpleClient: ClaudeClient { ClaudeClient(apiKey: client.apiKey, model: "claude-sonnet-5-5") }
+    private var simpleFallback: ClaudeClient { ClaudeClient(apiKey: client.apiKey, model: "claude-opus-5-5") }
+
+    /// 平板・曲げ板の読み取り。表題欄と、1部品の展開形状を1回で読む。
+    ///  base に入っている「形から作った部品」「取り込んだDXF」は残す
+    func readSimple(kind: ReadKind,
+                    images: [UIImage],
+                    into base: DrawingRecord,
+                    hints: String,
+                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        try await CostLedger.$drawingID.withValue(base.id) {
+            try await readSimpleBody(kind: kind, images: images, into: base, hints: hints, progress: progress)
+        }
+    }
+
+    private func readSimpleBody(kind: ReadKind,
+                                images: [UIImage],
+                                into base: DrawingRecord,
+                                hints: String,
+                                progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        await progress("写真を準備中…")
+        let prepared = ImagePreprocessor.prepare(images, grid: settings.tileMode.grid)
+        guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
+        var rec = base
+        rec.readKind = kind.rawValue
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        rec.hints = h.isEmpty ? nil : h
+
+        await progress("\(kind.label)として読み取り中…")
+        let counter = ReceiveCounter()
+        let onProgress: (Int) -> Void = { n in
+            if let total = counter.add(n) {
+                Task { @MainActor in progress("\(kind.label)として読み取り中…(受信 \(total)字)") }
+            }
+        }
+        var out = try await simpleCall(kind: kind, images: prepared, hints: h, retryNote: nil, previous: nil,
+                                       partHint: "", onProgress: onProgress)
+        var part = Self.simplePart(out, kind: kind)
+        var f = Self.parseFlat(out)
+        // 形が作れなかったときだけ、理由を添えて1回読み直す
+        if let reason = Self.shapeProblem(f, part: part, settings: settings) {
+            await progress("形を作れなかったので、もう一度読み取り中…")
+            if let again = try? await simpleCall(kind: kind, images: prepared, hints: h,
+                                                 retryNote: "前回の回答では形を作れませんでした(理由: \(reason))。outline か faces を必ず書いてください。",
+                                                 previous: nil, partHint: "", onProgress: onProgress) {
+                let f2 = Self.parseFlat(again)
+                if Self.shapeProblem(f2, part: part, settings: settings) == nil {
+                    out = again
+                    f = f2
+                    part = Self.simplePart(again, kind: kind)
+                }
+            }
+        }
+        Self.normalizePhotos(&f, images: prepared)
+        f.rawJSON = J.pretty(out)
+        part.flat = f
+
+        // 表題欄(読めた所だけ上書き)
+        let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
+        let title = J.str(out["title"]); if !title.isEmpty { rec.title = title }
+        let company = J.str(out["company"]); if !company.isEmpty { rec.company = company }
+        let prod = J.str(out["product_number"]); if !prod.isEmpty { rec.productNumber = prod }
+        rec.notes = J.strs(out["notes"])
+        rec.questions = J.strs(out["questions"])
+        rec.analysis = f.analysis
+        rec.rawInventory = nil
+        if part.name.isEmpty { part.name = rec.title.isEmpty ? "板" : rec.title }
+
+        // 前の読み取りの部品(AIで読んだもの)は入れ替える。形から作った部品・取り込んだDXFは残す
+        let kept = rec.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+        rec.parts = [part] + kept
+        rec.reviewPending = nil
+        rec.appVersion = AppInfo.version
+        return rec
+    }
+
+    /// 平板・曲げ板の1回分の問い合わせ(読み直しでも使う)
+    private func simpleCall(kind: ReadKind, images: [PreparedImage], hints: String, retryNote: String?,
+                            previous: String?, partHint: String,
+                            onProgress: @escaping (Int) -> Void) async throws -> [String: Any] {
+        var content = ClaudeClient.imageBlocks(images, cacheLast: true)
+        var text = "この図面の板(\(kind.label)・1部品)の形と表題欄を読んでください。"
+        if !hints.isEmpty { text += "\n\n【作業者からの前提(最優先)】\n" + hints }
+        if !partHint.isEmpty { text += "\n\n【作業者からの指示(最優先)】\n" + partHint }
+        if let n = retryNote { text += "\n\n【読み直しの理由】\n" + n }
+        if let prev = previous, !prev.isEmpty {
+            text += "\n\n【前回の回答(これを元に直す)】\n作業者の指示した所だけを直し、ほかは前回の値をそのまま使ってください。\n" + prev
+        }
+        content.append(["type": "text", "text": text])
+        let system = Prompts.simpleSystem(kind: kind, tapTable: settings.tapDrills)
+        let schema = Prompts.simpleSchema(kind: kind)
+        let budget = kind == .flat ? 3000 : 6000
+        func call(_ c: ClaudeClient, _ maxTokens: Int) async throws -> [String: Any] {
+            try await c.callTool(system: system, content: content, toolName: "report_flat_pattern",
+                                 toolDescription: "板1枚の形と表題欄を報告する",
+                                 inputSchemaJSON: schema, maxTokens: maxTokens,
+                                 thinkingBudget: budget, onProgress: onProgress)
+        }
+        do {
+            return try await call(simpleClient, 16000)
+        } catch ClaudeError.truncated {
+            return try await call(simpleClient, 32000)
+        } catch ClaudeError.refused {
+            return try await call(simpleFallback, 16000)
+        } catch ClaudeError.noToolResult(_) {
+            return try await call(simpleFallback, 16000)
+        }
+    }
+
+    /// 平板・曲げ板の答えから部品を作る(形はあとで入れる)
+    static func simplePart(_ o: [String: Any], kind: ReadKind) -> Part {
+        var p = Part()
+        p.partKey = "P1"
+        p.name = J.str(o["part_name"])
+        p.material = J.str(o["material"])
+        p.thickness = J.num(o["thickness_mm"])
+        p.thicknessSource = p.thickness == nil ? "unknown" : "explicit"
+        p.thicknessEvidence = J.str(o["thickness_evidence"])
+        p.process = .laser
+        p.quantity = max(1, Int(J.num(o["quantity"]) ?? 1))
+        p.bendsCount = kind == .flat ? 0 : Int(J.num(o["bends_count"]) ?? 0)
+        p.viewsDescription = kind.label
+        p.confidence = J.num(o["confidence"]) ?? 0
+        p.include = true
+        return p
+    }
+
     // MARK: - 段階A
 
     private func inventory(_ images: [PreparedImage], hints: String = "", retryNote: String? = nil,
@@ -317,7 +450,9 @@ struct DrawingReader {
         }
         let problem = Self.shapeProblem(first, part: part, settings: settings)
         guard let reason = problem else { return first }
-        let note = """
+        let note = drawing.kind != .assembly
+        ? "前回の回答では形を作れませんでした(理由: \(reason))。outline か faces を必ず書いてください。"
+        : """
         前回の回答では展開形状を作れませんでした(理由: \(reason))。
         ・基準面に円弧の端・長円・斜めカットがあり、一部の辺にだけフランジがある部品は developed_by="outer_dims" で、outline(円弧は arc_to_next)と bends(start/end付き)を書く。
         ・段付き・L字・凹形の前板の辺に側壁がある箱形は developed_by="plate_walls" で、plate.outline(前板の外寸)と plate.walls を書く。
@@ -355,6 +490,18 @@ struct DrawingReader {
                                  retryNote: String?,
                                  previous: String? = nil,
                                  onProgress: @escaping (Int) -> Void) async throws -> FlatPattern {
+        // v4.1: 平板・曲げ板で読んだ図面の読み直しは、同じ短い指示で読む(組立品用の決まりを使わない)
+        let kind = drawing.kind
+        if kind != .assembly {
+            let out = try await simpleCall(kind: part.bendsCount > 0 && kind == .flat ? .bent : kind,
+                                           images: images, hints: drawing.hints ?? "",
+                                           retryNote: retryNote, previous: previous,
+                                           partHint: part.userHint, onProgress: onProgress)
+            var f = Self.parseFlat(out)
+            Self.normalizePhotos(&f, images: images)
+            f.rawJSON = J.pretty(out)
+            return f
+        }
         var content = ClaudeClient.imageBlocks(images, cacheLast: true)
         let others = drawing.parts.filter { $0.id != part.id }
             .map { "\($0.partKey) \($0.name)(\($0.process.label)、t\($0.thickness.map(Fmt.num) ?? "?"))" }

@@ -344,6 +344,45 @@ struct DrawingRecord: Codable, Hashable, Identifiable {
     /// v4.0: 加工済みの印と、その日時
     var processed: Bool? = nil
     var processedAt: Date? = nil
+    /// v4.1: 読み取りの種類(ReadKind の rawValue)。nil = 4.0までの読み方(組立品と同じ)
+    var readKind: String? = nil
+
+    var kind: ReadKind { ReadKind(rawValue: readKind ?? "") ?? .assembly }
+}
+
+/// v4.1: 図面の種類。種類ごとに読み方(AIへの指示・使うAI・回数)を分ける。
+///  平板・曲げ板には組立品用の決まりを入れないので、単純な図面を深読みしない
+enum ReadKind: String, CaseIterable, Identifiable, Codable {
+    case flat, bent, assembly
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .flat: return "平板"
+        case .bent: return "曲げ板"
+        case .assembly: return "組立品"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .flat: return "曲げなし・1枚"
+        case .bent: return "1枚を曲げる"
+        case .assembly: return "部品が複数"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .flat: return "rectangle"
+        case .bent: return "rectangle.split.2x1"
+        case .assembly: return "square.stack.3d.up"
+        }
+    }
+    var costHint: String {
+        switch self {
+        case .flat: return "AIに1回・安い(目安 数円〜10円)"
+        case .bent: return "AIに1回(目安 10〜30円)"
+        case .assembly: return "部品を洗い出してから1部品ずつ読む(数十円〜)"
+        }
+    }
 }
 
 // MARK: - 設定テーブル
@@ -368,11 +407,11 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "4.0.2"
+    static let version = "4.1.0"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)
-    static var label: String { "\(version)(ビルド \(build))・AI費用表示" }
+    static var label: String { "\(version)(ビルド \(build))・図面の種類で読み分け" }
 }
 
 enum Fmt {
