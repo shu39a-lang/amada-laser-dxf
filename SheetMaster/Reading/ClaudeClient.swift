@@ -29,6 +29,17 @@ enum ClaudeError: LocalizedError {
     }
 }
 
+/// v4.0: 画像・指示文を1時間覚えさせる設定(ttl: 1h)が使えないと分かったら、以後は5分(既定)にする
+final class CacheTTLSwitch: @unchecked Sendable {
+    static let shared = CacheTTLSwitch()
+    private let lock = NSLock()
+    private var off = false
+    var disabled: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return off }
+        set { lock.lock(); off = newValue; lock.unlock() }
+    }
+}
+
 /// 「考える機能(thinking)」がこのAPIキー・モデルで使えないと分かったら、以後は使わない
 final class ThinkingSwitch: @unchecked Sendable {
     static let shared = ThinkingSwitch()
@@ -74,14 +85,21 @@ struct ClaudeClient {
         let systemWithRule = system + "\n\n【回答方法】必ず \(toolName) ツールを1回だけ呼び出して回答すること。文章だけで答えてはいけない。"
 
         func makeRequest(thinking: Bool) throws -> URLRequest {
+            // v4.0: 指示文(system)もAIに覚えさせる。同じ指示文で続けて送ると、読み始めが速くなる
+            let longTTL = !CacheTTLSwitch.shared.disabled
+            let systemBlocks: [[String: Any]] = [[
+                "type": "text",
+                "text": systemWithRule,
+                "cache_control": Self.cacheControl(longTTL: longTTL)
+            ]]
             var body: [String: Any] = [
                 "model": model,
                 "max_tokens": maxTokens,
                 "stream": true,
-                "system": systemWithRule,
+                "system": systemBlocks,
                 "tools": [["name": toolName, "description": toolDescription, "input_schema": schema]],
                 "tool_choice": ["type": "auto"],
-                "messages": [["role": "user", "content": content]]
+                "messages": [["role": "user", "content": Self.withCacheTTL(content, longTTL: longTTL)]]
             ]
             if thinking {
                 body["thinking"] = ["type": "enabled", "budget_tokens": thinkingBudget]
@@ -108,6 +126,12 @@ struct ClaudeClient {
                 let req = try makeRequest(thinking: useThinking)
                 return try await streamOnce(req, toolName: toolName, onProgress: onProgress)
             } catch ClaudeError.http(let code, let msg) {
+                // v4.0: 1時間の覚えさせ方(ttl)に対応していなければ、5分に戻して、すぐ再送
+                if code == 400, !CacheTTLSwitch.shared.disabled,
+                   msg.lowercased().contains("ttl") || msg.lowercased().contains("cache_control") {
+                    CacheTTLSwitch.shared.disabled = true
+                    continue
+                }
                 // 考える機能に対応していないモデル・設定なら外して、すぐ再送
                 if code == 400, useThinking, !thinkingRetried, msg.lowercased().contains("thinking") || msg.lowercased().contains("budget") {
                     ThinkingSwitch.shared.disabled = true
@@ -237,6 +261,23 @@ struct ClaudeClient {
         if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let e = o["error"] as? [String: Any], let m = e["message"] as? String { return m }
         return String(data: data, encoding: .utf8)?.prefix(300).description ?? ""
+    }
+
+    // MARK: - v4.0 覚えさせる設定(cache_control)
+
+    /// 1時間(ttl: 1h)か、5分(既定)
+    static func cacheControl(longTTL: Bool) -> [String: Any] {
+        longTTL ? ["type": "ephemeral", "ttl": "1h"] : ["type": "ephemeral"]
+    }
+
+    /// 画像の cache_control を、そのときの設定(1時間/5分)にそろえる
+    static func withCacheTTL(_ content: [[String: Any]], longTTL: Bool) -> [[String: Any]] {
+        content.map { block in
+            guard block["cache_control"] != nil else { return block }
+            var b = block
+            b["cache_control"] = cacheControl(longTTL: longTTL)
+            return b
+        }
     }
 
     // MARK: - 画像ブロック

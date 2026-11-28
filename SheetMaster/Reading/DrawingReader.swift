@@ -1,4 +1,5 @@
 import UIKit
+import Observation
 
 /// 図面写真 → DrawingRecord(部品一覧+各部品の展開形状)
 struct DrawingReader {
@@ -120,6 +121,7 @@ struct DrawingReader {
     ///  「形から部品を作る」で作った部品と、すでに展開のある部品は読まない
     func readFlats(record: DrawingRecord,
                    images: [UIImage],
+                   prefetched: [UUID: Task<FlatPattern?, Never>] = [:],
                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         var rec = record
         let targets = rec.parts.filter { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil }
@@ -139,18 +141,31 @@ struct DrawingReader {
         let counterB = ReceiveCounter()
         let total = targets.count
         var results: [UUID: Result<FlatPattern, Error>] = [:]
+        // v4.0: 1つ目の部品の送信で画像・指示文がAIに覚えられてから、残りを送る(画像の再利用が効いて速くなる)
+        let gate = CacheGate(timeoutSeconds: 20)
+        let fresh = targets.filter { prefetched[$0.id] == nil }
+        let firstFreshID = fresh.first?.id
         try await withThrowingTaskGroup(of: (UUID, Result<FlatPattern, Error>).self) { group in
             for p in targets {
+                let pre = prefetched[p.id]
                 group.addTask {
+                    // v4.0: 「部品を確かめる」の間に先読みした結果があれば、それを使う
+                    if let t = pre, let f = await t.value { return (p.id, .success(f)) }
+                    if p.id != firstFreshID { await gate.wait() }
                     do {
                         let f = try await flatPattern(for: p, drawing: snapshot, images: prepared) { n in
+                            if p.id == firstFreshID { gate.open() }
                             if let chars = counterB.add(n) {
                                 Task { @MainActor in progress("展開形状を読み取り中(\(total)部品)…受信 \(chars)字") }
                             }
                         }
+                        if p.id == firstFreshID { gate.open() }
                         return (p.id, .success(f))
                     }
-                    catch { return (p.id, .failure(error)) }
+                    catch {
+                        if p.id == firstFreshID { gate.open() }
+                        return (p.id, .failure(error))
+                    }
                 }
             }
             for try await (id, r) in group {
@@ -176,22 +191,30 @@ struct DrawingReader {
     }
 
     /// 1部品だけ読み直す(ユーザーのヒント付き)
-    func reread(part: Part, drawing: DrawingRecord, images: [UIImage],
+    ///  v4.0: previous に前回の回答(JSON)を渡すと「指示した所だけ直す」読み直しになる(速い)
+    func reread(part: Part, drawing: DrawingRecord, images: [UIImage], previous: String? = nil,
                 progress: (@MainActor (String) -> Void)? = nil) async throws -> FlatPattern {
         let prepared = ImagePreprocessor.prepare(images, grid: settings.tileMode.grid)
         let counter = ReceiveCounter()
-        return try await flatPattern(for: part, drawing: drawing, images: prepared) { n in
+        return try await flatPattern(for: part, drawing: drawing, images: prepared, previous: previous) { n in
             if let p = progress, let chars = counter.add(n) {
                 Task { @MainActor in p("読み取り中…受信 \(chars)字") }
             }
         }
     }
 
+    /// v4.0: 先読み用。1部品の展開を読む(画像は準備済みのものを使う)
+    func readOne(part: Part, drawing: DrawingRecord, prepared: [PreparedImage],
+                 onProgress: @escaping (Int) -> Void) async throws -> FlatPattern {
+        try await flatPattern(for: part, drawing: drawing, images: prepared, onProgress: onProgress)
+    }
+
     // MARK: - 段階A
 
     private func inventory(_ images: [PreparedImage], hints: String = "", retryNote: String? = nil,
                            onProgress: @escaping (Int) -> Void) async throws -> [String: Any] {
-        var content = ClaudeClient.imageBlocks(images, cacheLast: false)
+        // v4.0: 自動の読み直しで同じ画像を送るときに再利用されるよう、画像をAIに覚えさせる
+        var content = ClaudeClient.imageBlocks(images, cacheLast: true)
         var text = "この図面のレーザー加工対象の板部品をすべて洗い出してください。"
         if !hints.isEmpty {
             text += "\n\n【作業者からの前提(最優先。図面の読み方と食い違うときはこちらに合わせる)】\n" + hints
@@ -252,16 +275,17 @@ struct DrawingReader {
     /// v2.7: 1回目の回答から外形が作れなければ、理由を添えて1回だけ自動で読み直す
     ///  (長円・円弧の板に曲げがある部品などで「形を読み取れませんでした」になっていた対策)
     private func flatPattern(for part: Part, drawing: DrawingRecord, images: [PreparedImage],
+                             previous: String? = nil,
                              onProgress: @escaping (Int) -> Void) async throws -> FlatPattern {
         let first: FlatPattern
         do {
             first = try await flatPatternOnce(for: part, drawing: drawing, images: images,
-                                              retryNote: nil, onProgress: onProgress)
+                                              retryNote: nil, previous: previous, onProgress: onProgress)
         } catch ClaudeError.truncated {
             // 64000でも切れた → 説明を短くさせて再送
             return try await flatPatternOnce(for: part, drawing: drawing, images: images,
                                              retryNote: "前回は回答が長すぎて途中で切れました。analysis は200字以内、uncertain は5件以内にして、座標だけを確実に返してください。",
-                                             onProgress: onProgress)
+                                             previous: previous, onProgress: onProgress)
         }
         let problem = Self.shapeProblem(first, part: part, settings: settings)
         guard let reason = problem else { return first }
@@ -274,7 +298,7 @@ struct DrawingReader {
         """
         do {
             let second = try await flatPatternOnce(for: part, drawing: drawing, images: images,
-                                                   retryNote: note, onProgress: onProgress)
+                                                   retryNote: note, previous: previous, onProgress: onProgress)
             return Self.shapeProblem(second, part: part, settings: settings) == nil ? second : first
         } catch {
             return first
@@ -301,6 +325,7 @@ struct DrawingReader {
 
     private func flatPatternOnce(for part: Part, drawing: DrawingRecord, images: [PreparedImage],
                                  retryNote: String?,
+                                 previous: String? = nil,
                                  onProgress: @escaping (Int) -> Void) async throws -> FlatPattern {
         var content = ClaudeClient.imageBlocks(images, cacheLast: true)
         let others = drawing.parts.filter { $0.id != part.id }
@@ -325,6 +350,10 @@ struct DrawingReader {
         }
         if let note = retryNote {
             text += "\n\n【読み直しの理由】\n\(note)"
+        }
+        // v4.0: 「指示した所だけ直す」読み直し。前回の回答を元に、指示された所だけを直させる(考える量が減って速い)
+        if let prev = previous, !prev.isEmpty {
+            text += "\n\n【前回の回答(これを元に直す)】\n作業者の指示した所だけを直し、ほかの頂点・穴・曲げ・面の寸法は前回の値をそのまま使ってください。指示と関係なく明らかな間違いに気づいたときだけ、それも直して uncertain に書いてください。\n" + prev
         }
         content.append(["type": "text", "text": text])
         let system = Prompts.flatSystem(tapTable: settings.tapDrills)
@@ -925,5 +954,146 @@ enum PartLocator {
         }
         guard let r = PhotoAlignment.solve(z, w) else { return nil }
         return PhotoAlignment(image: image, photoNo: photoNo, ar: r.0, ai: r.1, br: r.2, bi: r.3, manual: true)
+    }
+}
+
+
+// MARK: - v4.0 読み取りの時間短縮
+
+/// 1つ目の送信が始まる(=画像と指示文がAIに覚えられる)まで、残りの送信を待たせる門。
+///  20秒たったら自動で開く(1つ目が遅いときに全体が待たされないように)
+final class CacheGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(timeoutSeconds: Double) {
+        let ns = UInt64(max(1, timeoutSeconds) * 1_000_000_000)
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: ns)
+            self?.open()
+        }
+    }
+
+    func open() {
+        lock.lock()
+        if opened { lock.unlock(); return }
+        opened = true
+        let ws = waiters
+        waiters = []
+        lock.unlock()
+        for w in ws { w.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if opened {
+                lock.unlock()
+                c.resume()
+                return
+            }
+            waiters.append(c)
+            lock.unlock()
+        }
+    }
+}
+
+/// 「部品を確かめる」画面で作業者が確かめている間に、部品の展開を裏で先に読んでおく。
+///  「この部品で展開を読む」を押したとき、変えなかった部品はその結果をそのまま使う(読み方は同じなので精度は変わらない)。
+///  部品の名前・材質・板厚・指示などを変えた部品は使わずに読み直す
+@MainActor
+final class Prefetcher {
+    static let shared = Prefetcher()
+    /// 図面の id → (部品の中身の目印 → 先読みの処理)
+    private var tasks: [UUID: [String: Task<FlatPattern?, Never>]] = [:]
+
+    /// 先読みに使う部品の中身の目印。ここが変わった部品は先読みの結果を使わない
+    static func signature(_ p: Part, _ d: DrawingRecord) -> String {
+        [p.partKey, p.name, p.material, p.thickness.map(Fmt.num) ?? "-", p.process.rawValue,
+         String(p.bendsCount), p.viewsDescription, p.userHint, p.addedBy ?? "-", d.hints ?? ""]
+            .joined(separator: "|")
+    }
+
+    func start(record: DrawingRecord, images: [UIImage], reader: DrawingReader) {
+        cancel(drawingID: record.id)
+        let targets = record.parts.filter { $0.process == .laser && $0.include && $0.shapeKind == nil && $0.flat == nil }
+        guard !targets.isEmpty, !images.isEmpty else { return }
+        let prepared = ImagePreprocessor.prepare(images, grid: reader.settings.tileMode.grid)
+        guard !prepared.isEmpty else { return }
+        let gate = CacheGate(timeoutSeconds: 20)
+        var map: [String: Task<FlatPattern?, Never>] = [:]
+        for (i, p) in targets.enumerated() {
+            let sig = Self.signature(p, record)
+            map[sig] = Task.detached(priority: .utility) {
+                if i > 0 { await gate.wait() }
+                let f = try? await reader.readOne(part: p, drawing: record, prepared: prepared) { _ in
+                    if i == 0 { gate.open() }
+                }
+                if i == 0 { gate.open() }
+                return f
+            }
+        }
+        tasks[record.id] = map
+    }
+
+    /// 部品ごとの先読み(部品の中身が変わっていないものだけ)。取り出したものは一覧から消す
+    func take(record: DrawingRecord) -> [UUID: Task<FlatPattern?, Never>] {
+        guard var map = tasks[record.id] else { return [:] }
+        var out: [UUID: Task<FlatPattern?, Never>] = [:]
+        for p in record.parts where p.process == .laser && p.shapeKind == nil && p.flat == nil {
+            if let t = map.removeValue(forKey: Self.signature(p, record)) { out[p.id] = t }
+        }
+        for t in map.values { t.cancel() }   // 使わなかった先読み(部品を変えた・消した)は止める
+        tasks[record.id] = nil
+        return out
+    }
+
+    func cancel(drawingID: UUID) {
+        tasks[drawingID]?.values.forEach { $0.cancel() }
+        tasks[drawingID] = nil
+    }
+}
+
+/// 「指示して読み直す」を裏で行う(読み直し中も、ほかの部品の確認・見比べができる)
+@MainActor
+@Observable
+final class BackgroundReads {
+    static let shared = BackgroundReads()
+    /// 読み直し中の部品の id → 進み具合の文字
+    var running: [UUID: String] = [:]
+    /// 失敗した部品の id → 理由
+    var errors: [UUID: String] = [:]
+
+    func reread(store: AppStore, drawingID: UUID, partID: UUID, onlyFix: Bool) {
+        guard running[partID] == nil,
+              let d = store.drawings.first(where: { $0.id == drawingID }),
+              let part = d.parts.first(where: { $0.id == partID }) else { return }
+        let imgs = d.imageFiles.compactMap { store.loadImage($0) }
+        guard !imgs.isEmpty else { errors[partID] = "元の写真がありません"; return }
+        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        let previous: String? = onlyFix ? part.flat?.rawJSON : nil
+        running[partID] = "読み直し中…"
+        errors[partID] = nil
+        Task { @MainActor in
+            let keep = KeepAwake()
+            keep.begin()
+            defer { keep.end() }
+            do {
+                let f = try await reader.reread(part: part, drawing: d, images: imgs, previous: previous) { text in
+                    if self.running[partID] != nil { self.running[partID] = text }
+                }
+                if let di = store.drawings.firstIndex(where: { $0.id == drawingID }),
+                   let pi = store.drawings[di].parts.firstIndex(where: { $0.id == partID }) {
+                    store.drawings[di].parts[pi].flat = f
+                    store.drawings[di].parts[pi].readError = nil
+                    DrawingReader.syncStrips(in: &store.drawings[di], parentID: partID)
+                    store.save()
+                }
+            } catch {
+                errors[partID] = error.localizedDescription
+            }
+            running[partID] = nil
+        }
     }
 }

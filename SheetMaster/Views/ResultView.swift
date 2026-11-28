@@ -271,6 +271,20 @@ struct PartCard: View {
     var body: some View {
         let built = Geometry.build(part: part, settings: settings)
         VStack(alignment: .leading, spacing: 10) {
+            // v4.0: 裏で読み直している間・失敗したときの表示
+            if let msg = BackgroundReads.shared.running[part.id] {
+                HStack(spacing: 8) {
+                    SpinningGear(size: 18)
+                    Text("裏で読み直し中 " + msg).font(.caption.bold()).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .attention(.check)
+            }
+            if let e = BackgroundReads.shared.errors[part.id] {
+                Text("読み直しに失敗しました: " + e).font(.caption).foregroundStyle(Color.white)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .attention(.required)
+            }
             HStack(alignment: .firstTextBaseline) {
                 Text("部品\(number)").font(.title2.bold()).foregroundStyle(Theme.redText)
                 Text(part.name).font(.headline).lineLimit(2)
@@ -789,7 +803,9 @@ struct InventoryReviewView: View {
         if needsAI && imgs.isEmpty { errorText = "元の写真がありません"; return }
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
-            let result = try await reader.readFlats(record: d, images: imgs) { text in progressText = text }
+            // v4.0: 先読みが済んでいる部品(中身を変えていないもの)は、その結果を使う
+            let pre = Prefetcher.shared.take(record: d)
+            let result = try await reader.readFlats(record: d, images: imgs, prefetched: pre) { text in progressText = text }
             store.upsert(result)
         } catch {
             errorText = error.localizedDescription
@@ -816,6 +832,8 @@ struct InventoryReviewView: View {
             }
             selected = []
             store.upsert(result)
+            // v4.0: 部品一覧を読み直したら、先読みもやり直す
+            Prefetcher.shared.start(record: result, images: imgs, reader: reader)
         } catch {
             errorText = error.localizedDescription
         }

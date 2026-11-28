@@ -194,6 +194,9 @@ struct RereadSheet: View {
     @State private var running = false
     @State private var errorText: String?
     @State private var progressText = ""
+    /// v4.0: true = 指示した所だけ直す(前回の答えを元にする。速い)/ false = 最初から読み直す
+    @State private var onlyFix = true
+    @State private var hasPrevious = false
 
     var body: some View {
         NavigationStack {
@@ -206,19 +209,37 @@ struct RereadSheet: View {
                 } footer: {
                     Text("違っている所を普通の言葉で書いてください。この部品だけ読み直します。")
                 }
+                // v4.0: 読み直し方を選ぶ
+                if hasPrevious {
+                    Section {
+                        Picker("読み直し方", selection: $onlyFix) {
+                            Text("指示した所だけ直す(速い)").tag(true)
+                            Text("最初から読み直す").tag(false)
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    } header: {
+                        Text("読み直し方")
+                    } footer: {
+                        Text(onlyFix
+                             ? "前回の読み取り結果を元に、指示した所だけを直します。速く、指示していない所は変わりません。"
+                             : "図面を最初から読み直します。時間はかかりますが、指示していない所の間違いにも気づきやすくなります。形が大きく違うときはこちら。")
+                    }
+                }
                 Section {
                     Button {
                         guard !running else { return }
-                        Task { await run() }
+                        startInBackground()
                     } label: {
                         HStack {
                             Spacer()
-                            if running { SpinningGear(size: 20) }
-                            Text(running ? (progressText.isEmpty ? "読み取り中…(数分かかります)" : progressText) : "読み直す").bold()
+                            Text("読み直す(裏で読む)").bold()
                             Spacer()
                         }
                     }
                     if let e = errorText { Text(e).foregroundStyle(.red).font(.footnote) }
+                } footer: {
+                    Text("押すとこの画面を閉じて、裏で読み直します。その間もほかの部品の確認や見比べができます。終わると部品の形が入れ替わります。")
                 }
             }
             .smScreen() // v3.9: アマダの赤の背景
@@ -227,9 +248,25 @@ struct RereadSheet: View {
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("閉じる") { dismiss() }.disabled(running) } }
             .onAppear {
                 if let d = store.drawings.first(where: { $0.id == drawingID }),
-                   let p = d.parts.first(where: { $0.id == partID }) { hint = p.userHint }
+                   let p = d.parts.first(where: { $0.id == partID }) {
+                    hint = p.userHint
+                    // v4.0: 前回の読み取り結果(AIの返答)がある部品だけ「指示した所だけ直す」を選べる
+                    hasPrevious = !(p.flat?.rawJSON ?? "").isEmpty
+                    onlyFix = hasPrevious
+                }
             }
         }
+    }
+
+    /// v4.0: 指示を保存して、裏で読み直しを始め、画面を閉じる
+    @MainActor private func startInBackground() {
+        guard let di = store.drawings.firstIndex(where: { $0.id == drawingID }),
+              let pi = store.drawings[di].parts.firstIndex(where: { $0.id == partID }) else { return }
+        guard !store.drawings[di].imageFiles.isEmpty else { errorText = "元の写真がありません"; return }
+        store.drawings[di].parts[pi].userHint = hint
+        store.save()
+        BackgroundReads.shared.reread(store: store, drawingID: drawingID, partID: partID, onlyFix: onlyFix && hasPrevious)
+        dismiss()
     }
 
     @MainActor private func run() async {

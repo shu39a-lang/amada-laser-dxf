@@ -278,6 +278,8 @@ struct HomeView: View {
             // v3.6: ここでは部品の洗い出しまで。展開は「部品を確かめる」画面で確かめてから読む
             let result = try await reader.readInventory(images: images, into: rec, hints: hints) { text in progressText = text }
             store.upsert(result)
+            // v4.0: 部品を確かめている間に、展開を裏で先に読んでおく(時間短縮)
+            Prefetcher.shared.start(record: result, images: images, reader: reader)
             images = []
             picks = []
             hints = ""
