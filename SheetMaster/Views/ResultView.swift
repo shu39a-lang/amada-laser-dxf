@@ -926,9 +926,10 @@ struct CompanyField: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("会社名").font(.subheadline.bold())
+                // v4.0: 文字は白(暗い入力欄に黒い文字で、会社名が入っていても見えなかった)
                 TextField("例: 日新電子工業", text: binding)
                     .textFieldStyle(.roundedBorder)
-                    .foregroundStyle(Color.black)
+                    .foregroundStyle(Color.white)
                 AttentionTag(level: empty ? .check : .ok)
             }
             .attention(empty ? .check : .ok)   // v4.0: 空なら オレンジ(DXFは作れるが「会社名未確定」に入る)
