@@ -140,70 +140,8 @@ struct HomeView: View {
                 }
             }
 
-            // v4.0: これまでの図面の検索(図番・製番・品名・会社名のどれか1つで絞り込む)
-            if !store.drawings.isEmpty {
-                Section {
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                        TextField("図番・製番・品名・会社名で検索", text: $searchText)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !searchText.isEmpty {
-                            Button { searchText = "" } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("検索をやめる")
-                        }
-                    }
-                    // v4.0: 図面が100件を超えたら、容量の目安と整理のしかたを知らせる
-                    if store.drawings.count > 100 {
-                        Text("図面が\(store.drawings.count)件あります(写真など約\(store.storageMB())MB)。いらない図面は行を左へスワイプすると削除できます。")
-                            .font(.caption)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .attention(.check)
-                    }
-                }
-            }
-
-            // v4.0: 未加工と加工済みに分けて表示。右へスワイプ(行の左端から)で加工済みの印を付ける/外す
-            //  10件ずつ表示し、「さらに10件表示」で続きを出す
-            let found = store.drawings.filter { Self.matches($0, searchText) }
-            let pending = found.filter { $0.processed != true }
-            let done = found.filter { $0.processed == true }
-            let pendingShown = Array(pending.prefix(pendingLimit))
-            let doneShown = Array(done.prefix(doneLimit))
-            if !searchText.isEmpty && found.isEmpty {
-                Section { Text("「\(searchText)」に当てはまる図面はありません").font(.footnote) }
-            }
-            if !pending.isEmpty {
-                Section {
-                    ForEach(pendingShown) { d in drawingRow(d) }
-                        .onDelete { idx in
-                            let targets = idx.map { pendingShown[$0] }
-                            for d in targets { store.delete(d) }
-                        }
-                    if pending.count > pendingShown.count {
-                        moreButton(rest: pending.count - pendingShown.count) { pendingLimit += 10 }
-                    }
-                } header: {
-                    Text("これまでの図面(未加工)\(pending.count)件")
-                }
-            }
-            if !done.isEmpty {
-                Section {
-                    ForEach(doneShown) { d in drawingRow(d) }
-                        .onDelete { idx in
-                            let targets = idx.map { doneShown[$0] }
-                            for d in targets { store.delete(d) }
-                        }
-                    if done.count > doneShown.count {
-                        moreButton(rest: done.count - doneShown.count) { doneLimit += 10 }
-                    }
-                } header: {
-                    Text("加工済み \(done.count)件")
-                }
-            }
+            // v4.0: これまでの図面(検索・未加工/加工済み・10件ずつ)。別の小さな画面部品にした
+            DrawingListSections(searchText: $searchText, pendingLimit: $pendingLimit, doneLimit: $doneLimit)
         }
         .onChange(of: searchText) { _, _ in
             pendingLimit = 10
@@ -248,75 +186,6 @@ struct HomeView: View {
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
         }
-    }
-
-    // MARK: v4.0 これまでの図面の1行(加工済みの印つき)
-
-    @ViewBuilder
-    private func drawingRow(_ d: DrawingRecord) -> some View {
-        NavigationLink {
-            ResultView(drawingID: d.id)
-        } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(d.title.isEmpty ? "(品名なし)" : d.title).font(.headline)
-                Text("\(d.drawingNumber)  板 \(d.parts.filter { $0.process == .laser }.count)種類" + (d.productNumber.isEmpty ? "" : "  製番 \(d.productNumber)"))
-                    .font(.caption).foregroundStyle(.secondary)
-                if d.reviewPending == true {
-                    Text("部品の確認中(展開はまだ)").font(.caption2.bold()).foregroundStyle(.orange)
-                }
-                if d.processed == true {
-                    Text("加工済み" + (d.processedAt.map { " " + Self.dayText($0) } ?? ""))
-                        .font(.caption2.bold()).foregroundStyle(.green)
-                }
-            }
-        }
-        .swipeActions(edge: .leading) {
-            Button {
-                if let i = store.drawings.firstIndex(where: { $0.id == d.id }) {
-                    let on = store.drawings[i].processed != true
-                    store.drawings[i].processed = on ? true : nil
-                    store.drawings[i].processedAt = on ? Date() : nil
-                    store.save()
-                }
-            } label: {
-                Label(d.processed == true ? "未加工に戻す" : "加工済み", systemImage: "checkmark.seal")
-            }
-            .tint(.green)
-        }
-    }
-
-    /// v4.0: 「さらに10件表示」のボタン
-    private func moreButton(rest: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Spacer()
-                Image(systemName: "chevron.down.circle.fill").font(.title3)
-                Text("さらに\(min(10, rest))件表示(残り\(rest)件)").font(.subheadline.bold())
-                Spacer()
-            }
-            .padding(.vertical, 4)
-        }
-    }
-
-    /// v4.0: 検索。図番・製番・品名・会社名のどれかに、入れた文字が含まれていれば当てはまる。
-    ///  全角・半角、大文字・小文字の違いは無視する。空白で区切ると、すべての言葉を含むものだけ
-    static func matches(_ d: DrawingRecord, _ query: String) -> Bool {
-        let words = normalize(query).split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
-        guard !words.isEmpty else { return true }
-        let target = normalize([d.drawingNumber, d.productNumber, d.title, d.company ?? ""].joined(separator: " "))
-        return words.allSatisfy { target.contains($0) }
-    }
-
-    private static func normalize(_ s: String) -> String {
-        let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
-        return half.lowercased()
-    }
-
-    private static func dayText(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = "M/d"
-        return f.string(from: date)
     }
 
     // MARK: v3.9 今月の読み取り枚数
@@ -492,4 +361,166 @@ struct HelpView: View {
             }
         }
     }
+}
+
+
+/// v4.0: 最初の画面の「これまでの図面」(検索欄・未加工/加工済み・10件ずつ表示)
+struct DrawingListSections: View {
+    @Environment(AppStore.self) private var store
+    @Binding var searchText: String
+    @Binding var pendingLimit: Int
+    @Binding var doneLimit: Int
+
+    var body: some View {
+        Group {
+            // v4.0: これまでの図面の検索(図番・製番・品名・会社名のどれか1つで絞り込む)
+            if !store.drawings.isEmpty {
+                Section {
+                    HStack {
+                        Image(systemName: "magnifyingglass")
+                        TextField("図番・製番・品名・会社名で検索", text: $searchText)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        if !searchText.isEmpty {
+                            Button { searchText = "" } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("検索をやめる")
+                        }
+                    }
+                    // v4.0: 図面が100件を超えたら、容量の目安と整理のしかたを知らせる
+                    if store.drawings.count > 100 {
+                        Text("図面が\(store.drawings.count)件あります(写真など約\(store.storageMB())MB)。いらない図面は行を左へスワイプすると削除できます。")
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .attention(.check)
+                    }
+                }
+            }
+
+            // v4.0: 未加工と加工済みに分けて表示。右へスワイプ(行の左端から)で加工済みの印を付ける/外す
+            //  10件ずつ表示し、「さらに10件表示」で続きを出す
+            let found = store.drawings.filter { Self.matches($0, searchText) }
+            let pending = found.filter { $0.processed != true }
+            let done = found.filter { $0.processed == true }
+            let pendingShown = Array(pending.prefix(pendingLimit))
+            let doneShown = Array(done.prefix(doneLimit))
+            if !searchText.isEmpty && found.isEmpty {
+                Section { Text("「\(searchText)」に当てはまる図面はありません").font(.footnote) }
+            }
+            if !pending.isEmpty {
+                Section {
+                    ForEach(pendingShown) { d in drawingRow(d) }
+                        .onDelete { idx in
+                            let targets = idx.map { pendingShown[$0] }
+                            for d in targets { store.delete(d) }
+                        }
+                    if pending.count > pendingShown.count {
+                        moreButton(rest: pending.count - pendingShown.count) { pendingLimit += 10 }
+                    }
+                } header: {
+                    Text("これまでの図面(未加工)\(pending.count)件")
+                }
+            }
+            if !done.isEmpty {
+                Section {
+                    ForEach(doneShown) { d in drawingRow(d) }
+                        .onDelete { idx in
+                            let targets = idx.map { doneShown[$0] }
+                            for d in targets { store.delete(d) }
+                        }
+                    if done.count > doneShown.count {
+                        moreButton(rest: done.count - doneShown.count) { doneLimit += 10 }
+                    }
+                } header: {
+                    Text("加工済み \(done.count)件")
+                }
+            }
+        }
+    }
+
+    // MARK: v4.0 これまでの図面の1行(加工済みの印つき)
+
+    @ViewBuilder
+    private func drawingRow(_ d: DrawingRecord) -> some View {
+        NavigationLink {
+            ResultView(drawingID: d.id)
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(d.title.isEmpty ? "(品名なし)" : d.title).font(.headline)
+                Text(Self.subtitle(d))
+                    .font(.caption).foregroundStyle(.secondary)
+                if d.reviewPending == true {
+                    Text("部品の確認中(展開はまだ)").font(.caption2.bold()).foregroundStyle(.orange)
+                }
+                if d.processed == true {
+                    Text(Self.processedText(d))
+                        .font(.caption2.bold()).foregroundStyle(.green)
+                }
+            }
+        }
+        .swipeActions(edge: .leading) {
+            Button {
+                if let i = store.drawings.firstIndex(where: { $0.id == d.id }) {
+                    let on = store.drawings[i].processed != true
+                    store.drawings[i].processed = on ? true : nil
+                    store.drawings[i].processedAt = on ? Date() : nil
+                    store.save()
+                }
+            } label: {
+                Label(d.processed == true ? "未加工に戻す" : "加工済み", systemImage: "checkmark.seal")
+            }
+            .tint(.green)
+        }
+    }
+
+    /// v4.0: 「さらに10件表示」のボタン
+    private func moreButton(rest: Int, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Spacer()
+                Image(systemName: "chevron.down.circle.fill").font(.title3)
+                Text("さらに\(min(10, rest))件表示(残り\(rest)件)").font(.subheadline.bold())
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    /// v4.0: 検索。図番・製番・品名・会社名のどれかに、入れた文字が含まれていれば当てはまる。
+    ///  全角・半角、大文字・小文字の違いは無視する。空白で区切ると、すべての言葉を含むものだけ
+    static func matches(_ d: DrawingRecord, _ query: String) -> Bool {
+        let words = normalize(query).split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
+        guard !words.isEmpty else { return true }
+        let target = normalize([d.drawingNumber, d.productNumber, d.title, d.company ?? ""].joined(separator: " "))
+        return words.allSatisfy { target.contains($0) }
+    }
+
+    private static func normalize(_ s: String) -> String {
+        let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
+        return half.lowercased()
+    }
+
+    /// 行の2段目(図番・板の種類・製番)
+    private static func subtitle(_ d: DrawingRecord) -> String {
+        let n = d.parts.filter { $0.process == .laser }.count
+        var t = "\(d.drawingNumber)  板 \(n)種類"
+        if !d.productNumber.isEmpty { t += "  製番 \(d.productNumber)" }
+        return t
+    }
+
+    /// 「加工済み 11/28」
+    private static func processedText(_ d: DrawingRecord) -> String {
+        guard let at = d.processedAt else { return "加工済み" }
+        return "加工済み " + dayText(at)
+    }
+
+    private static func dayText(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "M/d"
+        return f.string(from: date)
+    }
+
 }

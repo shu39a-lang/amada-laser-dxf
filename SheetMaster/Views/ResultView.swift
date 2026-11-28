@@ -14,9 +14,6 @@ struct ResultView: View {
     @State private var zooming: PartRef?
     @State private var comparing: PartRef?
     @State private var addingPart = false
-    /// v4.0: パソコンで作ったDXFを取り込む
-    @State private var importingDXF = false
-    @State private var importMessage: String?
     @State private var showExport = false
     @State private var showOriginal = false
     /// v3.6
@@ -45,26 +42,8 @@ struct ResultView: View {
                     // v4.0: 会社名(DXFの保存フォルダの分類)。読み取れなければここで入力する
                     CompanyField(drawingID: drawingID, onRed: true)
 
-                    // v4.0: 確認の進み具合と、加工済みの印
-                    let incl = laser.filter { $0.include }
-                    let ok = incl.filter { $0.isConfirmed }.count
-                    HStack {
-                        Text("確認済み \(ok) / \(incl.count)")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(ok == incl.count && !incl.isEmpty ? Color.green : Color.yellow)
-                        Spacer()
-                        Button {
-                            toggleProcessed()
-                        } label: {
-                            Label(d.processed == true ? "加工済み" : "加工済みにする",
-                                  systemImage: d.processed == true ? "checkmark.seal.fill" : "seal")
-                                .font(.subheadline.bold())
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(d.processed == true ? Color.green : Color.white)
-                    }
-                    // v4.0: 色の意味
-                    AttentionLegend()
+                    // v4.0: 確認の進み具合・加工済みの印・色の意味(別の小さな画面部品にした)
+                    ResultStatusBar(drawingID: drawingID)
 
                     if !d.questions.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -115,22 +94,8 @@ struct ResultView: View {
                     Text("図面に描かれているのに出てこない板(両端の妻板など)があれば、ここから「①の下の台形も板」のように一言書いて追加できます。")
                         .font(.caption).foregroundStyle(.secondary)
 
-                    // v4.0: パソコンで作ったDXFを、この図面の部品として取り込む
-                    Button {
-                        importingDXF = true
-                    } label: {
-                        Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
-                    Text("手入力でしか作れない複雑な板などを、パソコンで作ったDXFのまま、この図面の部品として一緒にしておけます。OneDrive・Googleドライブ・iCloud・「ファイル」アプリから選べます(いくつでも)。形もDXFも変えずにそのまま送ります。")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if let m = importMessage {
-                        Text(m).font(.caption.bold())
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .attention(.check)
-                    }
+                    // v4.0: パソコンで作ったDXFを、この図面の部品として取り込む(別の小さな画面部品にした)
+                    ImportDXFSection(drawingID: drawingID)
 
                     if !others.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
@@ -204,10 +169,7 @@ struct ResultView: View {
             .sheet(isPresented: $addingPart) {
                 AddPartSheet(drawingID: drawingID)
             }
-            .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
-                          allowsMultipleSelection: true) { result in
-                importDXF(result)
-            }
+
             .sheet(isPresented: $makingShape) {
                 ShapePartSheet(drawingID: drawingID)
             }
@@ -1046,9 +1008,41 @@ extension ResultView {
         store.drawings[a].parts[b] = p
         store.save()
     }
+}
 
-    /// v4.0: 加工済みの印を付ける/外す
-    func toggleProcessed() {
+
+/// v4.0: 「② 形を確かめる」の上の、確認の進み具合・加工済みの印・色の意味
+struct ResultStatusBar: View {
+    @Environment(AppStore.self) private var store
+    let drawingID: UUID
+
+    var body: some View {
+        let d = store.drawings.first(where: { $0.id == drawingID })
+        let incl = (d?.parts ?? []).filter { $0.process == .laser && $0.include }
+        let ok = incl.filter { $0.isConfirmed }.count
+        let allOK = ok == incl.count && !incl.isEmpty
+        let processed = d?.processed == true
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("確認済み \(ok) / \(incl.count)")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(allOK ? Color.green : Color.yellow)
+                Spacer()
+                Button {
+                    toggleProcessed()
+                } label: {
+                    Label(processed ? "加工済み" : "加工済みにする",
+                          systemImage: processed ? "checkmark.seal.fill" : "seal")
+                        .font(.subheadline.bold())
+                }
+                .buttonStyle(.bordered)
+                .tint(processed ? Color.green : Color.white)
+            }
+            AttentionLegend()
+        }
+    }
+
+    private func toggleProcessed() {
         guard let a = store.drawings.firstIndex(where: { $0.id == drawingID }) else { return }
         let on = store.drawings[a].processed != true
         store.drawings[a].processed = on ? true : nil
@@ -1057,13 +1051,44 @@ extension ResultView {
     }
 }
 
+/// v4.0: パソコンで作ったDXFを、この図面の部品として取り込むボタン
+struct ImportDXFSection: View {
+    @Environment(AppStore.self) private var store
+    let drawingID: UUID
+    @State private var importing = false
+    @State private var message: String?
 
-extension ResultView {
-    /// v4.0: 選んだDXFファイルを、この図面の部品として追加する
-    @MainActor func importDXF(_ result: Result<[URL], Error>) {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                importing = true
+            } label: {
+                Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            Text("手入力でしか作れない複雑な板などを、パソコンで作ったDXFのまま、この図面の部品として一緒にしておけます。OneDrive・Googleドライブ・iCloud・「ファイル」アプリから選べます(いくつでも)。形もDXFも変えずにそのまま送ります。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let m = message {
+                Text(m)
+                    .font(.caption.bold())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .attention(.check)
+            }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [ImportedDXF.contentType],
+                      allowsMultipleSelection: true) { result in
+            importDXF(result)
+        }
+    }
+
+    /// 選んだDXFファイルを、この図面の部品として追加する
+    private func importDXF(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result,
               let di = store.drawings.firstIndex(where: { $0.id == drawingID }) else {
-            importMessage = "ファイルを選べませんでした"
+            message = "ファイルを選べませんでした"
             return
         }
         var added = 0
@@ -1077,10 +1102,11 @@ extension ResultView {
             }
             let base = u.deletingPathExtension().lastPathComponent
             let g = ImportedDXF.guess(from: base)
+            let defaultMaterial = store.drawings[di].parts.first(where: { $0.process == .laser })?.material ?? ""
             var p = Part()
             p.partKey = PartOps.newKey(store.drawings[di])
             p.name = base + "(取り込みDXF)"
-            p.material = g.material ?? (store.drawings[di].parts.first(where: { $0.process == .laser })?.material ?? "")
+            p.material = g.material ?? defaultMaterial
             p.thickness = g.thickness
             p.thicknessSource = g.thickness == nil ? "unknown" : "user"
             p.quantity = g.quantity ?? 1
@@ -1093,10 +1119,14 @@ extension ResultView {
             added += 1
         }
         store.save()
-        var msg = added > 0 ? "\(added)個のDXFを部品として追加しました。材質・板厚・数量を確かめてください(赤い所は必ず入力)" : ""
-        if !failed.isEmpty {
-            msg += (msg.isEmpty ? "" : "\n") + "読み込めなかったファイル: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
+        var msg = ""
+        if added > 0 {
+            msg = "\(added)個のDXFを部品として追加しました。材質・板厚・数量を確かめてください(赤い所は必ず入力)"
         }
-        importMessage = msg
+        if !failed.isEmpty {
+            if !msg.isEmpty { msg += "\n" }
+            msg += "読み込めなかったファイル: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
+        }
+        message = msg
     }
 }

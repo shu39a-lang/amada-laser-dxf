@@ -1,4 +1,4 @@
-# SHEET MASTER v4.0(完成版一式)
+# SHEET MASTER v4.0.1(完成版一式)
 
 このフォルダは、そのままビルドしてアップロードできる Xcode プロジェクト一式です。
 **ソースコードの変更・既存コードとの合体はしないでください。**(前回、旧画面と混ざって読み取り結果が表示されませんでした)
@@ -19,6 +19,16 @@
 
 ## もしビルドエラーが出たら
 エラーの出た行の文法・型だけを直し、画面構成・読み取り処理・データの形は変えないこと。
+
+## v4.0.1(版の番号を上げた・ビルドを通りやすくした)
+- バージョンを 4.0.1 にした(プロジェクトの MARKETING_VERSION 2か所、`Models/Models.swift` の `AppInfo.version`、`archive.sh` の版の確認、`codemagic.yaml` の名前)
+- 新しい版がアプリに入らなかったため、ビルドで止まる危険を減らした(動きは同じ)
+  - 大きな画面の中に足した部分を、小さな画面部品に分けた(Swift が大きな画面の型を調べきれずにビルドが止まることがあるため)
+    - `Views/ResultView.swift`: `ResultStatusBar`(確認済み・加工済み・色の意味)、`ImportDXFSection`(DXFの取り込み)
+    - `Views/HomeView.swift`: `DrawingListSections`(検索欄・未加工/加工済みの一覧・10件ずつ)
+  - 文字のつなぎ合わせを関数に分けた
+- `codemagic.yaml`: `sheet-master-` で始まるブランチ(例: sheet-master-v4-0-1)への push でもビルドが始まるようにした
+- 最初の画面と設定に「版 4.0.1(ビルド ○)」と出る。これが出ていれば新しい版
 
 ## v4.0 ビルドエラーの修正(Codemagic で終了コード65)
 - 原因: `Views/PreviewViews.swift` の `PhotoAlignment.make` で、`PhotoAlignment(…)` の引数 `manual:` と `otherView:` の順番が宣言と逆だった(Swift のコンパイルエラー)。宣言の順番に直した
