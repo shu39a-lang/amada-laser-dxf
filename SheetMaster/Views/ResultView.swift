@@ -1038,8 +1038,10 @@ struct ResultStatusBar: View {
                 .buttonStyle(.bordered)
                 .tint(processed ? Color.green : Color.white)
             }
+            AICostLine(drawingID: drawingID)
             AttentionLegend()
         }
+        .onAppear { CostLedger.shared.openDrawing = drawingID }
     }
 
     private func toggleProcessed() {
@@ -1128,5 +1130,29 @@ struct ImportDXFSection: View {
             msg += "読み込めなかったファイル: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
         }
         message = msg
+    }
+}
+
+/// v4.0.2: この図面の読み取りにかかったAIの費用(読み直し・写真合わせも含む)
+struct AICostLine: View {
+    let drawingID: UUID
+    var compact = false
+
+    var body: some View {
+        let _ = CostBoard.shared.version   // 費用が増えたら表示し直す
+        if let e = CostLedger.shared.entry(drawingID), e.usd > 0 {
+            if compact {
+                Text("AI費用 " + CostLedger.text(e.usd))
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "yensign.circle")
+                    Text("この図面のAI費用 " + CostLedger.text(e.usd))
+                    Text("(AIに\(e.calls)回)").foregroundStyle(.white.opacity(0.7))
+                }
+                .font(.footnote)
+                .foregroundStyle(.white)
+            }
+        }
     }
 }

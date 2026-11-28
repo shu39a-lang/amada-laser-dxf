@@ -458,6 +458,7 @@ struct DrawingListSections: View {
                     Text(Self.processedText(d))
                         .font(.caption2.bold()).foregroundStyle(.green)
                 }
+                AICostLine(drawingID: d.id, compact: true)   // v4.0.2
             }
         }
         .swipeActions(edge: .leading) {

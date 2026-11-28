@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import Observation
 
 enum ClaudeError: LocalizedError {
     case noAPIKey
@@ -181,6 +182,10 @@ struct ClaudeClient {
 
         var blocks: [Int: StreamBlock] = [:]
         var stop: String? = nil
+        // v4.0.2: 使ったトークンを記録(途中で切れても、そこまでの分は記録する)
+        var usage = CallUsage()
+        let model = self.model
+        defer { CostLedger.shared.record(usage, model: model) }
         for try await line in bytes.lines {
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
@@ -188,6 +193,8 @@ struct ClaudeClient {
                   let ev = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
             let type = ev["type"] as? String ?? ""
             switch type {
+            case "message_start":
+                if let m = ev["message"] as? [String: Any], let u = m["usage"] as? [String: Any] { usage.readStart(u) }
             case "content_block_start":
                 let idx = (ev["index"] as? NSNumber)?.intValue ?? 0
                 let cb = ev["content_block"] as? [String: Any] ?? [:]
@@ -214,6 +221,9 @@ struct ClaudeClient {
                 }
             case "message_delta":
                 if let dd = ev["delta"] as? [String: Any], let s = dd["stop_reason"] as? String { stop = s }
+                if let u = ev["usage"] as? [String: Any], let o = u["output_tokens"] as? NSNumber {
+                    usage.output = max(usage.output, o.intValue)
+                }
             case "error":
                 let e = ev["error"] as? [String: Any] ?? [:]
                 let et = e["type"] as? String ?? ""
@@ -334,4 +344,170 @@ final class ReceiveCounter: @unchecked Sendable {
         if total - lastShown >= step { lastShown = total; return total }
         return nil
     }
+}
+
+// MARK: - v4.0.2 図面ごとのAI費用の記録
+
+/// AIの料金表(1Mトークンあたりのドル)。料金が変わったらここを直す
+struct CostRates {
+    let input: Double, output: Double, write5m: Double, write1h: Double, read: Double
+
+    static func of(_ model: String) -> CostRates {
+        let m = model.lowercased()
+        if m.contains("haiku") { return CostRates(input: 0.10, output: 0.50, write5m: 0.125, write1h: 0.20, read: 0.01) }
+        if m.contains("sonnet") { return CostRates(input: 2, output: 10, write5m: 2.5, write1h: 4, read: 0.20) }
+        if m.contains("opus-5-5") { return CostRates(input: 4, output: 20, write5m: 5, write1h: 8, read: 0.20) }
+        // そのほか(Opus 5 など)は高めの料金で見積もる
+        return CostRates(input: 5, output: 25, write5m: 6.25, write1h: 10, read: 0.50)
+    }
+}
+
+/// 1回のAI呼び出しで使ったトークン(答えの usage から読む)
+struct CallUsage {
+    var input = 0, output = 0, write5m = 0, write1h = 0, read = 0
+
+    mutating func readStart(_ u: [String: Any]) {
+        func n(_ k: String, _ d: [String: Any]) -> Int { (d[k] as? NSNumber)?.intValue ?? 0 }
+        input = n("input_tokens", u)
+        read = n("cache_read_input_tokens", u)
+        if let c = u["cache_creation"] as? [String: Any] {
+            write5m = n("ephemeral_5m_input_tokens", c)
+            write1h = n("ephemeral_1h_input_tokens", c)
+        } else {
+            write5m = n("cache_creation_input_tokens", u)
+        }
+        if let o = u["output_tokens"] as? NSNumber { output = max(output, o.intValue) }
+    }
+
+    func usd(_ model: String) -> Double {
+        let r = CostRates.of(model)
+        let t = Double(input) * r.input + Double(output) * r.output + Double(write5m) * r.write5m
+            + Double(write1h) * r.write1h + Double(read) * r.read
+        return t / 1_000_000
+    }
+    var isEmpty: Bool { input + output + write5m + write1h + read == 0 }
+}
+
+/// 図面ごと・日ごとのAI費用の記録(端末内のファイルに保存)。
+///  どの図面の読み取りかは CostLedger.$drawingID(タスクにひもづく目印)で分かる
+final class CostLedger: @unchecked Sendable {
+    static let shared = CostLedger()
+    @TaskLocal static var drawingID: UUID? = nil
+
+    struct Entry: Codable {
+        var usd: Double = 0
+        var calls: Int = 0
+        var inputTokens: Int = 0
+        var outputTokens: Int = 0
+        var lastAt = Date()
+    }
+    private struct Store: Codable {
+        var drawings: [String: Entry] = [:]
+        /// "yyyyMMdd"(日本の日付) → ドル
+        var days: [String: Double] = [:]
+        var other: Entry = Entry()
+    }
+
+    private let lock = NSLock()
+    private var store = Store()
+    private let url: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("ai_cost_ledger.json")
+    }()
+
+    private init() {
+        if let d = try? Data(contentsOf: url), let s = try? JSONDecoder().decode(Store.self, from: d) { store = s }
+    }
+
+    private static func dayKey(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd"
+        return f.string(from: date)
+    }
+
+    func record(_ u: CallUsage, model: String) {
+        guard !u.isEmpty else { return }
+        let usd = u.usd(model)
+        let id = Self.drawingID
+        lock.lock()
+        func add(_ e: inout Entry) {
+            e.usd += usd; e.calls += 1
+            e.inputTokens += u.input + u.write5m + u.write1h + u.read
+            e.outputTokens += u.output
+            e.lastAt = Date()
+        }
+        if let id {
+            var e = store.drawings[id.uuidString] ?? Entry()
+            add(&e)
+            store.drawings[id.uuidString] = e
+        } else {
+            add(&store.other)
+        }
+        store.days[Self.dayKey(Date()), default: 0] += usd
+        let data = try? JSONEncoder().encode(store)
+        lock.unlock()
+        try? data?.write(to: url, options: .atomic)
+        Task { @MainActor in CostBoard.shared.version += 1 }
+    }
+
+    /// いま開いている図面(写真合わせの「AIに探してもらう」の費用をこの図面に付けるため)
+    private var openID: UUID?
+    var openDrawing: UUID? {
+        get { lock.lock(); defer { lock.unlock() }; return openID }
+        set { lock.lock(); openID = newValue; lock.unlock() }
+    }
+
+    func entry(_ id: UUID) -> Entry? {
+        lock.lock(); defer { lock.unlock() }
+        return store.drawings[id.uuidString]
+    }
+
+    func usdToday() -> Double {
+        lock.lock(); defer { lock.unlock() }
+        return store.days[Self.dayKey(Date())] ?? 0
+    }
+
+    func usdThisMonth() -> Double {
+        let prefix = String(Self.dayKey(Date()).prefix(6))
+        lock.lock(); defer { lock.unlock() }
+        return store.days.filter { $0.key.hasPrefix(prefix) }.reduce(0) { $0 + $1.value }
+    }
+
+    /// 費用の記録がある図面の、1枚あたりの平均(ドル)と件数
+    func averagePerDrawing() -> (usd: Double, count: Int) {
+        lock.lock(); defer { lock.unlock() }
+        let v = store.drawings.values.filter { $0.usd > 0 }
+        guard !v.isEmpty else { return (0, 0) }
+        return (v.reduce(0) { $0 + $1.usd } / Double(v.count), v.count)
+    }
+
+    func clear() {
+        lock.lock()
+        store = Store()
+        lock.unlock()
+        try? FileManager.default.removeItem(at: url)
+        Task { @MainActor in CostBoard.shared.version += 1 }
+    }
+
+    // MARK: 円への換算(設定で変えられる)
+    static var yenPerDollar: Double {
+        get { let v = UserDefaults.standard.double(forKey: "yenPerDollar"); return v > 0 ? v : 155 }
+        set { UserDefaults.standard.set(newValue, forKey: "yenPerDollar") }
+    }
+    static func text(_ usd: Double) -> String {
+        let yen = usd * yenPerDollar
+        let y = yen < 10 ? String(format: "%.1f", yen) : String(Int(yen.rounded()))
+        return "約\(y)円($\(String(format: "%.2f", usd)))"
+    }
+}
+
+/// 費用が増えたことを画面に知らせる
+@MainActor
+@Observable
+final class CostBoard {
+    static let shared = CostBoard()
+    var version = 0
 }

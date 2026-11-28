@@ -41,6 +41,9 @@ struct SettingsView: View {
                 Toggle("曲げ線もDXFに入れる(BENDレイヤー)", isOn: $store.settings.includeBendLayer)
                 Toggle("ファイル名を英数字のみにする", isOn: $store.settings.asciiFileNames)
             }
+            // v4.0.2: AIの費用の目安
+            AICostSettingsSection()
+
             // v4.0: 保存しているデータの量
             Section {
                 LabeledContent("保存している図面", value: "\(store.drawings.count)件")
@@ -319,6 +322,36 @@ struct CameraPicker: UIViewControllerRepresentable {
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             parent.onPick(nil)
             parent.dismiss()
+        }
+    }
+}
+
+/// v4.0.2: AIの費用(今日・今月・図面1枚あたり)と、円への換算
+struct AICostSettingsSection: View {
+    @State private var rate = CostLedger.yenPerDollar
+    @State private var confirmClear = false
+
+    var body: some View {
+        let _ = CostBoard.shared.version
+        let avg = CostLedger.shared.averagePerDrawing()
+        Section {
+            LabeledContent("今日", value: CostLedger.text(CostLedger.shared.usdToday()))
+            LabeledContent("今月", value: CostLedger.text(CostLedger.shared.usdThisMonth()))
+            LabeledContent("図面1枚あたり平均",
+                           value: avg.count == 0 ? "まだ記録なし" : CostLedger.text(avg.usd) + "・\(avg.count)枚")
+            Stepper("1ドル = \(Int(rate))円", value: $rate, in: 80...250, step: 1)
+                .onChange(of: rate) { _, v in
+                    CostLedger.yenPerDollar = v
+                    CostBoard.shared.version += 1
+                }
+            Button("費用の記録を消す", role: .destructive) { confirmClear = true }
+                .confirmationDialog("費用の記録をすべて消しますか?", isPresented: $confirmClear, titleVisibility: .visible) {
+                    Button("消す", role: .destructive) { CostLedger.shared.clear() }
+                }
+        } header: {
+            Text("AIの費用(目安)")
+        } footer: {
+            Text("AIの答えに付いてくる使用量から、このiPhoneで計算した目安です。読み直し・写真合わせの分も、その図面に足します。正確な請求額は Claude Console の「コスト」で確かめてください(日付は世界標準時)。この版より前の読み取り分は記録されていません。")
         }
     }
 }

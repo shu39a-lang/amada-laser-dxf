@@ -31,6 +31,16 @@ struct DrawingReader {
                        into base: DrawingRecord,
                        hints: String,
                        progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        // v4.0.2: この読み取りのAI費用を、この図面の分として記録する
+        try await CostLedger.$drawingID.withValue(base.id) {
+            try await readInventoryBody(images: images, into: base, hints: hints, progress: progress)
+        }
+    }
+
+    private func readInventoryBody(images: [UIImage],
+                                   into base: DrawingRecord,
+                                   hints: String,
+                                   progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         await progress("写真を拡大タイルに分割中…")
         let prepared = ImagePreprocessor.prepare(images, grid: settings.tileMode.grid)
         guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
@@ -123,6 +133,15 @@ struct DrawingReader {
                    images: [UIImage],
                    prefetched: [UUID: Task<FlatPattern?, Never>] = [:],
                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        try await CostLedger.$drawingID.withValue(record.id) {
+            try await readFlatsBody(record: record, images: images, prefetched: prefetched, progress: progress)
+        }
+    }
+
+    private func readFlatsBody(record: DrawingRecord,
+                               images: [UIImage],
+                               prefetched: [UUID: Task<FlatPattern?, Never>],
+                               progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         var rec = record
         let targets = rec.parts.filter { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }
         if targets.isEmpty {
@@ -194,6 +213,13 @@ struct DrawingReader {
     ///  v4.0: previous に前回の回答(JSON)を渡すと「指示した所だけ直す」読み直しになる(速い)
     func reread(part: Part, drawing: DrawingRecord, images: [UIImage], previous: String? = nil,
                 progress: (@MainActor (String) -> Void)? = nil) async throws -> FlatPattern {
+        try await CostLedger.$drawingID.withValue(drawing.id) {
+            try await rereadBody(part: part, drawing: drawing, images: images, previous: previous, progress: progress)
+        }
+    }
+
+    private func rereadBody(part: Part, drawing: DrawingRecord, images: [UIImage], previous: String?,
+                            progress: (@MainActor (String) -> Void)?) async throws -> FlatPattern {
         let prepared = ImagePreprocessor.prepare(images, grid: settings.tileMode.grid)
         let counter = ReceiveCounter()
         return try await flatPattern(for: part, drawing: drawing, images: prepared, previous: previous) { n in
@@ -206,7 +232,9 @@ struct DrawingReader {
     /// v4.0: 先読み用。1部品の展開を読む(画像は準備済みのものを使う)
     func readOne(part: Part, drawing: DrawingRecord, prepared: [PreparedImage],
                  onProgress: @escaping (Int) -> Void) async throws -> FlatPattern {
-        try await flatPattern(for: part, drawing: drawing, images: prepared, onProgress: onProgress)
+        try await CostLedger.$drawingID.withValue(drawing.id) {
+            try await flatPattern(for: part, drawing: drawing, images: prepared, onProgress: onProgress)
+        }
     }
 
     // MARK: - 段階A
@@ -904,7 +932,15 @@ enum PartLocator {
     """
 
     static func locate(apiKey: String, model: String, image: UIImage, photoNo: Int, tap: CGPoint,
-                       partName: String, built: BuiltPart) async throws -> PhotoAlignment? {
+                       partName: String, built: BuiltPart, drawingID: UUID? = nil) async throws -> PhotoAlignment? {
+        try await CostLedger.$drawingID.withValue(drawingID ?? CostLedger.shared.openDrawing) {
+            try await locateBody(apiKey: apiKey, model: model, image: image, photoNo: photoNo, tap: tap,
+                                 partName: partName, built: built)
+        }
+    }
+
+    private static func locateBody(apiKey: String, model: String, image: UIImage, photoNo: Int, tap: CGPoint,
+                                   partName: String, built: BuiltPart) async throws -> PhotoAlignment? {
         let cs = corners(built)
         guard cs.count >= 2 else { return nil }
         // タップした所に赤い丸と十字を描き込んでから送る
