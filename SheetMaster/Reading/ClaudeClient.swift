@@ -513,6 +513,8 @@ final class CostLedger: @unchecked Sendable {
         var inputTokens: Int = 0
         var outputTokens: Int = 0
         var lastAt = Date()
+        /// v4.4.7: 読み取りにかかった時間(秒)の合計。古い記録には無いので Optional
+        var seconds: Double? = nil
     }
     private struct Store: Codable {
         var drawings: [String: Entry] = [:]
@@ -564,6 +566,26 @@ final class CostLedger: @unchecked Sendable {
         lock.unlock()
         try? data?.write(to: url, options: .atomic)
         Task { @MainActor in CostBoard.shared.version += 1 }
+    }
+
+    /// v4.4.7: 読み取りにかかった時間を図面に足す
+    func addSeconds(_ sec: Double, for id: UUID) {
+        guard sec > 0 else { return }
+        lock.lock()
+        var e = store.drawings[id.uuidString] ?? Entry()
+        e.seconds = (e.seconds ?? 0) + sec
+        store.drawings[id.uuidString] = e
+        let data = try? JSONEncoder().encode(store)
+        lock.unlock()
+        try? data?.write(to: url, options: .atomic)
+        Task { @MainActor in CostBoard.shared.version += 1 }
+    }
+
+    /// v4.4.7: 「約2分10秒」「約45秒」
+    static func timeText(_ sec: Double) -> String {
+        let s = Int(sec.rounded())
+        if s < 60 { return "約\(s)秒" }
+        return "約\(s / 60)分\(s % 60)秒"
     }
 
     /// いま開いている図面(写真合わせの「AIに探してもらう」の費用をこの図面に付けるため)

@@ -405,6 +405,8 @@ struct HomeView: View {
         if chimeOn { DoneChime.shared.requestPermission() }
         var rec = DrawingRecord()
         rec.imageFiles = images.compactMap { store.storeImage($0) }
+        // v4.4.7: 読み取りにかかった時間を測る(写真の準備からAIの答えまで)
+        let started = Date()
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
             let result: DrawingRecord
@@ -452,6 +454,7 @@ struct HomeView: View {
                 }
                 store.upsert(result)
             }
+            CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
             images = []
             picks = []
             hints = ""
