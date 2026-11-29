@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var keyText = ""
     @State private var saved = false
+    @AppStorage("doneChimeOn") private var chimeOn = true
 
     var body: some View {
         @Bindable var store = store
@@ -30,6 +31,18 @@ struct SettingsView: View {
                 Picker("拡大の細かさ", selection: $store.settings.tileMode) {
                     ForEach(TileMode.allCases) { Text($0.label).tag($0) }
                 }
+            }
+            // v4.2
+            Section {
+                Toggle("読み取りが終わったら音で知らせる", isOn: $chimeOn)
+                    .onChange(of: chimeOn) { _, on in
+                        if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
+                    }
+                if chimeOn {
+                    Button("音を試す") { DoneChime.shared.preview() }
+                }
+            } footer: {
+                Text("控えめなチャイム(約0.5秒)と軽い振動で知らせます。マナーモードでも鳴ります(大きさは本体の音量で調整)。別のアプリを見ているときは通知で知らせます。")
             }
             Section {
                 NavigationLink("曲げ控除表") { DeductionTableView() }

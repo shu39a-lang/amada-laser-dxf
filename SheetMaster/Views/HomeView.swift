@@ -8,6 +8,8 @@ struct HomeView: View {
     @State private var images: [UIImage] = []
     @State private var showCamera = false
     @State private var running = false
+    /// v4.2: 読み取りが終わったら音で知らせる(設定と同じスイッチ)
+    @AppStorage("doneChimeOn") private var chimeOn = true
     @State private var progressText = ""
     @State private var errorText: String?
     @State private var openID: UUID?
@@ -137,6 +139,15 @@ struct HomeView: View {
                 .disabled(images.isEmpty && !running)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
+                Toggle(isOn: $chimeOn) {
+                    Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
+                          systemImage: chimeOn ? "bell.fill" : "bell.slash")
+                        .font(.subheadline)
+                }
+                .onChange(of: chimeOn) { _, on in
+                    if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
+                }
                 if let e = errorText {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
@@ -246,6 +257,8 @@ struct HomeView: View {
         let keep = KeepAwake()
         keep.begin()
         defer { running = false; keep.end() }
+        // v4.2: 別のアプリを見ている間に終わったとき用に、通知の許可を求めておく(初回だけ確認が出る)
+        if chimeOn { DoneChime.shared.requestPermission() }
         var rec = DrawingRecord()
         rec.imageFiles = images.compactMap { store.storeImage($0) }
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
@@ -266,8 +279,10 @@ struct HomeView: View {
             picks = []
             hints = ""
             openID = result.id
+            DoneChime.shared.done(success: true, title: result.title)
         } catch {
             errorText = error.localizedDescription
+            DoneChime.shared.done(success: false)
             for f in rec.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
         }
     }

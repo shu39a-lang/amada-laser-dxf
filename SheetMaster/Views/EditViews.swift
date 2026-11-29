@@ -304,6 +304,7 @@ struct RereadSheet: View {
                 DrawingReader.syncStrips(in: &store.drawings[di2], parentID: pid)
                 store.save()
             }
+            DoneChime.shared.done(success: true, title: d.title)
             dismiss()
         } catch {
             errorText = error.localizedDescription
@@ -538,6 +539,7 @@ struct AddPartSheet: View {
                 DrawingReader.syncStrips(in: &store.drawings[di2], parentID: pid)
                 store.save()
             }
+            DoneChime.shared.done(success: true, title: d.title)
             dismiss()
         } catch {
             if let di2 = store.drawings.firstIndex(where: { $0.id == drawingID }),

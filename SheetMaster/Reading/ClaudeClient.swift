@@ -1,6 +1,9 @@
 import Foundation
 import UIKit
 import Observation
+import AVFoundation
+import AudioToolbox
+import UserNotifications
 
 enum ClaudeError: LocalizedError {
     case noAPIKey
@@ -510,4 +513,92 @@ final class CostLedger: @unchecked Sendable {
 final class CostBoard {
     static let shared = CostBoard()
     var version = 0
+}
+
+// MARK: - v4.2 読み取りが終わったら音で知らせる
+
+/// 読み取りが終わったときの音(オン・オフは設定と最初の画面のスイッチ。UserDefaults "doneChimeOn"、初期値オン)。
+///  - アプリを開いているとき: 控えめな「ポーン↑」の2音(約0.45秒)と軽い振動。失敗のときは低い音1回
+///  - 別のアプリを見ているとき: 通知(標準の通知音)で知らせる
+///  音はマナーモードでも鳴る(工場で気づけるように)。音量は控えめ(本体の音量に従う)
+@MainActor
+final class DoneChime {
+    static let shared = DoneChime()
+    nonisolated static let key = "doneChimeOn"
+    static var isOn: Bool {
+        UserDefaults.standard.object(forKey: key) as? Bool ?? true
+    }
+    private var player: AVAudioPlayer?
+
+    func done(success: Bool, title: String = "") {
+        guard Self.isOn else { return }
+        if UIApplication.shared.applicationState == .active {
+            play(success: success)
+            UINotificationFeedbackGenerator().notificationOccurred(success ? .success : .error)
+        } else {
+            notify(success: success, title: title)
+        }
+    }
+
+    /// スイッチを入れたときに1回鳴らして、音を確かめてもらう
+    func preview() { play(success: true) }
+
+    /// 別のアプリを見ているときの通知の許可を求める(スイッチを入れたとき・初めて読むとき)
+    func requestPermission() {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    private func notify(success: Bool, title: String) {
+        let c = UNMutableNotificationContent()
+        c.title = success ? "読み取りが終わりました" : "読み取りできませんでした"
+        c.body = title.isEmpty ? "SHEET MASTERを開いて確かめてください" : title
+        c.sound = .default
+        let req = UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)
+        UNUserNotificationCenter.current().add(req) { _ in }
+    }
+
+    private func play(success: Bool) {
+        // 成功: ラ(880Hz)→ミ(1318.5Hz) の上がる2音。失敗: 低いラ(440Hz)1音
+        let notes: [(Double, Double)] = success ? [(880, 0.16), (1318.5, 0.30)] : [(440, 0.35)]
+        let data = Self.wav(notes)
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, options: [.mixWithOthers])
+            try session.setActive(true)
+            let p = try AVAudioPlayer(data: data)
+            p.volume = 0.5
+            p.play()
+            player = p
+        } catch {
+            AudioServicesPlaySystemSound(1057)
+        }
+    }
+
+    /// 柔らかいチャイムの音(16bit・モノラル・44.1kHz の WAV)をその場で作る(音のファイルを足さないため)
+    nonisolated static func wav(_ notes: [(Double, Double)]) -> Data {
+        let rate = 44100.0
+        var samples: [Int16] = []
+        for (freq, dur) in notes {
+            let n = Int(rate * dur)
+            for i in 0..<n {
+                let t = Double(i) / rate
+                let attack = min(1, t / 0.01)          // 出だしのプツッという音を防ぐ
+                let decay = exp(-t * 7)                // ベルのように自然に消える
+                let tail = min(1, (dur - t) / 0.02)    // 終わりもなめらかに
+                let v = (sin(2 * Double.pi * freq * t) + 0.25 * sin(4 * Double.pi * freq * t)) / 1.25
+                let a = v * attack * decay * max(0, tail) * 0.7
+                samples.append(Int16(max(-1, min(1, a)) * 32767))
+            }
+        }
+        var d = Data()
+        func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { d.append(contentsOf: $0) } }
+        let size = UInt32(samples.count * 2)
+        d.append(contentsOf: Array("RIFF".utf8)); u32(36 + size)
+        d.append(contentsOf: Array("WAVE".utf8))
+        d.append(contentsOf: Array("fmt ".utf8)); u32(16); u16(1); u16(1); u32(44100); u32(44100 * 2); u16(2); u16(16)
+        d.append(contentsOf: Array("data".utf8)); u32(size)
+        for v in samples { u16(UInt16(bitPattern: v)) }
+        return d
+    }
 }

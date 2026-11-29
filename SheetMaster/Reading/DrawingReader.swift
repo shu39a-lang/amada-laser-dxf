@@ -1395,8 +1395,10 @@ final class BackgroundReads {
                     DrawingReader.syncStrips(in: &store.drawings[di], parentID: partID)
                     store.save()
                 }
+                DoneChime.shared.done(success: true, title: d.title)
             } catch {
                 errors[partID] = error.localizedDescription
+                DoneChime.shared.done(success: false)
             }
             running[partID] = nil
         }

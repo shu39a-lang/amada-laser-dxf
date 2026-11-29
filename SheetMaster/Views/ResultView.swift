@@ -816,8 +816,10 @@ struct InventoryReviewView: View {
             let pre = Prefetcher.shared.take(record: d)
             let result = try await reader.readFlats(record: d, images: imgs, prefetched: pre) { text in progressText = text }
             store.upsert(result)
+            DoneChime.shared.done(success: true, title: result.title)
         } catch {
             errorText = error.localizedDescription
+            DoneChime.shared.done(success: false)
         }
     }
 
@@ -843,8 +845,10 @@ struct InventoryReviewView: View {
             store.upsert(result)
             // v4.0: 部品一覧を読み直したら、先読みもやり直す
             Prefetcher.shared.start(record: result, images: imgs, reader: reader)
+            DoneChime.shared.done(success: true, title: result.title)
         } catch {
             errorText = error.localizedDescription
+            DoneChime.shared.done(success: false)
         }
     }
 }
@@ -1230,6 +1234,7 @@ struct ReadKindSwitchSection: View {
             try await Self.perform(store: store, drawingID: drawingID, as: k) { text in progressText = text }
         } catch {
             errorText = error.localizedDescription
+            DoneChime.shared.done(success: false)
         }
     }
 
@@ -1251,9 +1256,11 @@ struct ReadKindSwitchSection: View {
             result.kindSuggestionNote = nil
             store.upsert(result)
             Prefetcher.shared.start(record: result, images: imgs, reader: reader)
+            DoneChime.shared.done(success: true, title: result.title)
         } else {
             let result = try await reader.readSimple(kind: k, images: imgs, into: d, hints: d.hints ?? "", progress: progress)
             store.upsert(result)
+            DoneChime.shared.done(success: true, title: result.title)
         }
     }
 }
@@ -1327,6 +1334,7 @@ struct KindSuggestionBanner: View {
             try await ReadKindSwitchSection.perform(store: store, drawingID: drawingID, as: k) { text in progressText = text }
         } catch {
             errorText = error.localizedDescription
+            DoneChime.shared.done(success: false)
         }
     }
 
