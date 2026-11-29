@@ -107,6 +107,23 @@ final class ForcedToolSwitch: @unchecked Sendable {
     func disable(_ model: String) { lock.lock(); off.insert(model); lock.unlock() }
 }
 
+/// v4.4.2: 考える量(今の API の決まり)。
+///  最近のモデル(Opus 5.5・Sonnet 5.5 など)は、何も指定しないと見えない所で自由に考える(料金は考えた分もかかり、max_tokens にも数える)。
+///  考える量を数(budget_tokens)で指定すると 400 になり、4.4.1 まではそのたびに指定を外して送り直していたため、
+///  AI は見えない所で好きなだけ考えていた(数分・数十円・途中で切れる原因)。
+///  今は thinking: adaptive + output_config.effort(low / medium / high)で深さを指定する。
+///  Sonnet は thinking: disabled で考えないにできる。Opus 5.5 は disabled が 400 なので effort: low で最小にする
+enum ThinkLevel: String {
+    case off, low, medium, high
+    /// 今までの「考える量(トークン数)」を段階に直す
+    static func from(budget: Int) -> ThinkLevel {
+        if budget <= 0 { return .off }
+        if budget <= 5000 { return .low }
+        if budget <= 10000 { return .medium }
+        return .high
+    }
+}
+
 /// Claude Messages API を呼び出し、ツール入力(JSON)で受け取る。
 /// v2.6: ストリーミング(少しずつ受信)に変更。
 ///   v2.5 までは回答が全部できるまで通信が無言になり、長い図面では途中で接続が切れて「読み取れない」になっていた。
@@ -140,7 +157,12 @@ struct ClaudeClient {
         }
         let systemWithRule = system + "\n\n【回答方法】必ず \(toolName) ツールを1回だけ呼び出して回答すること。文章だけで答えてはいけない。ツールを呼び出す前に、説明・考えの文章を一切書かないこと(すぐにツールを呼び出す)。"
 
-        func makeRequest(thinking: Bool) throws -> URLRequest {
+        var level = ThinkLevel.from(budget: thinkingBudget)
+        var dropThinking = false
+        var dropEffort = false
+
+        func makeRequest() throws -> URLRequest {
+            let tf = Self.thinkingFields(model: model, level: level, dropThinking: dropThinking, dropEffort: dropEffort)
             // v4.0: 指示文(system)もAIに覚えさせる。同じ指示文で続けて送ると、読み始めが速くなる
             let longTTL = !CacheTTLSwitch.shared.disabled
             let systemBlocks: [[String: Any]] = [[
@@ -157,17 +179,12 @@ struct ClaudeClient {
                 // v4.2.8: 考える機能を使わないときは、ツール(答えのデータ)だけを書かせる。
                 //  auto のままだと、答えの前に長い文章を書いて時間と費用が何倍にもなっていた
                 //  (考える機能を使うときは、API の決まりで auto しか使えない)
-                "tool_choice": (thinking || ForcedToolSwitch.shared.disabled(model))
+                "tool_choice": (!tf.thinkingOff || ForcedToolSwitch.shared.disabled(model))
                     ? ["type": "auto"] : ["type": "tool", "name": toolName],
                 "messages": [["role": "user", "content": Self.withCacheTTL(content, longTTL: longTTL)]]
             ]
-            if thinking {
-                body["thinking"] = ["type": "enabled", "budget_tokens": thinkingBudget]
-            } else if !DisableThinkingParamSwitch.shared.unsupported {
-                // v4.4.1: 考えないときは、はっきり「考えない」と指定する。
-                //  指定しないと、最近のモデルは見えない所で自動的に考え、答えが何万トークンにもなっていた
-                body["thinking"] = ["type": "disabled"]
-            }
+            // v4.4.2: 考える量(thinking / output_config)
+            for (k, v) in tf.fields { body[k] = v }
             var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -177,8 +194,6 @@ struct ClaudeClient {
             return req
         }
 
-        var useThinking = thinkingBudget > 0 && thinkingBudget < maxTokens && !ThinkingSwitch.shared.disabled
-        var thinkingRetried = false
         var lastError: Error = ClaudeError.network("unknown")
         var formatRetried = false
         var refusalRetries = 0
@@ -187,7 +202,7 @@ struct ClaudeClient {
         while attempt < waits.count {
             if waits[attempt] > 0 { try await Task.sleep(nanoseconds: waits[attempt] * 1_000_000_000) }
             do {
-                let req = try makeRequest(thinking: useThinking)
+                let req = try makeRequest()
                 return try await streamOnce(req, toolName: toolName, onProgress: onProgress)
             } catch ClaudeError.http(let code, let msg) {
                 // v4.0: 1時間の覚えさせ方(ttl)に対応していなければ、5分に戻して、すぐ再送
@@ -201,17 +216,14 @@ struct ClaudeClient {
                     ForcedToolSwitch.shared.disable(model)
                     continue
                 }
-                // v4.4.1: 「考えない」の指定に対応していなければ、外してすぐ再送
-                if code == 400, !useThinking, !DisableThinkingParamSwitch.shared.unsupported,
-                   msg.lowercased().contains("thinking") {
-                    DisableThinkingParamSwitch.shared.unsupported = true
+                // v4.4.2: 考える量の指定に対応していなければ、その項目だけ外してすぐ再送(この1回の送信だけ)
+                let lower = msg.lowercased()
+                if code == 400, !dropEffort, lower.contains("effort") || lower.contains("output_config") {
+                    dropEffort = true
                     continue
                 }
-                // 考える機能に対応していないモデル・設定なら外して、すぐ再送
-                if code == 400, useThinking, !thinkingRetried, msg.lowercased().contains("thinking") || msg.lowercased().contains("budget") {
-                    ThinkingSwitch.shared.disabled = true
-                    useThinking = false
-                    thinkingRetried = true
+                if code == 400, !dropThinking, lower.contains("thinking") {
+                    dropThinking = true
                     continue
                 }
                 lastError = ClaudeError.http(code, msg)
@@ -223,7 +235,7 @@ struct ClaudeClient {
                 //  再送は1回だけにし、考える機能(thinking)を外して送る
                 if refusalRetries < 1 && attempt < waits.count - 1 {
                     refusalRetries += 1; attempt += 1
-                    useThinking = false
+                    level = .off
                     continue
                 }
                 throw lastError
@@ -828,6 +840,8 @@ extension ClaudeClient {
     func callPlainJSON(system: String, content: [[String: Any]], maxTokens: Int, thinkingBudget: Int = 0,
                        onProgress: ((Int) -> Void)? = nil) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw ClaudeError.noAPIKey }
+        var dropThinking = false
+        var dropEffort = false
         func makeRequest() throws -> URLRequest {
             var body: [String: Any] = [
                 "model": model,
@@ -836,11 +850,9 @@ extension ClaudeClient {
                 "system": system + "\n\n【回答方法】JSON のオブジェクトを1つだけ返す。前後に説明の文章を書かない。```で囲まない。",
                 "messages": [["role": "user", "content": content]]
             ]
-            if thinkingBudget >= 1024 && thinkingBudget < maxTokens && !ThinkingSwitch.shared.disabled {
-                body["thinking"] = ["type": "enabled", "budget_tokens": thinkingBudget]
-            } else if !DisableThinkingParamSwitch.shared.unsupported {
-                body["thinking"] = ["type": "disabled"]
-            }
+            let tf = Self.thinkingFields(model: model, level: ThinkLevel.from(budget: thinkingBudget),
+                                         dropThinking: dropThinking, dropEffort: dropEffort)
+            for (k, v) in tf.fields { body[k] = v }
             var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
             req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -857,11 +869,10 @@ extension ClaudeClient {
                 return try await streamOnce(try makeRequest(), toolName: "", onProgress: onProgress)
             } catch ClaudeError.http(let code, let msg) {
                 lastError = ClaudeError.http(code, msg)
-                if code == 400, msg.lowercased().contains("thinking") {
-                    // 考える/考えないの指定に対応していなければ、外してすぐ再送
-                    if thinkingBudget >= 1024, !ThinkingSwitch.shared.disabled { ThinkingSwitch.shared.disabled = true; continue }
-                    if !DisableThinkingParamSwitch.shared.unsupported { DisableThinkingParamSwitch.shared.unsupported = true; continue }
-                }
+                // 考える量の指定に対応していなければ、その項目だけ外してすぐ再送
+                let lower = msg.lowercased()
+                if code == 400, !dropEffort, lower.contains("effort") || lower.contains("output_config") { dropEffort = true; continue }
+                if code == 400, !dropThinking, lower.contains("thinking") { dropThinking = true; continue }
                 if [429, 500, 502, 503, 504, 529].contains(code) { attempt += 1; continue }
                 throw lastError
             } catch let e as ClaudeError {
@@ -873,5 +884,32 @@ extension ClaudeClient {
             }
         }
         throw lastError
+    }
+}
+
+
+// MARK: - v4.4.2 考える量の指定(thinking / output_config)
+
+extension ClaudeClient {
+    /// - returns: fields = 送る内容に足す項目、thinkingOff = 本当に考えない(ツールの強制が使える)
+    static func thinkingFields(model: String, level: ThinkLevel,
+                               dropThinking: Bool, dropEffort: Bool) -> (fields: [String: Any], thinkingOff: Bool) {
+        var out: [String: Any] = [:]
+        let opus = model.lowercased().contains("opus")
+        if level == .off && !opus {
+            // Sonnet など: はっきり「考えない」
+            if !dropThinking {
+                out["thinking"] = ["type": "disabled"]
+                return (out, true)
+            }
+            if !dropEffort { out["output_config"] = ["effort": "low"] }
+            return (out, false)
+        }
+        // 考える(Opus 5.5 は「考えない」を指定できないので、off でも low にする)。
+        //  考えている途中の要約も流してもらう(display: summarized。料金は同じ。通信が無言にならず、受信の字数も増える)
+        let effort = level == .off ? "low" : level.rawValue
+        if !dropThinking { out["thinking"] = ["type": "adaptive", "display": "summarized"] }
+        if !dropEffort { out["output_config"] = ["effort": effort] }
+        return (out, false)
     }
 }
