@@ -623,3 +623,58 @@ report_flat_pattern ツールで1回だけ返す。analysis は300字以内、un
         return s
     }
 }
+
+// MARK: - v4.2.6 Claude(チャット)に送る指示文(APIを使わないので費用がかからない)
+
+extension Prompts {
+    /// 最初の画面の「Claudeに送る指示文をコピー」で使う。答えの形は「sheetmaster-1」(DrawingReader.importPasted で読む)
+    static let chatPromptMarker = "【SHEET MASTER 読み取り依頼(sheetmaster-1)】"
+
+    static func chatPrompt(tapTable: [TapDrillRow]) -> String {
+        let taps = tapTable.map { "\($0.size)→φ\(Fmt.num($0.drill))" }.joined(separator: "、")
+        return chatPromptMarker + """
+
+添付の図面写真(板金の製作図・第三角法)を読み、レーザーで抜く展開板のデータを、最後に JSON で1つだけ返してください。
+
+【進め方】
+1. 表題欄・部品表・赤いスタンプ・手書きから、図番・品名・会社名・製番・材質・板厚・数量を読む。読めない所は空にし、推測で埋めない。
+2. 図面にある板を数える。曲げでつながった面は1枚の板。溶接で付く別の板は別の部品にする。ナットなどの購入品は入れない。
+3. 板ごとに、断面図(板が細い二重線で折れ線に見える図)から曲げの順と各面の外寸を決め、各面が平らに見える図から幅・形・穴を読む。
+4. 下の決まりで展開の座標を作る。控除はアプリが控除表で引くので、外寸を積み上げるだけにする。
+5. 手書きの展開寸法(例: L=185.7)や控除(例: −0.8)、外/内の書き込みがあれば、最優先で使い、計算と合うかを確かめる。
+6. 合わない所・読めない所は questions か uncertain に書く。
+
+【座標の決まり】
+- 単位mm。原点は展開形の左下、Xは右、Yは上。outline は反時計回りの頂点の列(最初の点を最後に重ねない)。
+- 曲げ板は developed_by="outer_dims"。断面の1つ目の面を一番下に置き、外寸を下から積み上げる。曲げ線は横の線(axis="y")で、position は外寸の積み上げ(1本目 = 1つ目の面の外寸)。曲げ線の上には板の左右の端の頂点を必ず置く。
+- 平板は developed_by="flat"。bends は空。
+- C面取り: 頂点に corner_type="chamfer"、corner_size。R: corner_type="radius"、corner_size=半径。円弧の辺: arc_to_next = {"cx","cy","clockwise"}。
+- 「指示なき角はR1〜2」「糸面取り」などの一般注記は形に入れない。
+- 丸穴 {"type":"circle","cx","cy","d"}。タップ穴は下穴径にする(\(taps))。「φ7後M6ナット溶接」はφ7。
+- 長穴 {"type":"slot","x1","y1","x2","y2","width"}(x1,y1/x2,y2 は両端の半円の中心)。角穴 {"type":"rect","cx","cy","w","h","corner_r"}。
+- 円弧長穴 {"type":"arc_slot","cx","cy","r","width","start_angle","end_angle"}(cx,cy=円弧の中心、r=長穴の中心線の半径、角度は度で0°=右・90°=上、start から反時計回りに end まで)。
+- 円弧・Rを細かい点の列で書かない。
+- 「本図通り1個・勝手反対1個」「②は①に対称」などは mirror_pair=true。quantity は本図通りの数。
+
+【返す JSON(この形だけ。```json で囲んでよい)】
+{
+ "format": "sheetmaster-1",
+ "drawing_number": "", "title": "", "company": "", "product_number": "",
+ "notes": [], "questions": [], "unused_dimensions": [],
+ "parts": [
+  {
+   "part_name": "", "material": "", "thickness_mm": 0, "quantity": 1, "mirror_pair": false,
+   "developed_by": "outer_dims", "bends_count": 1,
+   "section": [{"name": "", "outer_length": 0, "how": "外寸の出し方"}],
+   "outline": [{"x": 0, "y": 0}],
+   "holes": [],
+   "bends": [{"axis": "y", "position": 0, "angle_deg": 90}],
+   "hole_callouts": ["図面の穴の指示を書かれたとおりに(例: 2-M5)"],
+   "key_dimensions": [{"label": "全体の横", "value": 0, "axis": "x"}, {"label": "全体の縦(外寸の合計)", "value": 0, "axis": "y"}],
+   "uncertain": [], "confidence": 0.9
+  }
+ ]
+}
+"""
+    }
+}

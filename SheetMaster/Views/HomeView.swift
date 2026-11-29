@@ -21,6 +21,8 @@ struct HomeView: View {
     /// v4.2: Claudeの答えを貼り付けて作る
     @State private var showPaste = false
     @State private var pastedID: UUID?
+    /// v4.2.6: 指示文のコピー・コピーした答えから作る ときの知らせ
+    @State private var pasteMessage: String?
     /// v4.2.4: パソコンで作ったDXFを取り込んで図面を作る
     @State private var importingDXF = false
     @State private var dxfMessage: String?
@@ -167,8 +169,29 @@ struct HomeView: View {
 
             // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
             Section {
+                // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
+                Button {
+                    UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
+                    pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、下の「ペースト」を押します。"
+                } label: {
+                    Label("① Claudeに送る指示文をコピー", systemImage: "text.badge.plus")
+                }
+                HStack {
+                    Text("② Claudeの答えをコピーしたら")
+                        .font(.subheadline)
+                    Spacer()
+                    PasteButton(payloadType: String.self) { strings in
+                        let text = strings.joined(separator: "\n")
+                        Task { @MainActor in importFromClipboard(text) }
+                    }
+                    .buttonBorderShape(.capsule)
+                    .labelStyle(.titleAndIcon)
+                }
+                if let m = pasteMessage {
+                    Text(m).font(.caption.bold()).foregroundStyle(.orange)
+                }
                 Button { showPaste = true } label: {
-                    Label("Claudeの答えを貼り付けて作る", systemImage: "doc.on.clipboard")
+                    Label("貼り付け画面を開く(図面の写真も付ける)", systemImage: "doc.on.clipboard")
                 }
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
                 Button { importingDXF = true } label: {
@@ -178,7 +201,7 @@ struct HomeView: View {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
             } footer: {
-                Text("Claudeの答え: Claudeのアプリに図面の写真と指示文を送り、返ってきた答えをコピーして貼り付けます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
+                Text("Claudeの答え: ①で指示文をコピーし、Claudeのアプリに図面の写真と一緒に送ります。返ってきた答えをコピーして戻り、②の「ペースト」を押すと、すぐ結果の画面が開きます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
             }
 
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
@@ -249,6 +272,23 @@ struct HomeView: View {
         }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
+        }
+    }
+
+    // MARK: v4.2.6 コピーしたClaudeの答えから、すぐ図面を作る
+
+    @MainActor private func importFromClipboard(_ text: String) {
+        if text.contains(Prompts.chatPromptMarker) {
+            pasteMessage = "コピーされているのは指示文です。Claudeの答えをコピーしてから「ペースト」を押してください。"
+            return
+        }
+        do {
+            let rec = try DrawingReader.importPasted(text)
+            store.upsert(rec)
+            pasteMessage = nil
+            openID = rec.id
+        } catch {
+            pasteMessage = error.localizedDescription
         }
     }
 
