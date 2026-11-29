@@ -55,6 +55,16 @@ final class ThinkingSwitch: @unchecked Sendable {
     }
 }
 
+/// v4.2.9: tool_choice に "tool"(答えのデータだけを書かせる)を使えないモデルだと分かったら、以後は auto にする
+///  (Sonnet 5.5 は 400「tool_choice: type "tool" and "any" are not supported for this model」になる)
+final class ForcedToolSwitch: @unchecked Sendable {
+    static let shared = ForcedToolSwitch()
+    private let lock = NSLock()
+    private var off: Set<String> = []
+    func disabled(_ model: String) -> Bool { lock.lock(); defer { lock.unlock() }; return off.contains(model) }
+    func disable(_ model: String) { lock.lock(); off.insert(model); lock.unlock() }
+}
+
 /// Claude Messages API を呼び出し、ツール入力(JSON)で受け取る。
 /// v2.6: ストリーミング(少しずつ受信)に変更。
 ///   v2.5 までは回答が全部できるまで通信が無言になり、長い図面では途中で接続が切れて「読み取れない」になっていた。
@@ -86,7 +96,7 @@ struct ClaudeClient {
               let schema = try JSONSerialization.jsonObject(with: schemaData) as? [String: Any] else {
             throw ClaudeError.noToolResult("schema")
         }
-        let systemWithRule = system + "\n\n【回答方法】必ず \(toolName) ツールを1回だけ呼び出して回答すること。文章だけで答えてはいけない。"
+        let systemWithRule = system + "\n\n【回答方法】必ず \(toolName) ツールを1回だけ呼び出して回答すること。文章だけで答えてはいけない。ツールを呼び出す前に、説明・考えの文章を一切書かないこと(すぐにツールを呼び出す)。"
 
         func makeRequest(thinking: Bool) throws -> URLRequest {
             // v4.0: 指示文(system)もAIに覚えさせる。同じ指示文で続けて送ると、読み始めが速くなる
@@ -105,7 +115,8 @@ struct ClaudeClient {
                 // v4.2.8: 考える機能を使わないときは、ツール(答えのデータ)だけを書かせる。
                 //  auto のままだと、答えの前に長い文章を書いて時間と費用が何倍にもなっていた
                 //  (考える機能を使うときは、API の決まりで auto しか使えない)
-                "tool_choice": thinking ? ["type": "auto"] : ["type": "tool", "name": toolName],
+                "tool_choice": (thinking || ForcedToolSwitch.shared.disabled(model))
+                    ? ["type": "auto"] : ["type": "tool", "name": toolName],
                 "messages": [["role": "user", "content": Self.withCacheTTL(content, longTTL: longTTL)]]
             ]
             if thinking {
@@ -137,6 +148,11 @@ struct ClaudeClient {
                 if code == 400, !CacheTTLSwitch.shared.disabled,
                    msg.lowercased().contains("ttl") || msg.lowercased().contains("cache_control") {
                     CacheTTLSwitch.shared.disabled = true
+                    continue
+                }
+                // v4.2.9: tool_choice の "tool" に対応していないモデルなら、auto に戻して、すぐ再送
+                if code == 400, !ForcedToolSwitch.shared.disabled(model), msg.lowercased().contains("tool_choice") {
+                    ForcedToolSwitch.shared.disable(model)
                     continue
                 }
                 // 考える機能に対応していないモデル・設定なら外して、すぐ再送
