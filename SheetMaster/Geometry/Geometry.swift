@@ -1343,3 +1343,182 @@ enum ShapeTemplates {
         return (f, nil)
     }
 }
+
+// MARK: - v4.2.2 面ごとに分ける(見比べ・寸法の照合用。AIは使わない)
+
+/// 曲げ板を曲げ線で面に分けたもの。座標は「図面の寸法のまま」(控除を引く前の外寸)で、
+///  その面の左下を原点にする。図面の各ビューに描かれた面と、そのまま重ねて比べられる
+struct FacePiece {
+    var name: String
+    var built: BuiltPart
+}
+
+enum FaceSplitter {
+    /// 面に分けられないとき(曲げなし・箱形・面モデル)は空。理由は note で返す
+    static func split(part: Part) -> (faces: [FacePiece], note: String?) {
+        guard part.importedDXF == nil, let f = part.flat else { return ([], nil) }
+        guard !f.bends.isEmpty else { return ([], nil) }   // 曲げの無い板は「展開」がそのまま図面の寸法
+        guard f.developedBy == .outerDims else {
+            return ([], "この部品は面ごとの表示に対応していない書き方です(展開全体で比べてください)")
+        }
+        let allY = f.bends.allSatisfy { $0.axis == .y }
+        let allX = f.bends.allSatisfy { $0.axis == .x }
+        guard allY || allX else {
+            return ([], "縦横の両方に曲げがある箱形は、面ごとの表示に対応していません(展開全体で比べてください)")
+        }
+        let axisY = allY
+        var w: [String] = []
+        let outline = Geometry.polygonSegments(f.outline, warnings: &w)
+        // 円弧は細かい線分に直してから切る(表示と照合用なので十分な細かさ)
+        var lines: [(P2, P2)] = []
+        for s in outline {
+            switch s {
+            case .line(let a, let b): lines.append((a, b))
+            case .arc, .circle:
+                let pts = Geometry.sampled([s])
+                if pts.count >= 2 { for i in 0..<(pts.count - 1) { lines.append((pts[i], pts[i + 1])) } }
+            }
+        }
+        func v(_ p: P2) -> Double { axisY ? p.y : p.x }
+        let vals = lines.flatMap { [v($0.0), v($0.1)] }
+        guard let lo = vals.min(), let hi = vals.max(), hi > lo else { return ([], nil) }
+        let cuts = [lo] + f.bends.map { $0.position }.filter { $0 > lo + 0.01 && $0 < hi - 0.01 }.sorted() + [hi]
+        let names = sectionNames(f.rawJSON)
+        var out: [FacePiece] = []
+        for k in 0..<(cuts.count - 1) {
+            let a = cuts[k], b = cuts[k + 1]
+            guard b - a > 0.01 else { continue }
+            var segs: [(P2, P2)] = []
+            for (p, q) in lines {
+                if let c = clip(p, q, a, b, axisY: axisY) { segs.append(c) }
+            }
+            // 面の端(曲げ線・板の端)の線: 切った線の端点のうち境目の上にあるものを、2つずつ結ぶ
+            for edge in [a, b] {
+                var xs: [Double] = []
+                for (p, q) in segs {
+                    for pt in [p, q] where abs(v(pt) - edge) < 0.01 { xs.append(axisY ? pt.x : pt.y) }
+                }
+                xs.sort()
+                var uniq: [Double] = []
+                for x in xs where uniq.last.map({ abs($0 - x) > 0.01 }) ?? true { uniq.append(x) }
+                var i = 0
+                while i + 1 < uniq.count {
+                    let p = axisY ? P2(x: uniq[i], y: edge) : P2(x: edge, y: uniq[i])
+                    let q = axisY ? P2(x: uniq[i + 1], y: edge) : P2(x: edge, y: uniq[i + 1])
+                    if !segs.contains(where: { Geometry.dist($0.0, p) < 0.01 && Geometry.dist($0.1, q) < 0.01 }) {
+                        segs.append((p, q))
+                    }
+                    i += 2
+                }
+            }
+            guard !segs.isEmpty else { continue }
+            let pts = segs.flatMap { [$0.0, $0.1] }
+            let bb = Geometry.bbox(of: pts)
+            let dx = -bb.minX, dy = -bb.minY
+            func mv(_ p: P2) -> P2 { P2(x: p.x + dx, y: p.y + dy) }
+            var bp = BuiltPart()
+            bp.outline = segs.map { .line(mv($0.0), mv($0.1)) }
+            bp.width = bb.w
+            bp.height = bb.h
+            for h in f.holes {
+                let c = Geometry.holeCenter(h)
+                guard v(c) >= a - 0.01, v(c) <= b + 0.01 else { continue }
+                bp.holes += Geometry.holeSegments(h, warnings: &w).map { move($0, dx, dy) }
+                bp.holeLabels.append(label(h, dx: dx, dy: dy))
+            }
+            let name = k < names.count && !names[k].isEmpty ? "面\(k + 1) \(names[k])" : "面\(k + 1)"
+            out.append(FacePiece(name: name, built: bp))
+        }
+        return (out.count >= 2 ? out : [], nil)
+    }
+
+    /// 左右反転(図面のその面が裏から描かれているとき用)
+    static func mirrored(_ b: BuiltPart) -> BuiltPart {
+        let W = b.width
+        func fx(_ p: P2) -> P2 { P2(x: W - p.x, y: p.y) }
+        func m(_ s: Seg) -> Seg {
+            switch s {
+            case .line(let p, let q): return .line(fx(p), fx(q))
+            case .arc(let c, let r, let s0, let e0): return .arc(center: fx(c), r: r, startDeg: 180 - e0, endDeg: 180 - s0)
+            case .circle(let c, let r): return .circle(center: fx(c), r: r)
+            }
+        }
+        var o = b
+        o.outline = b.outline.map(m)
+        o.holes = b.holes.map(m)
+        o.bendLines = b.bendLines.map(m)
+        o.holeLabels = b.holeLabels.map { l in
+            var n = l
+            n.pos = fx(l.pos)
+            n.position = "(\(Fmt.num(n.pos.x)), \(Fmt.num(n.pos.y)))"
+            return n
+        }
+        return o
+    }
+
+    static func move(_ s: Seg, _ dx: Double, _ dy: Double) -> Seg {
+        func mv(_ p: P2) -> P2 { P2(x: p.x + dx, y: p.y + dy) }
+        switch s {
+        case .line(let p, let q): return .line(mv(p), mv(q))
+        case .arc(let c, let r, let s0, let e0): return .arc(center: mv(c), r: r, startDeg: s0, endDeg: e0)
+        case .circle(let c, let r): return .circle(center: mv(c), r: r)
+        }
+    }
+
+    static func label(_ h: Hole, dx: Double, dy: Double) -> HoleLabel {
+        let c0 = Geometry.holeCenter(h)
+        let c = P2(x: c0.x + dx, y: c0.y + dy)
+        let t: String
+        switch h.type {
+        case .circle: t = "φ" + Fmt.num(h.d)
+        case .slot: t = "長穴" + Fmt.num(h.width) + "×" + Fmt.num(Geometry.dist(P2(x: h.x1, y: h.y1), P2(x: h.x2, y: h.y2)) + h.width)
+        case .rect: t = "□" + Fmt.num(h.w) + "×" + Fmt.num(h.h)
+        case .polygon: t = "異形"
+        }
+        var dummy: [String] = []
+        let hb = Geometry.bbox(of: Geometry.extremePoints(Geometry.holeSegments(h, warnings: &dummy)))
+        var l = HoleLabel(pos: c, text: t, position: "(\(Fmt.num(c.x)), \(Fmt.num(c.y)))")
+        l.boxW = max(hb.w, 2)
+        l.boxH = max(hb.h, 2)
+        if let no = h.photoNo, let px = h.photoX, let py = h.photoY {
+            l.photoNo = no
+            l.photo = P2(x: px, y: py)
+        }
+        l.check = h.check
+        return l
+    }
+
+    /// 線分を、帯(a ≦ 値 ≦ b)の中だけに切る
+    static func clip(_ p: P2, _ q: P2, _ a: Double, _ b: Double, axisY: Bool) -> (P2, P2)? {
+        let vp = axisY ? p.y : p.x, vq = axisY ? q.y : q.x
+        var t0 = 0.0, t1 = 1.0
+        let d = vq - vp
+        if abs(d) < 1e-9 {
+            guard vp >= a - 1e-6, vp <= b + 1e-6 else { return nil }
+        } else {
+            let ta = (a - vp) / d, tb = (b - vp) / d
+            t0 = max(t0, min(ta, tb))
+            t1 = min(t1, max(ta, tb))
+            guard t1 - t0 > 1e-9 else { return nil }
+        }
+        func at(_ t: Double) -> P2 { P2(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t) }
+        var s = at(t0), e = at(t1)
+        // 境目ちょうどに寄せる(端の線を結ぶときに一致させるため)
+        if axisY {
+            if abs(s.y - a) < 1e-6 { s.y = a } else if abs(s.y - b) < 1e-6 { s.y = b }
+            if abs(e.y - a) < 1e-6 { e.y = a } else if abs(e.y - b) < 1e-6 { e.y = b }
+        } else {
+            if abs(s.x - a) < 1e-6 { s.x = a } else if abs(s.x - b) < 1e-6 { s.x = b }
+            if abs(e.x - a) < 1e-6 { e.x = a } else if abs(e.x - b) < 1e-6 { e.x = b }
+        }
+        return (s, e)
+    }
+
+    /// AIの答えに断面(section)の面の名前があれば使う
+    static func sectionNames(_ raw: String?) -> [String] {
+        guard let raw, let d = raw.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let sec = o["section"] as? [[String: Any]] else { return [] }
+        return sec.map { ($0["name"] as? String) ?? "" }
+    }
+}

@@ -187,13 +187,198 @@ struct CompareSheet: View {
     let loadImages: () -> [UIImage]
     var savedAlign: [Double]? = nil
     var onSaveAlign: (([Double]?) -> Void)? = nil
+    /// v4.2.2: 面ごとに重ねる・寸法の照合のための部品(無ければ展開全体だけ)
+    var part: Part? = nil
     @Environment(\.dismiss) private var dismiss
+    /// 0 = 展開(全体)、1〜 = 面1〜
+    @State private var faceIndex = 0
+    @State private var flipFace = false
+    @State private var showChecklist = false
+
+    private var split: (faces: [FacePiece], note: String?) {
+        guard let p = part else { return ([], nil) }
+        return FaceSplitter.split(part: p)
+    }
 
     var body: some View {
+        let sp = split
+        let faces = sp.faces
+        let idx = min(faceIndex, faces.count)
         NavigationStack {
-            CompareView(title: title, built: built, loadImages: loadImages,
-                        savedAlign: savedAlign, onSaveAlign: onSaveAlign)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+            VStack(spacing: 6) {
+                if !faces.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            faceButton("展開(全体)", 0)
+                            ForEach(faces.indices, id: \.self) { i in faceButton(faces[i].name, i + 1) }
+                        }
+                        .padding(.horizontal)
+                    }
+                    if idx > 0 {
+                        HStack {
+                            Text("図面の寸法のまま(控除前)で表示しています").font(.caption2).foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("裏返す", isOn: $flipFace).toggleStyle(.button).font(.caption)
+                        }
+                        .padding(.horizontal)
+                    }
+                } else if let n = sp.note {
+                    Text(n).font(.caption2).foregroundStyle(.secondary).padding(.horizontal)
+                }
+                if idx > 0 {
+                    let piece = faces[idx - 1]
+                    let b = flipFace ? FaceSplitter.mirrored(piece.built) : piece.built
+                    let key = faceAlignKey(idx)
+                    CompareView(title: title + " " + piece.name, built: b, loadImages: loadImages,
+                                savedAlign: UserDefaults.standard.array(forKey: key) as? [Double],
+                                onSaveAlign: { v in
+                                    if let v { UserDefaults.standard.set(v, forKey: key) }
+                                    else { UserDefaults.standard.removeObject(forKey: key) }
+                                })
+                        .id("face-\(idx)-\(flipFace)")
+                } else {
+                    CompareView(title: title, built: built, loadImages: loadImages,
+                                savedAlign: savedAlign, onSaveAlign: onSaveAlign)
+                        .id("whole")
+                }
+            }
+            .toolbar {
+                if part != nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showChecklist = true } label: { Label("寸法の照合", systemImage: "checklist") }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } }
+            }
+            .sheet(isPresented: $showChecklist) {
+                if let p = part {
+                    NavigationStack { DimensionChecklistView(part: p, whole: built, faces: faces) }
+                }
+            }
+        }
+    }
+
+    private func faceButton(_ label: String, _ i: Int) -> some View {
+        Button { faceIndex = i; flipFace = false } label: {
+            Text(label).font(.caption.bold()).lineLimit(1)
+        }
+        .buttonStyle(.bordered)
+        .tint(faceIndex == i ? Color.orange : Color.gray)
+    }
+
+    /// 面ごとの写真の合わせ方の保存場所(部品ごと・面ごと・裏返しごと)
+    private func faceAlignKey(_ i: Int) -> String {
+        "faceAlign.\(part?.id.uuidString ?? "-").\(i).\(flipFace ? 1 : 0)"
+    }
+}
+
+// MARK: - v4.2.2 寸法の照合表(AIは使わない。データから寸法を計算して、図面の数字と見比べて✓を付ける)
+
+struct DimensionRow: Identifiable {
+    let id: String
+    let group: String
+    let text: String
+}
+
+enum DimensionList {
+    /// 面(または展開全体)1つ分の照合項目
+    static func rows(_ b: BuiltPart, group: String) -> [DimensionRow] {
+        var out: [DimensionRow] = []
+        func add(_ t: String) { out.append(DimensionRow(id: group + "|" + t, group: group, text: t)) }
+        add("外寸 横\(Fmt.num(b.width)) × 縦\(Fmt.num(b.height))")
+        let labels = b.holeLabels.enumerated().sorted { l, r in
+            abs(l.element.pos.y - r.element.pos.y) > 0.05 ? l.element.pos.y < r.element.pos.y : l.element.pos.x < r.element.pos.x
+        }
+        for (i, l) in labels {
+            let x = l.pos.x, y = l.pos.y
+            add("穴\(i + 1) \(l.text): 左から\(Fmt.num(x))・下から\(Fmt.num(y))(右から\(Fmt.num(b.width - x))・上から\(Fmt.num(b.height - y)))")
+        }
+        // 同じ高さに並ぶ穴の間隔・同じ横位置に並ぶ穴の間隔
+        let ps = b.holeLabels.map { $0.pos }
+        var rowsDone: [Double] = []
+        for p in ps where !rowsDone.contains(where: { abs($0 - p.y) < 0.05 }) {
+            rowsDone.append(p.y)
+            let xs = ps.filter { abs($0.y - p.y) < 0.05 }.map { $0.x }.sorted()
+            if xs.count >= 2 {
+                let gaps = (1..<xs.count).map { Fmt.num(xs[$0] - xs[$0 - 1]) }.joined(separator: "・")
+                add("下から\(Fmt.num(p.y))の穴の横の間隔: \(gaps)")
+            }
+        }
+        var colsDone: [Double] = []
+        for p in ps where !colsDone.contains(where: { abs($0 - p.x) < 0.05 }) {
+            colsDone.append(p.x)
+            let ys = ps.filter { abs($0.x - p.x) < 0.05 }.map { $0.y }.sorted()
+            if ys.count >= 2 {
+                let gaps = (1..<ys.count).map { Fmt.num(ys[$0] - ys[$0 - 1]) }.joined(separator: "・")
+                add("左から\(Fmt.num(p.x))の穴の縦の間隔: \(gaps)")
+            }
+        }
+        return out
+    }
+}
+
+struct DimensionChecklistView: View {
+    let part: Part
+    let whole: BuiltPart
+    let faces: [FacePiece]
+    @Environment(\.dismiss) private var dismiss
+    @State private var checked: Set<String> = []
+
+    private var key: String { "dimCheck.\(part.id.uuidString)" }
+
+    private var rows: [DimensionRow] {
+        if faces.isEmpty { return DimensionList.rows(whole, group: "展開") }
+        var r = faces.flatMap { DimensionList.rows($0.built, group: $0.name) }
+        r.append(DimensionRow(id: "展開|" + "外寸 \(Fmt.num(whole.width))×\(Fmt.num(whole.height))", group: "展開(控除後・参考)",
+                              text: "展開の大きさ 横\(Fmt.num(whole.width)) × 縦\(Fmt.num(whole.height))(図面には無い数字。参考)"))
+        return r
+    }
+
+    var body: some View {
+        let all = rows
+        let groups = all.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+        let done = all.filter { checked.contains($0.id) }.count
+        List {
+            Section {
+                Text(done == all.count && !all.isEmpty
+                     ? "すべて図面の数字と一致しました(\(done)/\(all.count))"
+                     : "図面の数字と同じなら、行をタップして✓を付けてください(\(done)/\(all.count))")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(done == all.count && !all.isEmpty ? Color.green : Color.primary)
+            } footer: {
+                Text(faces.isEmpty
+                     ? "数字はデータから計算しています(AIは使いません)。"
+                     : "面ごとの数字は、図面の寸法のまま(控除を引く前の外寸)で計算しています。違う数字があれば、部品の「数値を直す」で直してください(AIは使いません)。")
+            }
+            ForEach(groups, id: \.self) { g in
+                Section(g) {
+                    ForEach(all.filter { $0.group == g }) { r in
+                        Button {
+                            if checked.contains(r.id) { checked.remove(r.id) } else { checked.insert(r.id) }
+                            UserDefaults.standard.set(Array(checked), forKey: key)
+                        } label: {
+                            HStack(alignment: .top) {
+                                Image(systemName: checked.contains(r.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(checked.contains(r.id) ? Color.green : Color.secondary)
+                                Text(r.text).font(.footnote).foregroundStyle(Color.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("寸法の照合 \(part.name)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } }
+            ToolbarItem(placement: .topBarLeading) {
+                Button("✓を全部外す") { checked = []; UserDefaults.standard.removeObject(forKey: key) }.font(.caption)
+            }
+        }
+        .onAppear {
+            // データが変わった行は id(数字を含む)が変わるので、自動で✓が外れる
+            checked = Set((UserDefaults.standard.array(forKey: key) as? [String]) ?? [])
         }
     }
 }
