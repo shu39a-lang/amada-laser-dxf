@@ -64,6 +64,8 @@ struct PartEditSheet: View {
                         ))
                     } else {
                     Section("穴(\(flat.wrappedValue.holes.count)個)") {
+                        // v4.4.9: 穴に関係する要確認(検算が合わない など)をこの欄にオレンジで出す
+                        RelatedChecks(texts: flat.wrappedValue.uncertain.filter { $0.contains("穴") })
                         ForEach(flat.holes) { $hole in
                             HoleEditor(index: (flat.wrappedValue.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole)
                         }
@@ -72,12 +74,15 @@ struct PartEditSheet: View {
                     }
                     if flat.wrappedValue.developedBy == .outerDims || !flat.wrappedValue.bends.isEmpty {
                         Section {
+                            // v4.4.9: 曲げに関係する要確認をこの欄に。位置の数字が書かれている曲げ線は、その行をオレンジに
+                            RelatedChecks(texts: flat.wrappedValue.uncertain.filter { $0.contains("曲げ") })
                             ForEach(flat.bends) { $bend in
                                 HStack {
                                     Text(bend.axis == .x ? "縦線 X" : "横線 Y").font(.caption)
                                     NumField(label: "位置", value: $bend.position)
                                     NumField(label: "角度", value: $bend.angleDeg)
                                 }
+                                .attention(bendFlagged(bend, flat.wrappedValue.uncertain) ? .check : .ok)
                             }
                             .onDelete { flat.wrappedValue.bends.remove(atOffsets: $0) }
                         } header: {
@@ -89,6 +94,10 @@ struct PartEditSheet: View {
                     }
                     if flat.wrappedValue.developedBy != .faces && flat.wrappedValue.developedBy != .plateWalls {
                     Section {
+                        // v4.4.9: 寸法・外形に関係する要確認
+                        RelatedChecks(texts: flat.wrappedValue.uncertain.filter {
+                            ($0.contains("寸法") || $0.contains("外形")) && !$0.contains("穴") && !$0.contains("曲げ")
+                        })
                         DisclosureGroup("外形の頂点(上級者向け)") {
                             ForEach(flat.outline) { $v in
                                 VStack(alignment: .leading) {
@@ -1026,4 +1035,33 @@ struct InstructionExamplesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
     }
+}
+
+
+// MARK: - v4.4.9 欄に関係する要確認をオレンジで出す
+
+/// 「確かめてほしいこと」のうち、この欄に関係するものをオレンジの枠で出す(無ければ何も出さない)
+struct RelatedChecks: View {
+    let texts: [String]
+
+    var body: some View {
+        if !texts.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    AttentionTag(level: .check)
+                    Text("この欄に関係する確認").font(.caption.bold())
+                }
+                ForEach(Array(texts.enumerated()), id: \.offset) { _, t in
+                    Text("・" + t).font(.caption2).foregroundStyle(.orange)
+                }
+            }
+            .attention(.check)
+        }
+    }
+}
+
+/// 曲げ線の位置の数字(例: 20、364.8)が、曲げについての要確認に書かれているか
+func bendFlagged(_ bend: Bend, _ texts: [String]) -> Bool {
+    let pos = Fmt.num(bend.position)
+    return texts.contains { t in t.contains("曲げ線 " + pos) || t.contains("曲げ線" + pos) }
 }
