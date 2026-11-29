@@ -69,8 +69,6 @@ struct ResultView: View {
                                  onZoom: { zooming = PartRef(id: pair.element.id) },
                                  onCompare: { comparing = PartRef(id: pair.element.id) },
                                  onDelete: { deleting = PartRef(id: pair.element.id) })
-                        // v4.0: 部品ごとの「確認済み」(形・板厚・数量が変わると自動で外れる)
-                        ConfirmPartButton(confirmed: pair.element.isConfirmed) { toggleConfirm(pair.element.id) }
                     }
 
                     // v3.6: 読み取りが実物と大きく違うとき、形と寸法から部品を作る
@@ -194,8 +192,7 @@ struct ResultView: View {
                     CompareSheet(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                  savedAlign: p.manualAlign,
-                                 onSaveAlign: { saveAlign(p.id, $0) },
-                                 part: p)
+                                 onSaveAlign: { saveAlign(p.id, $0) })
                 }
             }
             .navigationDestination(isPresented: $showExport) {
@@ -1030,15 +1027,10 @@ struct ResultStatusBar: View {
 
     var body: some View {
         let d = store.drawings.first(where: { $0.id == drawingID })
-        let incl = (d?.parts ?? []).filter { $0.process == .laser && $0.include }
-        let ok = incl.filter { $0.isConfirmed }.count
-        let allOK = ok == incl.count && !incl.isEmpty
         let processed = d?.processed == true
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("確認済み \(ok) / \(incl.count)")
-                    .font(.subheadline.bold())
-                    .foregroundStyle(allOK ? Color.green : Color.yellow)
+                // v4.2.3: 「確認済み」の表示は外した(見比べと要確認の表示で確かめる)
                 Spacer()
                 Button {
                     toggleProcessed()

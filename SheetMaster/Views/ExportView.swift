@@ -23,21 +23,6 @@ struct ExportView: View {
                         .font(.subheadline)
                 }
             }
-            // v4.0: 確認済みにしていない部品があれば知らせる(DXFは作るが、送る前に見比べてもらう)
-            if let d = store.drawings.first(where: { $0.id == drawingID }) {
-                let notYet = d.parts.filter { $0.process == .laser && $0.include && !$0.isConfirmed }
-                if !notYet.isEmpty {
-                    Section {
-                        ForEach(notYet) { p in
-                            Text("・\(p.partKey) \(p.name)").font(.footnote)
-                        }
-                    } header: {
-                        Text("確認済みになっていない部品があります").foregroundStyle(.orange)
-                    } footer: {
-                        Text("前の画面で「図面と見比べる」をしてから「確認済み」を押してください。確かめていないデータを機械に流さないための注意です。")
-                    }
-                }
-            }
             if made && !files.isEmpty {
                 // v3.5: 「ファイル」アプリに自動で保存した場所
                 Section {
@@ -594,14 +579,10 @@ struct BatchGroupRow: View {
 
     var body: some View {
         let drawings = Set(group.items.map { $0.drawing.id }).count
-        let notYet = group.items.filter { !$0.part.isConfirmed }.count
         VStack(alignment: .leading, spacing: 3) {
             Text(group.key).font(.title3.bold())
             Text("部品\(group.items.count)種・合計\(Exporter.sheetCount(group.items))枚・図面\(drawings)枚")
                 .font(.subheadline)
-            if notYet > 0 {
-                Text("確認済みでない部品 \(notYet)種").font(.caption.bold()).foregroundStyle(.orange)
-            }
         }
         .padding(.vertical, 4)
     }
@@ -627,16 +608,11 @@ struct BatchGroupView: View {
     var body: some View {
         let all = items
         let chosen = all.filter { !unselected.contains($0.id) }
-        let notYet = chosen.filter { !$0.part.isConfirmed }.count
         List {
             Section {
                 Text(key).font(.title3.bold())
                 Text("選んだ部品 \(chosen.count)種・合計\(Exporter.sheetCount(chosen))枚(勝手違いを含む)")
                     .font(.subheadline.bold())
-                if notYet > 0 {
-                    Text("確認済みでない部品が\(notYet)種あります(オレンジ)。図面と見比べてから送ってください。")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
             }
             Section("部品(タップで選ぶ・外す)") {
                 ForEach(all) { it in
@@ -716,9 +692,6 @@ struct BatchItemRow: View {
                     .font(.caption).lineLimit(1)
                 Text("\(item.part.sheetCount)枚" + (item.part.mirrorPair ? "(勝手違い含む)" : ""))
                     .font(.caption)
-                if !item.part.isConfirmed {
-                    Text("確認済みでない").font(.caption2.bold()).foregroundStyle(.orange)
-                }
             }
             Spacer()
         }
