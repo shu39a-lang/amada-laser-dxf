@@ -413,9 +413,13 @@ struct HomeView: View {
             } else {
                 // v4.1: 平板・曲げ板はAIに1回で、形まで読む
                 // v4.4.0: 「数字だけ速く読む」(初期の版と同じ考え方。AIは数字だけ、形はアプリが組み立てる)
-                if store.settings.quickReadOn {
+                switch store.settings.readModeID {
+                case "quick":
                     result = try await reader.readQuick(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
-                } else {
+                case "chat":
+                    // v4.4.1: チャットと同じ指示文(sheetmaster-1)で、考える量を決めて読む
+                    result = try await reader.readChatStyle(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
+                default:
                     result = try await reader.readSimple(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
                 }
                 store.upsert(result)

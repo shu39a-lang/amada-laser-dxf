@@ -75,6 +75,17 @@ final class CacheTTLSwitch: @unchecked Sendable {
     }
 }
 
+/// v4.4.1: 「考えない」(thinking: disabled)の指定に対応していないと分かったら、以後は送らない
+final class DisableThinkingParamSwitch: @unchecked Sendable {
+    static let shared = DisableThinkingParamSwitch()
+    private let lock = NSLock()
+    private var off = false
+    var unsupported: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return off }
+        set { lock.lock(); off = newValue; lock.unlock() }
+    }
+}
+
 /// 「考える機能(thinking)」がこのAPIキー・モデルで使えないと分かったら、以後は使わない
 final class ThinkingSwitch: @unchecked Sendable {
     static let shared = ThinkingSwitch()
@@ -152,6 +163,10 @@ struct ClaudeClient {
             ]
             if thinking {
                 body["thinking"] = ["type": "enabled", "budget_tokens": thinkingBudget]
+            } else if !DisableThinkingParamSwitch.shared.unsupported {
+                // v4.4.1: 考えないときは、はっきり「考えない」と指定する。
+                //  指定しないと、最近のモデルは見えない所で自動的に考え、答えが何万トークンにもなっていた
+                body["thinking"] = ["type": "disabled"]
             }
             var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
@@ -184,6 +199,12 @@ struct ClaudeClient {
                 // v4.2.9: tool_choice の "tool" に対応していないモデルなら、auto に戻して、すぐ再送
                 if code == 400, !ForcedToolSwitch.shared.disabled(model), msg.lowercased().contains("tool_choice") {
                     ForcedToolSwitch.shared.disable(model)
+                    continue
+                }
+                // v4.4.1: 「考えない」の指定に対応していなければ、外してすぐ再送
+                if code == 400, !useThinking, !DisableThinkingParamSwitch.shared.unsupported,
+                   msg.lowercased().contains("thinking") {
+                    DisableThinkingParamSwitch.shared.unsupported = true
                     continue
                 }
                 // 考える機能に対応していないモデル・設定なら外して、すぐ再送
@@ -803,36 +824,52 @@ struct GeminiReader {
 // MARK: - v4.4.0 ツールも考える機能も使わず、JSON の文章だけを受け取る(初期の版と同じ速い送り方)
 
 extension ClaudeClient {
-    func callPlainJSON(system: String, content: [[String: Any]], maxTokens: Int,
+    /// - thinkingBudget: v4.4.1。0 なら「考えない」とはっきり指定する。1024 以上なら、その量まで考えさせる
+    func callPlainJSON(system: String, content: [[String: Any]], maxTokens: Int, thinkingBudget: Int = 0,
                        onProgress: ((Int) -> Void)? = nil) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw ClaudeError.noAPIKey }
-        let body: [String: Any] = [
-            "model": model,
-            "max_tokens": maxTokens,
-            "stream": true,
-            "system": system + "\n\n【回答方法】JSON のオブジェクトを1つだけ返す。前後に説明の文章を書かない。```で囲まない。",
-            "messages": [["role": "user", "content": content]]
-        ]
-        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
-        req.httpMethod = "POST"
-        req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        req.setValue("application/json", forHTTPHeaderField: "content-type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        func makeRequest() throws -> URLRequest {
+            var body: [String: Any] = [
+                "model": model,
+                "max_tokens": maxTokens,
+                "stream": true,
+                "system": system + "\n\n【回答方法】JSON のオブジェクトを1つだけ返す。前後に説明の文章を書かない。```で囲まない。",
+                "messages": [["role": "user", "content": content]]
+            ]
+            if thinkingBudget >= 1024 && thinkingBudget < maxTokens && !ThinkingSwitch.shared.disabled {
+                body["thinking"] = ["type": "enabled", "budget_tokens": thinkingBudget]
+            } else if !DisableThinkingParamSwitch.shared.unsupported {
+                body["thinking"] = ["type": "disabled"]
+            }
+            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            req.httpMethod = "POST"
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+            return req
+        }
         var lastError: Error = ClaudeError.network("unknown")
-        for attempt in 0..<3 {
+        var attempt = 0
+        while attempt < 4 {
             if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(attempt * 3) * 1_000_000_000) }
             do {
-                return try await streamOnce(req, toolName: "", onProgress: onProgress)
+                return try await streamOnce(try makeRequest(), toolName: "", onProgress: onProgress)
             } catch ClaudeError.http(let code, let msg) {
                 lastError = ClaudeError.http(code, msg)
-                if [429, 500, 502, 503, 504, 529].contains(code) { continue }
+                if code == 400, msg.lowercased().contains("thinking") {
+                    // 考える/考えないの指定に対応していなければ、外してすぐ再送
+                    if thinkingBudget >= 1024, !ThinkingSwitch.shared.disabled { ThinkingSwitch.shared.disabled = true; continue }
+                    if !DisableThinkingParamSwitch.shared.unsupported { DisableThinkingParamSwitch.shared.unsupported = true; continue }
+                }
+                if [429, 500, 502, 503, 504, 529].contains(code) { attempt += 1; continue }
                 throw lastError
             } catch let e as ClaudeError {
                 throw e
             } catch {
                 if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
                 lastError = ClaudeError.network(error.localizedDescription)
+                attempt += 1
             }
         }
         throw lastError

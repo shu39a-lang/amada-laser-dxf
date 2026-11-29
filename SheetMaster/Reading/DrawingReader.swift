@@ -1705,3 +1705,62 @@ extension DrawingReader {
         return f
     }
 }
+
+// MARK: - v4.4.1 チャットと同じ指示文(sheetmaster-1)で読む(正確・やや高い)
+//  依頼者が Claude のチャットに sheetmaster-1 の指示文と写真を送ると正確に出たので、同じ指示文を API で送る。
+//  写真は全体だけ、AIモデルは設定のもの、考える量 8000、答えは JSON の文章だけ。答えは貼り付けと同じ importPasted で読む
+
+extension DrawingReader {
+    func readChatStyle(kind: ReadKind,
+                       images: [UIImage],
+                       into base: DrawingRecord,
+                       hints: String,
+                       progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        try await CostLedger.$drawingID.withValue(base.id) {
+            try await readChatStyleBody(kind: kind, images: images, into: base, hints: hints, progress: progress)
+        }
+    }
+
+    private func readChatStyleBody(kind: ReadKind,
+                                   images: [UIImage],
+                                   into base: DrawingRecord,
+                                   hints: String,
+                                   progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        await progress("写真を準備中…")
+        let prepared = ImagePreprocessor.prepareSimple(images, grid: 1)
+        guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        await progress("チャットと同じ指示文で読み取り中…(2〜3分)")
+        let counter = ReceiveCounter()
+        let onProgress: (Int) -> Void = { n in
+            if let total = counter.add(n) {
+                Task { @MainActor in progress("チャットと同じ指示文で読み取り中…(受信 \(total)字)") }
+            }
+        }
+        var content = ClaudeClient.imageBlocks(prepared, cacheLast: false)
+        var text = "添付の図面を読んでください。作業者が選んだ図面の種類: \(kind.label)"
+        if !h.isEmpty { text += "\n\n【作業者からの前提(最優先)】\n" + h }
+        content.append(["type": "text", "text": text])
+        let system = Prompts.chatPrompt(tapTable: settings.tapDrills)
+        let main = ClaudeClient(apiKey: client.apiKey, model: settings.model)
+        let out: [String: Any]
+        do {
+            out = try await main.callPlainJSON(system: system, content: content, maxTokens: 20000,
+                                               thinkingBudget: 8000, onProgress: onProgress)
+        } catch ClaudeError.refused {
+            let otherModel = settings.model == "claude-opus-5-5" ? "claude-sonnet-5-5" : "claude-opus-5-5"
+            let other = ClaudeClient(apiKey: client.apiKey, model: otherModel)
+            out = try await other.callPlainJSON(system: system, content: content, maxTokens: 20000,
+                                                thinkingBudget: 8000, onProgress: onProgress)
+        }
+        let data = try JSONSerialization.data(withJSONObject: out)
+        var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
+        r.id = base.id
+        r.createdAt = base.createdAt
+        r.imageFiles = base.imageFiles
+        r.hints = h.isEmpty ? nil : h
+        r.analysis = "チャットと同じ指示文で読み取り(\(settings.model))"
+        return r
+    }
+}
