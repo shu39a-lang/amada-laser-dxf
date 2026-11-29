@@ -624,8 +624,10 @@ struct CompareView: View {
     @State private var focusZoom: CGFloat = 1
     @State private var tapped: [CGPoint] = []
     @State private var locating = false
-    @State private var boxMode = false
+    @State private var boxMode = true
     @State private var locateError: String?
+    /// v4.2: AIで探す所(タップした位置)。タップだけではAIを呼ばず、「AIで探す(約3円)」を押したときだけ呼ぶ
+    @State private var aiTap: CGPoint?
 
     /// これ以上ずれていたら知らせる(mm)
     private var limit: Double { max(5, max(built.width, built.height) * 0.02) }
@@ -776,7 +778,9 @@ struct CompareView: View {
         focusZoom = 1
         tapped = []
         locateError = nil
-        boxMode = false
+        aiTap = nil
+        // v4.2: 初めは無料の「四角で囲む」にする(タップでいつの間にかAIの費用がかかるのを防ぐ)
+        boxMode = true
         step = .choose
         resetZoom()
     }
@@ -837,7 +841,8 @@ struct CompareView: View {
     private func handleTap(_ px: CGPoint) {
         switch step {
         case .choose:
-            if !boxMode { locateByTap(px) }
+            // v4.2: タップは場所を覚えるだけ。AIは「AIで探す(約3円)」を押したときだけ使う
+            if !boxMode { aiTap = px; locateError = nil }
         case .fineArea, .pointA:
             tapped = [px]
             step = .pointB
@@ -862,17 +867,34 @@ struct CompareView: View {
             switch step {
             case .choose:
                 guideText(boxMode
-                          ? "部品の形を指でなぞって四角で囲んでください(すぐ合います)"
-                          : "写真の中の部品の所をタップしてください(AIが探して自動で合わせます)")
+                          ? "部品の形を指でなぞって四角で囲んでください(無料・すぐ合います)"
+                          : (aiTap == nil
+                             ? "写真の中の部品の所をタップしてから、「AIで探す(約3円)」を押してください"
+                             : "この場所でよければ「AIで探す(約3円)」を押してください。別の所をタップし直してもかまいません"))
                 if let e = locateError {
                     Text(e).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal)
                 }
+                if !boxMode, let p = aiTap {
+                    Button {
+                        aiTap = nil
+                        locateByTap(p)
+                    } label: {
+                        Label("AIで探す(約3円)", systemImage: "sparkle.magnifyingglass")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(locating)
+                }
                 zoomBar
                 HStack {
-                    Toggle("四角で囲む", isOn: $boxMode).toggleStyle(.button)
-                    Button("A・Bの2点で合わせる") { tapped = []; boxMode = false; step = .pointA }
+                    Toggle("四角で囲む(無料)", isOn: $boxMode).toggleStyle(.button)
+                        .onChange(of: boxMode) { _, _ in aiTap = nil }
+                    Button("A・Bの2点で合わせる(無料)") { tapped = []; aiTap = nil; boxMode = false; step = .pointA }
                 }
                 .font(.caption).buttonStyle(.bordered)
+                if boxMode {
+                    Button("うまく囲めないときはAIで探す(タップして選ぶ)") { boxMode = false }
+                        .font(.caption2)
+                }
             case .fineArea, .pointA:
                 guideText("右上のデータの「A」の角と同じ所を、写真を拡大してタップしてください")
                 zoomBar
