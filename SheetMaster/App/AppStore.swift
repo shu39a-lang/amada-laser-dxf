@@ -20,6 +20,9 @@ struct AppSettings: Codable {
     /// v4.3.0: 読み取りに使うAI("claude" / "gemini")と Gemini のモデル名。古い設定ファイルにも無いので Optional
     var aiProvider: String? = nil
     var geminiModel: String? = nil
+    /// v4.3.1: Gemini の考える量("low" / "medium" / "high")。空なら標準(medium)
+    var geminiEffort: String? = nil
+    var geminiEffortID: String { geminiEffort ?? "medium" }
     var provider: AIProvider { AIProvider(rawValue: aiProvider ?? "") ?? .claude }
     var geminiModelID: String {
         let m = (geminiModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

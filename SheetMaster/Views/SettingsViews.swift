@@ -40,6 +40,14 @@ struct SettingsView: View {
                 }
                 Text(store.geminiKey.isEmpty ? "Gemini のキー: 未設定" : "Gemini のキー: 設定済み")
                     .font(.caption).foregroundStyle(.secondary)
+                // v4.3.1: Gemini の丁寧さ
+                Picker("Gemini の丁寧さ", selection: Binding(
+                    get: { store.settings.geminiEffortID },
+                    set: { store.settings.geminiEffort = $0 })) {
+                    Text("速い(約5秒・約1円)").tag("low")
+                    Text("標準(20〜40秒・数円)").tag("medium")
+                    Text("丁寧(〜1分・5〜10円)").tag("high")
+                }
                 TextField("Gemini のモデル", text: Binding(
                     get: { store.settings.geminiModel ?? "" },
                     set: { store.settings.geminiModel = $0 }),
@@ -48,7 +56,7 @@ struct SettingsView: View {
             } header: {
                 Text("読み取りに使うAI")
             } footer: {
-                Text("Google Gemini を選ぶと、平板・曲げ板・組立品のどれも Gemini に1回だけ送って読みます(1図面数円の見込み)。キーは Google AI Studio(aistudio.google.com)で作れます。モデル名は空なら gemini-3-flash-preview。")
+                Text("Google Gemini を選ぶと、平板・曲げ板・組立品のどれも Gemini に1回だけ送って読みます(1図面数円の見込み)。キーは Google AI Studio(aistudio.google.com)で作れます。モデル名は空なら gemini-3-flash-preview。もっと正確にしたいときは gemini-3.1-pro-preview(少し高い)。丁寧さを上げるほど正確になりやすいが、時間と費用が増える。")
             }
             Section("読み取り") {
                 Picker("AIモデル", selection: $store.settings.model) {

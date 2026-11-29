@@ -649,6 +649,8 @@ enum AIProvider: String, CaseIterable, Identifiable {
 struct GeminiReader {
     let apiKey: String
     let model: String
+    /// v4.3.1: 考える量("low" 速い / "medium" 標準 / "high" 丁寧)
+    var effort: String = "medium"
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -667,11 +669,16 @@ struct GeminiReader {
         parts.append(["text": prompt])
 
         func body(withThinking: Bool) -> [String: Any] {
-            var gen: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 8192, "temperature": 0.2]
+            // v4.3.1: 考える分も上限に含まれるので、上限を大きめにする(料金は実際に使った分だけ)
+            var gen: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 32768, "temperature": 0.2]
             if withThinking {
-                // 考える量を最小にする(モデルの世代で書き方が違う)
-                if model.contains("gemini-3") { gen["thinkingConfig"] = ["thinkingLevel": "low"] }
-                else if model.contains("2.5") { gen["thinkingConfig"] = ["thinkingBudget": 0] }
+                // 考える量(モデルの世代で書き方が違う)
+                if model.contains("gemini-3") {
+                    gen["thinkingConfig"] = ["thinkingLevel": effort]
+                } else if model.contains("2.5") {
+                    let budget = effort == "low" ? 0 : (effort == "high" ? 8192 : 2048)
+                    gen["thinkingConfig"] = ["thinkingBudget": budget]
+                }
             }
             return ["contents": [["role": "user", "parts": parts]], "generationConfig": gen]
         }

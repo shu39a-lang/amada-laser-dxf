@@ -386,7 +386,8 @@ struct HomeView: View {
             if store.settings.provider == .gemini {
                 // v4.3.0: Google Gemini に1回だけ送って、全部の部品を読む(答えは sheetmaster-1 の JSON だけ)
                 progressText = "Gemini で読み取り中…"
-                let gem = GeminiReader(apiKey: store.geminiKey, model: store.settings.geminiModelID)
+                let gem = GeminiReader(apiKey: store.geminiKey, model: store.settings.geminiModelID,
+                                       effort: store.settings.geminiEffortID)
                 let prepared = ImagePreprocessor.prepareSimple(images)
                 var prompt = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
                 prompt += "\n\n【作業者が選んだ図面の種類】" + kind.label
