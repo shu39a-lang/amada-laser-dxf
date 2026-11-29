@@ -21,6 +21,9 @@ struct HomeView: View {
     /// v4.2: Claudeの答えを貼り付けて作る
     @State private var showPaste = false
     @State private var pastedID: UUID?
+    /// v4.2.4: パソコンで作ったDXFを取り込んで図面を作る
+    @State private var importingDXF = false
+    @State private var dxfMessage: String?
     /// v4.1: 図面の種類(平板・曲げ板・組立品)。前回選んだものを覚えておく
     @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
     private var kind: ReadKind { ReadKind(rawValue: kindRaw) ?? .flat }
@@ -167,8 +170,15 @@ struct HomeView: View {
                 Button { showPaste = true } label: {
                     Label("Claudeの答えを貼り付けて作る", systemImage: "doc.on.clipboard")
                 }
+                // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
+                Button { importingDXF = true } label: {
+                    Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
+                }
+                if let m = dxfMessage {
+                    Text(m).font(.caption.bold()).foregroundStyle(.orange)
+                }
             } footer: {
-                Text("Claudeのアプリに図面の写真と指示文を送り、返ってきた答えをコピーして貼り付けます。AIの費用はかかりません。")
+                Text("Claudeの答え: Claudeのアプリに図面の写真と指示文を送り、返ってきた答えをコピーして貼り付けます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
             }
 
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
@@ -228,6 +238,10 @@ struct HomeView: View {
         .sheet(isPresented: $showHelp) {
             NavigationStack { HelpView() }
         }
+        .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
+                      allowsMultipleSelection: true) { result in
+            importDXF(result)
+        }
         .sheet(isPresented: $showPaste, onDismiss: {
             if let id = pastedID { pastedID = nil; openID = id }
         }) {
@@ -263,6 +277,54 @@ struct HomeView: View {
         photoCountPrev = (photoCountMonth == prevKey) ? photoCount : 0
         photoCount = 0
         photoCountMonth = key
+    }
+
+    /// v4.2.4: 選んだDXFファイルで、新しい図面を1件作って開く(材質・板厚はファイル名から分かれば入れる)
+    @MainActor private func importDXF(_ result: Result<[URL], Error>) {
+        dxfMessage = nil
+        guard case .success(let urls) = result, !urls.isEmpty else {
+            dxfMessage = "ファイルを選べませんでした"
+            return
+        }
+        var rec = DrawingRecord()
+        var failed: [String] = []
+        for u in urls {
+            guard let saved = ImportedDXF.copyIn(u) else { failed.append(u.lastPathComponent); continue }
+            guard DXFReader.load(ImportedDXF.url(saved)) != nil else {
+                ImportedDXF.remove(saved)
+                failed.append(u.lastPathComponent)
+                continue
+            }
+            let base = u.deletingPathExtension().lastPathComponent
+            let g = ImportedDXF.guess(from: base)
+            var p = Part()
+            p.partKey = PartOps.newKey(rec)
+            p.name = base
+            p.material = g.material ?? ""
+            p.thickness = g.thickness
+            p.thicknessSource = g.thickness == nil ? "unknown" : "user"
+            p.quantity = g.quantity ?? 1
+            p.process = .laser
+            p.include = true
+            p.addedBy = "user"
+            p.importedDXF = saved
+            p.importedName = u.lastPathComponent
+            rec.parts.append(p)
+        }
+        guard !rec.parts.isEmpty else {
+            dxfMessage = "読み込めませんでした: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
+            return
+        }
+        rec.title = rec.parts.count == 1 ? rec.parts[0].name : "取り込んだDXF(\(rec.parts.count)件)"
+        // 写真が無いので、AIで読み直す種類の切り替えは出さない(組立品と同じ扱い)
+        rec.readKind = ReadKind.assembly.rawValue
+        rec.analysis = "パソコンで作ったDXFを取り込んで作成"
+        rec.appVersion = AppInfo.version
+        store.upsert(rec)
+        if !failed.isEmpty {
+            dxfMessage = "読み込めなかったファイル: " + failed.joined(separator: "、")
+        }
+        openID = rec.id
     }
 
     @MainActor private func run() async {

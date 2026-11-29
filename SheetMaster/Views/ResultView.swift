@@ -95,8 +95,7 @@ struct ResultView: View {
                     Text("図面に描かれているのに出てこない板(両端の妻板など)があれば、ここから「①の下の台形も板」のように一言書いて追加できます。")
                         .font(.caption).foregroundStyle(.secondary)
 
-                    // v4.0: パソコンで作ったDXFを、この図面の部品として取り込む(別の小さな画面部品にした)
-                    ImportDXFSection(drawingID: drawingID)
+                    // v4.2.4: パソコンで作ったDXFの取り込みは、最初の画面に移した(DXFだけで1件の図面を作る)
 
                     if !others.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
