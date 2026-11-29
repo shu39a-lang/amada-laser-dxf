@@ -1592,10 +1592,10 @@ extension DrawingReader {
     static func quickFlat(_ o: [String: Any], kind: ReadKind) -> FlatPattern {
         var f = FlatPattern()
         f.analysis = "数字だけを読み、形はアプリで組み立て(v4.4)"
-        struct Face { var name: String; var len: Double; var w: Double; var x: Double }
+        struct Face { var name: String; var len: Double; var w: Double; var x: Double; var check: String }
         var faces: [Face] = J.arr(o["faces"]).compactMap { (d) -> Face? in
             guard let len = J.num(d["length"]), let w = J.num(d["width"]), len > 0, w > 0 else { return nil }
-            return Face(name: J.str(d["name"]), len: len, w: w, x: J.num(d["x"]) ?? 0)
+            return Face(name: J.str(d["name"]), len: len, w: w, x: J.num(d["x"]) ?? 0, check: J.str(d["check"]))
         }
         if kind == .flat, faces.count > 1 { faces = [faces[0]] }
         guard !faces.isEmpty else {
@@ -1642,6 +1642,14 @@ extension DrawingReader {
             if let k = verts.firstIndex(where: { abs($0.x - x) < 0.01 && abs($0.y - y) < 0.01 }) {
                 verts[k].cornerType = J.str(c["type"]) == "radius" ? .radius : .chamfer
                 verts[k].cornerSize = size
+            }
+        }
+        // v4.4.8: 推定した面は、その面の上の端の頂点をオレンジ(要確認)にする
+        for (i, fc) in faces.enumerated() where !fc.check.isEmpty {
+            for k in verts.indices where verts[k].check == nil
+                && abs(verts[k].y - ys[i + 1]) < 0.01
+                && (abs(verts[k].x - fc.x) < 0.01 || abs(verts[k].x - (fc.x + fc.w)) < 0.01) {
+                verts[k].check = (fc.name.isEmpty ? "" : fc.name + ": ") + fc.check
             }
         }
         f.outline = verts
@@ -1693,6 +1701,9 @@ extension DrawingReader {
                 hole = Hole(type: .circle)
                 hole.cx = x; hole.cy = y; hole.d = d
             }
+            // v4.4.8: 推定した穴はオレンジ(要確認)
+            let ck = J.str(hd["check"])
+            if !ck.isEmpty { hole.check = ck }
             f.holes.append(hole)
         }
 

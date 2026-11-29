@@ -659,6 +659,10 @@ extension Prompts {
 - 円弧・Rを細かい点の列で書かない。
 - 「本図通り1個・勝手反対1個」「②は①に対称」などは mirror_pair=true。quantity は本図通りの数。
 
+【推定した所の印(必須)】
+- 図面に寸法が無く、計算や推定で決めた頂点・穴には "check" に理由を短く書く(例: "寸法なし。R22.5の円弧から計算", "角度は写真から推定")。アプリはその所をオレンジ(要確認)で表示する。
+- 図面の寸法どおりの所には check を付けない。
+
 【返す JSON(この形だけ。```json で囲んでよい)】
 {
  "format": "sheetmaster-1",
@@ -669,8 +673,8 @@ extension Prompts {
    "part_name": "", "material": "", "thickness_mm": 0, "quantity": 1, "mirror_pair": false,
    "developed_by": "outer_dims", "bends_count": 1,
    "section": [{"name": "", "outer_length": 0, "how": "外寸の出し方"}],
-   "outline": [{"x": 0, "y": 0}],
-   "holes": [],
+   "outline": [{"x": 0, "y": 0}, {"x": 0, "y": 0, "check": "推定した頂点だけ。理由"}],
+   "holes": [{"type": "circle", "cx": 0, "cy": 0, "d": 0, "check": "推定した穴だけ。理由"}],
    "bends": [{"axis": "y", "position": 0, "angle_deg": 90, "start": null, "end": null}],
    "hole_callouts": ["図面の穴の指示を書かれたとおりに(例: 2-M5)"],
    "key_dimensions": [{"label": "全体の横", "value": 0, "axis": "x"}, {"label": "全体の縦(外寸の合計)", "value": 0, "axis": "y"}],
@@ -696,10 +700,10 @@ extension Prompts {
 {
  "drawing_number": "", "title": "", "company": "", "product_number": "",
  "material": "", "thickness_mm": 0, "quantity": 1, "mirror_pair": false,
- "faces": [{"name": "", "length": 0, "width": 0, "x": 0}],
+ "faces": [{"name": "", "length": 0, "width": 0, "x": 0, "check": ""}],
  "bend_angles": [],
  "corners": [{"face": 0, "at": "bottom_left", "type": "chamfer", "size": 0}],
- "holes": [{"face": 0, "type": "circle", "x": 0, "y": 0, "d": 0}],
+ "holes": [{"face": 0, "type": "circle", "x": 0, "y": 0, "d": 0, "check": ""}],
  "hole_callouts": [],
  "notes": [], "questions": []
 }
@@ -724,6 +728,8 @@ extension Prompts {
 - 長穴 {"face","type":"slot","x","y","length","width","angle"}(x,y は長穴の中心、length は全長、angle は 0=横長・90=縦長)。
 - 角穴・開口 {"face","type":"rect","x","y","w","h","r"}(x,y は中心、r は角のR。無ければ0)。
 - 図面に無い穴を作らない。円弧長穴など、この3種類で書けない穴は questions に書く。
+
+【推定した所の印】図面に寸法が無く、計算や推定で決めた面の寸法・穴の位置には "check" に理由を短く書く(例: "寸法なし。全体から引き算")。図面どおりの所は空にする。アプリはその所をオレンジ(要確認)で表示する。
 
 【corners】面の角のC面取り("chamfer")とR("radius")。at は bottom_left / bottom_right / top_left / top_right。「指示なき角はR1〜2」「糸面取り」などの一般注記は入れない。
 
