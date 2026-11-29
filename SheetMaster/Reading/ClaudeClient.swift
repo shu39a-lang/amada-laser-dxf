@@ -148,7 +148,13 @@ struct ClaudeClient {
                 throw lastError
             } catch ClaudeError.refused {
                 lastError = ClaudeError.refused
-                if refusalRetries < 2 && attempt < waits.count - 1 { refusalRetries += 1; attempt += 1; continue }
+                // v4.2.5: 同じ頼み方で3回続けて送ると、同じ所でまた断られていた。
+                //  再送は1回だけにし、考える機能(thinking)を外して送る
+                if refusalRetries < 1 && attempt < waits.count - 1 {
+                    refusalRetries += 1; attempt += 1
+                    useThinking = false
+                    continue
+                }
                 throw lastError
             } catch ClaudeError.noToolResult(let raw) {
                 lastError = ClaudeError.noToolResult(raw)

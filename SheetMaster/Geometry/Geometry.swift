@@ -178,7 +178,12 @@ enum Geometry {
             let t: String
             switch h.type {
             case .circle: t = "φ" + Fmt.num(h.d)
-            case .slot: t = "長穴" + Fmt.num(h.width) + "×" + Fmt.num(dist(P2(x: h.x1, y: h.y1), P2(x: h.x2, y: h.y2)) + h.width)
+            case .slot:
+                if h.arcCCW != nil {
+                    t = "円弧長穴" + Fmt.num(h.width) + "(R" + Fmt.num(dist(P2(x: h.cx, y: h.cy), P2(x: h.x1, y: h.y1))) + ")"
+                } else {
+                    t = "長穴" + Fmt.num(h.width) + "×" + Fmt.num(dist(P2(x: h.x1, y: h.y1), P2(x: h.x2, y: h.y2)) + h.width)
+                }
             case .rect: t = "□" + Fmt.num(h.w) + "×" + Fmt.num(h.h)
             case .polygon: t = "異形"
             }
@@ -407,6 +412,8 @@ enum Geometry {
             var m = h
             m.cx = width - h.cx; m.x1 = width - h.x1; m.x2 = width - h.x2
             m.angle = -h.angle
+            // v4.2.5: 円弧長穴は、反転すると回る向きが逆になる
+            if let ccw = h.arcCCW { m.arcCCW = !ccw }
             m.points = h.points.reversed().map { P2(x: width - $0.x, y: $0.y) }
             return m
         }
@@ -502,6 +509,7 @@ enum Geometry {
         case .slot:
             let p1 = P2(x: h.x1, y: h.y1), p2 = P2(x: h.x2, y: h.y2), r = h.width / 2
             guard r > 0 else { warnings.append("幅0の長穴を除外"); return [] }
+            if let ccw = h.arcCCW { return arcSlotSegments(h, ccw: ccw, warnings: &warnings) }
             if dist(p1, p2) < 1e-6 { return [.circle(center: p1, r: r)] }
             let d = norm(sub(p2, p1)), nrm = P2(x: -d.y * r, y: d.x * r)
             return [
@@ -526,10 +534,47 @@ enum Geometry {
         }
     }
 
+    /// v4.2.5: 円弧長穴(中心 (cx,cy) のまわりに、端の円の中心 (x1,y1)→(x2,y2) を結ぶ)。
+    ///  外側の円弧・内側の円弧・両端の半円の4本(すべて本物の円弧。点で近似しない)
+    static func arcSlotSegments(_ h: Hole, ccw: Bool, warnings: inout [String]) -> [Seg] {
+        let c = P2(x: h.cx, y: h.cy)
+        let hw = h.width / 2
+        let rad = dist(c, P2(x: h.x1, y: h.y1))
+        guard rad > hw + 1e-6 else { warnings.append("円弧長穴の半径が幅より小さいため除外"); return [] }
+        var a1 = deg(atan2(h.y1 - h.cy, h.x1 - h.cx))
+        var a2 = deg(atan2(h.y2 - h.cy, h.x2 - h.cx))
+        // 反時計回りに a1 → a2 となるようにそろえる
+        if !ccw { let t = a1; a1 = a2; a2 = t }
+        while a2 <= a1 { a2 += 360 }
+        func at(_ r: Double, _ a: Double) -> P2 {
+            let t = a * .pi / 180
+            return P2(x: c.x + r * cos(t), y: c.y + r * sin(t))
+        }
+        func nd(_ a: Double) -> Double { var x = a.truncatingRemainder(dividingBy: 360); if x < 0 { x += 360 }; return x }
+        let s = at(rad, a1), e = at(rad, a2)
+        return [
+            .arc(center: c, r: rad + hw, startDeg: nd(a1), endDeg: nd(a2)),
+            .arc(center: e, r: hw, startDeg: nd(a2), endDeg: nd(a2 + 180)),
+            .arc(center: c, r: rad - hw, startDeg: nd(a1), endDeg: nd(a2)),
+            .arc(center: s, r: hw, startDeg: nd(a1 + 180), endDeg: nd(a1 + 360))
+        ]
+    }
+
     static func holeCenter(_ h: Hole) -> P2 {
         switch h.type {
         case .circle, .rect: return P2(x: h.cx, y: h.cy)
-        case .slot: return P2(x: (h.x1 + h.x2) / 2, y: (h.y1 + h.y2) / 2)
+        case .slot:
+            // v4.2.5: 円弧長穴は、円弧のまん中の位置
+            if let ccw = h.arcCCW {
+                let rad = dist(P2(x: h.cx, y: h.cy), P2(x: h.x1, y: h.y1))
+                var a1 = atan2(h.y1 - h.cy, h.x1 - h.cx)
+                var a2 = atan2(h.y2 - h.cy, h.x2 - h.cx)
+                if !ccw { let t = a1; a1 = a2; a2 = t }
+                while a2 <= a1 { a2 += 2 * Double.pi }
+                let m = (a1 + a2) / 2
+                return P2(x: h.cx + rad * cos(m), y: h.cy + rad * sin(m))
+            }
+            return P2(x: (h.x1 + h.x2) / 2, y: (h.y1 + h.y2) / 2)
         case .polygon:
             guard !h.points.isEmpty else { return P2(x: 0, y: 0) }
             let n = Double(h.points.count)
@@ -846,6 +891,7 @@ enum FaceBuilder {
                     warnings.append("長穴の面「\(ft.face)」が見つかりません"); continue
                 }
                 h.x1 = p1.x; h.y1 = p1.y; h.x2 = p2.x; h.y2 = p2.y
+                if h.arcCCW != nil, let c = facePoint(ft.face, h.cx, h.cy) { h.cx = c.x; h.cy = c.y }
             case .polygon:
                 h.points = h.points.compactMap { facePoint(ft.face, $0.x, $0.y) }
             }

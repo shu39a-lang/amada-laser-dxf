@@ -360,22 +360,39 @@ struct DrawingReader {
         let schema = Prompts.simpleSchema(kind: kind)
         // v4.2: 曲げ板は断面→面→展開の手順を踏むので、考える量を少し増やす
         let budget = kind == .flat ? 3000 : 8000
-        func call(_ c: ClaudeClient, _ maxTokens: Int) async throws -> [String: Any] {
-            try await c.callTool(system: system, content: content, toolName: "report_flat_pattern",
+        func call(_ c: ClaudeClient, _ maxTokens: Int,
+                  _ blocks: [[String: Any]], _ thinking: Int) async throws -> [String: Any] {
+            try await c.callTool(system: system, content: blocks, toolName: "report_flat_pattern",
                                  toolDescription: "板1枚の形と表題欄を報告する",
                                  inputSchemaJSON: schema, maxTokens: maxTokens,
-                                 thinkingBudget: budget, onProgress: onProgress)
+                                 thinkingBudget: thinking, onProgress: onProgress)
         }
+        // v4.2.5: 途中で切れたときは、同じ頼み方で上限だけ上げても、また切れていた
+        //  (円弧長穴・Rの円弧を細かい点で書いて答えが何万字にもなる)。
+        //  短く書く決まりを添え、考える量も減らして1回だけ読み直す
+        var shortContent = content
+        shortContent.append(["type": "text", "text": Self.shortAnswerNote])
+        let shortBudget = min(budget, 4000)
         do {
-            return try await call(simpleClient, 16000)
+            return try await call(simpleClient, 32000, content, budget)
         } catch ClaudeError.truncated {
-            return try await call(simpleClient, 32000)
+            return try await call(simpleClient, 32000, shortContent, shortBudget)
         } catch ClaudeError.refused {
-            return try await call(simpleFallback, 16000)
+            // 安全チェックの誤判定。もう一方のAIで、考える量を減らして1回
+            return try await call(simpleFallback, 24000, content, shortBudget)
         } catch ClaudeError.noToolResult(_) {
-            return try await call(simpleFallback, 16000)
+            return try await call(simpleFallback, 24000, content, budget)
         }
     }
+
+    /// v4.2.5: 回答が長すぎて切れたあとの読み直しに添える決まり
+    static let shortAnswerNote = """
+【前回は回答が長すぎて途中で切れました。今回は短く答えてください】
+- 円弧・円弧長穴・Rを、細かい点の列(polygon・outline の頂点)で書かない。円弧の辺は arc_to_next、円弧長穴は type="arc_slot"、角のRは corner_type="radius" を使う
+- polygon の頂点は20個以内
+- analysis は150字以内。notes・questions・uncertain は各3件以内。同じことを2回書かない
+- 考えるのは短く。迷った所は uncertain に書いて先へ進む
+"""
 
     /// v4.2: 平板・曲げ板の答えの検算。合わない所の説明を返す(合っていれば空)
     ///  1) 穴の数 = 図面の穴の指示(2-M6 など)の数の合計
@@ -476,6 +493,8 @@ struct DrawingReader {
         p.thicknessEvidence = J.str(o["thickness_evidence"])
         p.process = .laser
         p.quantity = max(1, Int(J.num(o["quantity"]) ?? 1))
+        // v4.2.5: 「本図通り1個・勝手反対1個」などの勝手違い
+        p.mirrorPair = (o["mirror_pair"] as? Bool) ?? (J.str(o["mirror_pair"]).lowercased() == "true")
         p.bendsCount = kind == .flat ? 0 : Int(J.num(o["bends_count"]) ?? 0)
         p.viewsDescription = kind.label
         p.confidence = J.num(o["confidence"]) ?? 0
@@ -708,6 +727,8 @@ struct DrawingReader {
            abs(a.x - b.x) < 0.001, abs(a.y - b.y) < 0.001 { f.outline.removeLast() }
 
         f.holes = J.arr(o["holes"]).compactMap { (h) -> Hole? in
+            // v4.2.5: 円弧長穴(arc_slot)は、アプリの中では「円弧で結ぶ長穴」にする
+            if J.str(h["type"]) == "arc_slot" { return Self.parseArcSlot(h) }
             guard let t = HoleType(rawValue: J.str(h["type"])) else { return nil }
             var hole = Hole(type: t)
             hole.cx = J.num(h["cx"]) ?? 0; hole.cy = J.num(h["cy"]) ?? 0; hole.d = J.num(h["d"]) ?? 0
@@ -855,6 +876,25 @@ extension DrawingReader {
                 rec.parts.insert(p, at: min(last + 1, rec.parts.count))
             }
         }
+    }
+
+    /// v4.2.5: 円弧長穴。AIの答え: cx, cy = 円弧の中心、r = 長穴の中心線の半径、width = 長穴の幅、
+    ///  start_angle → end_angle(度。0°=右、反時計回りに進む)
+    static func parseArcSlot(_ h: [String: Any]) -> Hole? {
+        guard let cx = J.num(h["cx"]), let cy = J.num(h["cy"]), let r = J.num(h["r"]),
+              let w = J.num(h["width"]), let a1 = J.num(h["start_angle"]), let a2 = J.num(h["end_angle"]),
+              r > 0, w > 0 else { return nil }
+        var hole = Hole(type: .slot)
+        hole.cx = cx; hole.cy = cy
+        let t1 = a1 * Double.pi / 180, t2 = a2 * Double.pi / 180
+        hole.x1 = cx + r * cos(t1); hole.y1 = cy + r * sin(t1)
+        hole.x2 = cx + r * cos(t2); hole.y2 = cy + r * sin(t2)
+        hole.width = w
+        hole.arcCCW = true
+        hole.note = J.str(h["note"])
+        hole.check = J.str(h["check"]).isEmpty ? nil : J.str(h["check"])
+        parsePhoto(h, into: &hole)
+        return hole
     }
 
     /// v2.9: 穴の「写真上の位置」(全体画像のピクセル)をいったんそのまま入れる。割合への変換は normalizePhotos

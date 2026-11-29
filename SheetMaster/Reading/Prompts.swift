@@ -400,8 +400,11 @@ outline・holes・bends・faces は配列・オブジェクトのまま返す(JS
    "items": {
     "type": "object",
     "properties": {
-     "type": {"type": "string", "enum": ["circle", "slot", "rect", "polygon"]},
+     "type": {"type": "string", "enum": ["circle", "slot", "arc_slot", "rect", "polygon"]},
      "cx": {"type": "number"}, "cy": {"type": "number"}, "d": {"type": "number"},
+     "r": {"type": "number", "description": "arc_slot だけ: 円弧の中心 (cx,cy) から長穴の中心線までの半径"},
+     "start_angle": {"type": "number", "description": "arc_slot だけ: 長穴の始まりの角度(度。0°=右、90°=上)"},
+     "end_angle": {"type": "number", "description": "arc_slot だけ: 終わりの角度。start_angle から反時計回りに進む"},
      "x1": {"type": "number"}, "y1": {"type": "number"}, "x2": {"type": "number"}, "y2": {"type": "number"}, "width": {"type": "number"},
      "w": {"type": "number"}, "h": {"type": "number"}, "angle": {"type": "number"}, "corner_r": {"type": "number"},
      "points": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}},
@@ -462,6 +465,7 @@ extension Prompts {
 - drawing_number(図番)、title(品名)、company(図面を出した会社名。無ければ空)、product_number(製番。赤いスタンプの手書きも見る)
 - material(材質)、thickness_mm(板厚)。部品表に複数の行があれば、●印・蛍光ペンで選ばれた行の材質・板厚を使う
 - quantity(数量。赤いスタンプの「数」や表題欄の数量)
+- mirror_pair: 「本図通り1個・勝手反対1個」「勝手違い」「対称品」「L/R」「各1」のように、左右反転した板も作る指示があれば true(このとき quantity は本図通りの数。反転品はアプリが作る)。無ければ false
 - notes(図面の注記)、questions(作業者に確かめてほしいこと。3件以内)
 
 【座標の決まり】
@@ -476,6 +480,8 @@ extension Prompts {
 - タップ穴は下穴径にする: \(taps)。「φ7後M6ナット溶接」は書かれた径(φ7)。
 - P.C.D(例: φ82の円上に120°おき3個)は、中心と角度から三角関数で各穴の位置を計算する。
 - 長穴 type="slot"(両端の半円の中心 x1,y1,x2,y2 と width)。角穴 type="rect"(中心 cx,cy、w、h、corner_r)。
+- 円弧長穴(「2-円弧長穴」など、円弧に沿って曲がった長穴) type="arc_slot": cx, cy=円弧の中心、r=長穴の中心線の半径(例: 中心線がφ42なら r=21)、width=長穴の幅、start_angle → end_angle(度。0°=右・90°=上、反時計回りに進む)。角度は図面の角度寸法から決める。
+- 円弧・R・円弧長穴を、細かい点の列(polygon や outline の頂点)で近似してはいけない(答えが長くなりすぎて途中で切れる)。polygon は直線だけの異形穴に使い、頂点は20個以内。
 - 溶接・けがき線・みがき面・バーリングは切断形状ではないので入れない。
 
 """
@@ -550,7 +556,7 @@ extension Prompts {
 【写真上の位置(見比べ用・必須)】
 - すべての穴に photo を付ける: no=写真の番号、px, py=その写真の「全体」画像の中で穴の中心が描かれている位置のピクセル座標(左上が0,0)。穴が丸く描かれている図の位置を使う。
 
-report_flat_pattern ツールで1回だけ返す。analysis は300字以内、uncertain は5件以内。配列・オブジェクトはJSONの文字列にしない。
+report_flat_pattern ツールで1回だけ返す。analysis は300字以内、uncertain は5件以内。配列・オブジェクトはJSONの文字列にしない。考えるのは要点だけにして、同じ検算を何度もくり返さない。
 """
         return s
     }
@@ -596,12 +602,15 @@ report_flat_pattern ツールで1回だけ返す。analysis は300字以内、un
                                           "description": "断面の各面の外寸(曲げの順に端から)"]
             props["section"] = section
         }
-        o["properties"] = props
         // v4.2: 種類の確かめ(作業者が平板・曲げ板・組立品を選び間違えたときに知らせる)
         let count: [String: Any] = ["type": "integer"]
         props["plate_count"] = count
         props["bent_plate_count"] = count
         props["kind_reason"] = str
+        // v4.2.5: 勝手違い(本図通り1個・勝手反対1個 など)
+        props["mirror_pair"] = ["type": "boolean", "description": "左右反転した板も作る指示があれば true"] as [String: Any]
+        // v4.2.5: 上の項目を足してから properties に入れる(4.2.4までは入れたあとに足していたため、AIに項目の形が伝わっていなかった)
+        o["properties"] = props
         // v4.2: 検算の項目を必ず書かせる
         if var req = o["required"] as? [String] {
             req.append(contentsOf: ["plate_count", "bent_plate_count", "kind_reason"])

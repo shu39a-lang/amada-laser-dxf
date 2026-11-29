@@ -71,6 +71,9 @@ struct Hole: Codable, Hashable, Identifiable {
     var h: Double = 0
     var angle: Double = 0
     var cornerR: Double = 0
+    /// v4.2.5: 円弧長穴(type = slot のときだけ使う)。nil = まっすぐな長穴。
+    ///  true / false = (x1,y1)→(x2,y2) を、中心 (cx,cy) のまわりに 反時計回り / 時計回り に結ぶ円弧の長穴
+    var arcCCW: Bool? = nil
     // polygon
     var points: [P2] = []
     var note: String = ""
@@ -84,7 +87,7 @@ struct Hole: Codable, Hashable, Identifiable {
     var check: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case type, cx, cy, d, x1, y1, x2, y2, width, w, h, angle, cornerR, points, note, photoNo, photoX, photoY, check
+        case type, cx, cy, d, x1, y1, x2, y2, width, w, h, angle, cornerR, arcCCW, points, note, photoNo, photoX, photoY, check
     }
 }
 
@@ -410,7 +413,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "4.2.4"
+    static let version = "4.2.5"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

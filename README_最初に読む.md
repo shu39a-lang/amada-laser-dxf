@@ -1,15 +1,10 @@
-# SHEET MASTER v4.1.0(完成版一式)
+# SHEET MASTER v4.2.5(完成版一式)
 
 このフォルダは、そのままビルドしてアップロードできる Xcode プロジェクト一式です。
 **ソースコードの変更・既存コードとの合体はしないでください。**(前回、旧画面と混ざって読み取り結果が表示されませんでした)
 
-## 作業は3つだけ
-1. 今のリポジトリの中身(アプリのプロジェクトとソース)を、このフォルダの中身に**丸ごと置き換える**。
-   GitHub Actions などのアップロード用の設定ファイルは今のものを残してよい。
-   その場合、ワークフロー内のプロジェクト名・スキーム名を `SheetMaster.xcodeproj` / `SheetMaster` に合わせる。
-2. `Config.xcconfig` の3行(Bundle ID・Team ID・ビルド番号)だけを書き換える。
-   Bundle ID は今の TestFlight のアプリと同じにする(同じアプリの更新になる)。
-3. Release でアーカイブして TestFlight にアップロードする。
+## 作業
+`00_アップロード手順.md` のとおりにしてください。`Config.xcconfig`・`codemagic.yaml`・`archive.sh` も含め、どのファイルも書き換えないでください。
 
 ## 中身
 - iOS 17 以上 / SwiftUI / 外部ライブラリなし
@@ -18,7 +13,10 @@
   例: `xcodebuild -project SheetMaster.xcodeproj -scheme SheetMaster -configuration Release -destination 'generic/platform=iOS' archive -archivePath build/SheetMaster.xcarchive`
 
 ## もしビルドエラーが出たら
-エラーの出た行の文法・型だけを直し、画面構成・読み取り処理・データの形は変えないこと。
+コードは直さないでください。Codemagic のログの「===== xcodebuild のエラー(最初の40件) =====」の下の行をそのまま返してください(こちらで直した一式をもう一度渡します)。
+
+## v4.2.5
+曲げ板の読み取りが「途中で切れた」「AIが回答を控えた」で止まる不具合の修正(円弧長穴の対応など)。詳しくは `00_AI_引き継ぎ.md` の v4.2.5
 
 ## v4.1.0(図面の種類で読み方を分ける・指示の定型文)
 ### なぜ
