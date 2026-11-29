@@ -1747,15 +1747,15 @@ extension DrawingReader {
         let out: [String: Any]
         var refusedFirst = false
         do {
-            // v4.4.3: 考える深さは low(8000 → 3000)。medium では Sonnet でも1回2万トークン前後かかっていた
+            // v4.4.3 で low にしたら、ヒンジ金具の形がまったく読めなかった。v4.4.4 で medium(8000)に戻す
             out = try await main.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                               thinkingBudget: 3000, onProgress: onProgress)
+                                               thinkingBudget: 8000, onProgress: onProgress)
         } catch ClaudeError.refused {
             refusedFirst = true
             let otherModel = settings.model == "claude-opus-5-5" ? "claude-sonnet-5-5" : "claude-opus-5-5"
             let other = ClaudeClient(apiKey: client.apiKey, model: otherModel)
             out = try await other.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                                thinkingBudget: 3000, onProgress: onProgress)
+                                                thinkingBudget: 8000, onProgress: onProgress)
         }
         let data = try JSONSerialization.data(withJSONObject: out)
         var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
