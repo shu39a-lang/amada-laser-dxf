@@ -1151,7 +1151,8 @@ struct AICostLine: View {
                 HStack(spacing: 6) {
                     Image(systemName: "yensign.circle")
                     Text("この図面のAI費用 " + CostLedger.text(e.usd))
-                    Text("(AIに\(e.calls)回)").foregroundStyle(.white.opacity(0.7))
+                    // v4.3.4: 答えの長さ(出力トークン)も出す。高くなった原因が分かるように
+                    Text("(AIに\(e.calls)回・答え\(e.outputTokens)トークン)").foregroundStyle(.white.opacity(0.7))
                 }
                 .font(.footnote)
                 .foregroundStyle(.white)

@@ -362,8 +362,9 @@ struct DrawingReader {
         // v4.2.7: 考える量を大きく減らす(平板は考えない、曲げ板は2000)。
         //  費用と時間のほとんどは「考える分」だった。細かいずれは作業者が図面と見比べて直すので、
         //  大きく外れない形を速く安く出すことを優先する
-        //  v4.2.8: 曲げ板も考えない(0)。答えのデータだけを書かせて、1回30秒〜1分を目指す
-        let budget = 0
+        //  v4.2.8: 曲げ板も考えない(0) → 形が大きく外れた。
+        //  v4.3.4: 少しだけ考えさせる(平板 1024 = 最小、曲げ板 4000)。答えの前の文章は書かせない(回答方法の決まり)
+        let budget = kind == .flat ? 1024 : 4000
         func call(_ c: ClaudeClient, _ maxTokens: Int,
                   _ blocks: [[String: Any]], _ thinking: Int) async throws -> [String: Any] {
             try await c.callTool(system: system, content: blocks, toolName: "report_flat_pattern",
@@ -376,10 +377,11 @@ struct DrawingReader {
         //  短く書く決まりを添え、考える量も減らして1回だけ読み直す
         var shortContent = content
         shortContent.append(["type": "text", "text": Self.shortAnswerNote])
-        let shortBudget = min(budget, 4000)
+        let shortBudget = min(budget, 2000)
         do {
             // v4.2.8: 答えのデータは1,500〜3,000トークンほどなので、上限は8000で十分
-            return try await call(simpleClient, 8000, content, budget)
+            // v4.3.4: 考える分(最大4000)+答え(1,500〜3,000)。上限12000
+            return try await call(simpleClient, 12000, content, budget)
         } catch ClaudeError.truncated {
             return try await call(simpleClient, 16000, shortContent, shortBudget)
         } catch ClaudeError.refused {
