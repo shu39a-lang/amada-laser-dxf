@@ -1771,3 +1771,37 @@ extension DrawingReader {
         return r
     }
 }
+
+// MARK: - v4.4.6 自動(まず速いで読み、読めない形なら正確で読み直す)
+
+extension DrawingReader {
+    func readAuto(kind: ReadKind,
+                  images: [UIImage],
+                  into base: DrawingRecord,
+                  hints: String,
+                  progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        let quick = try await readQuick(kind: kind, images: images, into: base, hints: hints, progress: progress)
+        guard let reason = Self.needsAccurateRead(quick) else { return quick }
+        await progress("「速い」では読めない形(\(reason))なので、「正確」で読み直し中…(1〜3分)")
+        var r = try await readChatStyle(kind: kind, images: images, into: base, hints: hints, progress: progress)
+        r.notes.insert("自動: 「速い」では読めない形(\(reason))だったため、「正確」で読み直しました", at: 0)
+        return r
+    }
+
+    /// 「速い」の答えに、読めない形の印があれば、その理由を返す(なければ nil)
+    static func needsAccurateRead(_ rec: DrawingRecord) -> String? {
+        guard let part = rec.parts.first, let f = part.flat, !f.outline.isEmpty else { return "形を作れなかった" }
+        let texts = rec.questions + rec.notes + f.uncertain
+        let keys: [(String, String)] = [
+            ("長方形でない", "長方形でない面"), ("長方形ではない", "長方形でない面"),
+            ("書式外", "書けない穴"), ("書けない", "書けない形"),
+            ("円弧長穴", "円弧長穴"), ("円弧", "円弧"), ("斜辺", "斜めの辺"), ("斜め", "斜めの辺"),
+            ("台形", "台形の面"), ("テーパ", "テーパ"), ("切り欠き", "切り欠き"), ("切欠", "切り欠き"),
+            ("異形", "異形"), ("形を作れませんでした", "形を作れなかった"), ("読み取れませんでした", "読み取れなかった")
+        ]
+        for t in texts {
+            for (k, label) in keys where t.contains(k) { return label }
+        }
+        return nil
+    }
+}

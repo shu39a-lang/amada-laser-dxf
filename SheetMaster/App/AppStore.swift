@@ -29,7 +29,8 @@ struct AppSettings: Codable {
     /// v4.4.1: 平板・曲げ板の読み方。"quick" 速い(数字だけ) / "chat" 正確(チャットと同じ指示文) / "legacy" 今までの読み方。
     ///  空なら quickRead のスイッチに合わせる
     var readMode: String? = nil
-    var readModeID: String { readMode ?? (quickReadOn ? "quick" : "legacy") }
+    ///  v4.4.6: "auto" 自動(まず速いで読み、読めない形なら正確で読み直す)を追加。空なら自動
+    var readModeID: String { readMode ?? (quickRead == false ? "legacy" : "auto") }
     var provider: AIProvider { AIProvider(rawValue: aiProvider ?? "") ?? .claude }
     var geminiModelID: String {
         let m = (geminiModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -109,10 +109,11 @@ struct HomeView: View {
                 // v4.4.3: 平板・曲げ板の読み方を最初の画面で選ぶ(設定と同じ値)
                 if kind != .assembly && store.settings.provider == .claude {
                     Picker("読み方", selection: Binding(
-                        get: { store.settings.readModeID == "chat" ? "chat" : "quick" },
+                        get: { ["auto", "quick", "chat"].contains(store.settings.readModeID) ? store.settings.readModeID : "auto" },
                         set: { store.settings.readMode = $0 })) {
-                        Text("速い(数秒・約2円)").tag("quick")
-                        Text("正確(1〜3分)").tag("chat")
+                        Text("自動").tag("auto")
+                        Text("速い").tag("quick")
+                        Text("正確").tag("chat")
                     }
                     .pickerStyle(.segmented)
                     .disabled(running)
@@ -290,6 +291,9 @@ struct HomeView: View {
     private var readHint: String {
         if kind == .assembly { return kind.costHint + "。" }
         if store.settings.provider != .claude { return "Google Gemini で読みます(設定で切り替え)。" }
+        if store.settings.readModeID == "auto" {
+            return "自動: まず「速い」で読み(数秒・約2円)、円弧・斜辺・円弧長穴など「速い」で読めない形のときだけ、自動で「正確」で読み直します(さらに1〜3分・20円台)。"
+        }
         if store.settings.readModeID == "chat" {
             return "正確: チャットと同じ指示文で、AIに考えさせて読みます(1〜3分・数十円)。円弧・斜辺・円弧長穴のある複雑な形向け。追加料金を出したくないときは、下の「Claudeに送る指示文をコピー」でチャットに読ませると0円です。"
         }
@@ -435,6 +439,9 @@ struct HomeView: View {
                 // v4.1: 平板・曲げ板はAIに1回で、形まで読む
                 // v4.4.0: 「数字だけ速く読む」(初期の版と同じ考え方。AIは数字だけ、形はアプリが組み立てる)
                 switch store.settings.readModeID {
+                case "auto":
+                    // v4.4.6: まず速いで読み、読めない形なら自動で正確に読み直す
+                    result = try await reader.readAuto(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
                 case "quick":
                     result = try await reader.readQuick(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
                 case "chat":
