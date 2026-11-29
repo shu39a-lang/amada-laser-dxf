@@ -58,6 +58,14 @@ struct SettingsView: View {
             } footer: {
                 Text("Google Gemini を選ぶと、平板・曲げ板・組立品のどれも Gemini に1回だけ送って読みます(1図面数円の見込み)。キーは Google AI Studio(aistudio.google.com)で作れます。モデル名は空なら gemini-3-flash-preview。もっと正確にしたいときは gemini-3.1-pro-preview(少し高い)。丁寧さを上げるほど正確になりやすいが、時間と費用が増える。")
             }
+            // v4.4.0: 数字だけ速く読む
+            Section {
+                Toggle("平板・曲げ板は数字だけ速く読む(おすすめ)", isOn: Binding(
+                    get: { store.settings.quickReadOn },
+                    set: { store.settings.quickRead = $0 }))
+            } footer: {
+                Text("AIには寸法・穴・材質などの数字だけを読ませ、展開の形はアプリが組み立てます(1図面30秒〜1分・数円の見込み)。面が長方形でない部品(斜めの辺・円弧の端・円弧長穴など)は、Claudeのチャットで読ませる方法を使ってください。オフにすると、AIに展開の形まで描かせる今までの読み方になります(遅く高い)。")
+            }
             Section("読み取り") {
                 Picker("AIモデル", selection: $store.settings.model) {
                     ForEach(AppSettings.models.indices, id: \.self) { i in

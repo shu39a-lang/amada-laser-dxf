@@ -49,9 +49,10 @@ enum ImagePreprocessor {
 
     /// v4.2: 平板・曲げ板用。写真から紙の部分だけを切り出し、「全体 + 2×2拡大」の5枚にする。
     ///  机・床などの余白を送らないので、同じ画像サイズでも図面の文字が大きく写り、枚数も少なくて済む(速く・安く)
-    static func prepareSimple(_ images: [UIImage]) -> [PreparedImage] {
+    /// - grid: v4.4.0 で追加。1 なら全体の画像だけ(拡大の切り分けをしない。速く安い)
+    static func prepareSimple(_ images: [UIImage], grid forcedGrid: Int? = nil) -> [PreparedImage] {
         var out: [PreparedImage] = []
-        let grid = images.count > 3 ? 1 : 2   // 写真が多いときは全体だけ(1リクエスト20枚まで)
+        let grid = forcedGrid ?? (images.count > 3 ? 1 : 2)   // 写真が多いときは全体だけ(1リクエスト20枚まで)
         for (pi, raw) in images.enumerated() {
             let img0 = normalized(raw)
             let photoNo = pi + 1

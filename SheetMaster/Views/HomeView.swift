@@ -412,7 +412,12 @@ struct HomeView: View {
                 Prefetcher.shared.start(record: result, images: images, reader: reader)
             } else {
                 // v4.1: 平板・曲げ板はAIに1回で、形まで読む
-                result = try await reader.readSimple(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
+                // v4.4.0: 「数字だけ速く読む」(初期の版と同じ考え方。AIは数字だけ、形はアプリが組み立てる)
+                if store.settings.quickReadOn {
+                    result = try await reader.readQuick(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
+                } else {
+                    result = try await reader.readSimple(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
+                }
                 store.upsert(result)
             }
             images = []

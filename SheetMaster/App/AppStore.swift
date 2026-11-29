@@ -23,6 +23,9 @@ struct AppSettings: Codable {
     /// v4.3.1: Gemini の考える量("low" / "medium" / "high")。空なら標準(medium)
     var geminiEffort: String? = nil
     var geminiEffortID: String { geminiEffort ?? "medium" }
+    /// v4.4.0: 平板・曲げ板は「数字だけ速く読む」(AIは数字を読むだけ、形はアプリが組み立てる)。空なら使う
+    var quickRead: Bool? = nil
+    var quickReadOn: Bool { quickRead ?? true }
     var provider: AIProvider { AIProvider(rawValue: aiProvider ?? "") ?? .claude }
     var geminiModelID: String {
         let m = (geminiModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

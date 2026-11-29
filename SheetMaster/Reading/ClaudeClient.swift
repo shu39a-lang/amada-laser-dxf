@@ -799,3 +799,42 @@ struct GeminiReader {
         throw ClaudeError.network("Gemini に送れませんでした")
     }
 }
+
+// MARK: - v4.4.0 ツールも考える機能も使わず、JSON の文章だけを受け取る(初期の版と同じ速い送り方)
+
+extension ClaudeClient {
+    func callPlainJSON(system: String, content: [[String: Any]], maxTokens: Int,
+                       onProgress: ((Int) -> Void)? = nil) async throws -> [String: Any] {
+        guard !apiKey.isEmpty else { throw ClaudeError.noAPIKey }
+        let body: [String: Any] = [
+            "model": model,
+            "max_tokens": maxTokens,
+            "stream": true,
+            "system": system + "\n\n【回答方法】JSON のオブジェクトを1つだけ返す。前後に説明の文章を書かない。```で囲まない。",
+            "messages": [["role": "user", "content": content]]
+        ]
+        var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+        req.httpMethod = "POST"
+        req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        req.setValue("application/json", forHTTPHeaderField: "content-type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        var lastError: Error = ClaudeError.network("unknown")
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(attempt * 3) * 1_000_000_000) }
+            do {
+                return try await streamOnce(req, toolName: "", onProgress: onProgress)
+            } catch ClaudeError.http(let code, let msg) {
+                lastError = ClaudeError.http(code, msg)
+                if [429, 500, 502, 503, 504, 529].contains(code) { continue }
+                throw lastError
+            } catch let e as ClaudeError {
+                throw e
+            } catch {
+                if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
+                lastError = ClaudeError.network(error.localizedDescription)
+            }
+        }
+        throw lastError
+    }
+}

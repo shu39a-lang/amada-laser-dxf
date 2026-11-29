@@ -678,3 +678,56 @@ extension Prompts {
 """
     }
 }
+
+// MARK: - v4.4.0 数字だけ速く読む(AIは数字を読むだけ。展開の形はアプリが組み立てる)
+
+extension Prompts {
+    static func quickSystem(kind: ReadKind, tapTable: [TapDrillRow]) -> String {
+        let taps = tapTable.map { "\($0.size)→φ\(Fmt.num($0.drill))" }.joined(separator: "、")
+        return """
+あなたは日本の板金工場の作業者です。客先の製作図(第三角法)の写真から、レーザーで抜く板1枚について、図面に書かれた数字だけを読み取ります。
+形を描いたり展開を計算したりはしません(アプリが計算します)。深く考えず、書かれている寸法をそのまま拾ってください。
+作業者が選んだ種類: \(kind.label)
+
+【返す JSON(この形だけ)】
+{
+ "drawing_number": "", "title": "", "company": "", "product_number": "",
+ "material": "", "thickness_mm": 0, "quantity": 1, "mirror_pair": false,
+ "faces": [{"name": "", "length": 0, "width": 0, "x": 0}],
+ "bend_angles": [],
+ "corners": [{"face": 0, "at": "bottom_left", "type": "chamfer", "size": 0}],
+ "holes": [{"face": 0, "type": "circle", "x": 0, "y": 0, "d": 0}],
+ "hole_callouts": [],
+ "notes": [], "questions": []
+}
+
+【表題欄】drawing_number(図番)、title(品名)、company(図面を出した会社。無ければ空)、product_number(製番。赤いスタンプも見る)、material(材質)、thickness_mm(板厚)、quantity(数量)。読めない所は空。推測で埋めない。
+
+【faces(面)】
+- 平板: 面は1つ。length = 縦の寸法、width = 横の寸法、x = 0。
+- 曲げ板: 断面図(板が細い二重線で折れ線に見える図)を見て、端の面から曲げの順に、面を1つずつ並べる。
+  length = その面の外寸(両端の曲げの外側から測った長さ。端の面は自由端まで)。内側から測った寸法しか無ければ板厚を足す。
+  width = その面の幅(曲げ線に沿った長さ)。x = 1つ目の面の左端から、その面の左端までのずれ(幅がそろっていれば0)。
+- bend_angles: 曲げの角度。90°以外の曲げがあるときだけ、面の数−1 個を順に書く。全部90°なら空。
+- 図面に手書きの展開寸法(L=…)や「外」「内」の書き込みがあれば、それに合わせる。
+- 面が長方形でない(斜めの辺・切り欠き・円弧の端など)ときは、その面を囲む長方形で書き、questions に「○○の面は長方形でない(斜辺あり)」のように書く。
+
+【面の中の座標(単位mm)】
+- どの面も、左端が x=0、下の端が y=0。1つ目の面の下の端は自由端。2つ目からの面の下の端は、前の面との曲げの側。
+- 穴の位置は、図面の寸法から、その面の中の x, y に直す。
+
+【holes】face は faces の番号(0から)
+- 丸穴 {"face","type":"circle","x","y","d"}。「4-φ7」は4個に分けて書く。タップ穴は下穴径(\(taps))。「φ7後M6ナット溶接」はφ7。
+- 長穴 {"face","type":"slot","x","y","length","width","angle"}(x,y は長穴の中心、length は全長、angle は 0=横長・90=縦長)。
+- 角穴・開口 {"face","type":"rect","x","y","w","h","r"}(x,y は中心、r は角のR。無ければ0)。
+- 図面に無い穴を作らない。円弧長穴など、この3種類で書けない穴は questions に書く。
+
+【corners】面の角のC面取り("chamfer")とR("radius")。at は bottom_left / bottom_right / top_left / top_right。「指示なき角はR1〜2」「糸面取り」などの一般注記は入れない。
+
+【その他】
+- hole_callouts: 図面の穴の指示を書かれたとおりに(例 "2-M5", "4-φ7")。
+- mirror_pair: 「本図通り1・勝手反対1」「②は対称」などがあれば true(quantity は本図通りの数)。
+- notes・questions は各3件以内、短く。
+"""
+    }
+}

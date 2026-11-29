@@ -1502,3 +1502,206 @@ extension DrawingReader {
         return rec
     }
 }
+
+// MARK: - v4.4.0 数字だけ速く読む(初期の版と同じ考え方)
+//  初期(11月22〜23日)の版は、AIに「長方形の板の幅・高さ・C・丸穴」だけを聞き、写真1枚・考えない・上限4096で、
+//  30秒〜1分・数円で正確だった。その後、AIに展開の形まで描かせるようにして、遅く高く不正確になった。
+//  ここでは AI に面ごとの外寸・幅・穴の位置などの数字だけを答えさせ、展開の形(外寸並べ・曲げ線)はアプリが組み立てる。
+//  控除は今までどおり Geometry(外寸並べ)が控除表で引く。
+
+extension DrawingReader {
+    func readQuick(kind: ReadKind,
+                   images: [UIImage],
+                   into base: DrawingRecord,
+                   hints: String,
+                   progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        try await CostLedger.$drawingID.withValue(base.id) {
+            try await readQuickBody(kind: kind, images: images, into: base, hints: hints, progress: progress)
+        }
+    }
+
+    private func readQuickBody(kind: ReadKind,
+                               images: [UIImage],
+                               into base: DrawingRecord,
+                               hints: String,
+                               progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        await progress("写真を準備中…")
+        // 全体の画像だけ(拡大の切り分けをしない)
+        let prepared = ImagePreprocessor.prepareSimple(images, grid: 1)
+        guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
+        var rec = base
+        rec.readKind = kind.rawValue
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        rec.hints = h.isEmpty ? nil : h
+
+        await progress("\(kind.label)として数字を読み取り中…")
+        let counter = ReceiveCounter()
+        let onProgress: (Int) -> Void = { n in
+            if let total = counter.add(n) {
+                Task { @MainActor in progress("\(kind.label)として数字を読み取り中…(受信 \(total)字)") }
+            }
+        }
+        var content = ClaudeClient.imageBlocks(prepared, cacheLast: false)
+        var text = "この図面の板(\(kind.label)・1部品)の数字を読んでください。"
+        if !h.isEmpty { text += "\n\n【作業者からの前提(最優先)】\n" + h }
+        content.append(["type": "text", "text": text])
+        let system = Prompts.quickSystem(kind: kind, tapTable: settings.tapDrills)
+        let quickClient = ClaudeClient(apiKey: client.apiKey, model: "claude-sonnet-5-5")
+        let out: [String: Any]
+        do {
+            out = try await quickClient.callPlainJSON(system: system, content: content, maxTokens: 4096, onProgress: onProgress)
+        } catch ClaudeError.refused {
+            // 安全チェックの誤判定。もう一方のAIで1回だけ
+            let other = ClaudeClient(apiKey: client.apiKey, model: "claude-opus-5-5")
+            out = try await other.callPlainJSON(system: system, content: content, maxTokens: 4096, onProgress: onProgress)
+        }
+
+        var part = Self.simplePart(out, kind: kind)
+        var f = Self.quickFlat(out, kind: kind)
+        part.bendsCount = f.bends.count
+        let problems = Self.simpleCheck(out, f, kind: kind)
+        if !problems.isEmpty {
+            f.uncertain = problems.map { "検算が合いません: " + $0 } + f.uncertain
+        }
+        if let shape = Self.shapeProblem(f, part: part, settings: settings) {
+            f.uncertain = ["形を作れませんでした: " + shape] + f.uncertain
+        }
+        f.rawJSON = J.pretty(out)
+        part.flat = f
+
+        let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
+        let title = J.str(out["title"]); if !title.isEmpty { rec.title = title }
+        let company = J.str(out["company"]); if !company.isEmpty { rec.company = company }
+        let prod = J.str(out["product_number"]); if !prod.isEmpty { rec.productNumber = prod }
+        rec.notes = J.strs(out["notes"])
+        rec.questions = J.strs(out["questions"])
+        rec.analysis = f.analysis
+        rec.rawInventory = nil
+        rec.kindSuggestion = nil
+        rec.kindSuggestionNote = nil
+        if part.name.isEmpty { part.name = rec.title.isEmpty ? "板" : rec.title }
+
+        let kept = rec.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+        rec.parts = [part] + kept
+        rec.reviewPending = nil
+        rec.appVersion = AppInfo.version
+        return rec
+    }
+
+    /// 面ごとの外寸・幅・ずれから、外寸並べの展開(外形・曲げ線・穴)を組み立てる
+    static func quickFlat(_ o: [String: Any], kind: ReadKind) -> FlatPattern {
+        var f = FlatPattern()
+        f.analysis = "数字だけを読み、形はアプリで組み立て(v4.4)"
+        struct Face { var name: String; var len: Double; var w: Double; var x: Double }
+        var faces: [Face] = J.arr(o["faces"]).compactMap { (d) -> Face? in
+            guard let len = J.num(d["length"]), let w = J.num(d["width"]), len > 0, w > 0 else { return nil }
+            return Face(name: J.str(d["name"]), len: len, w: w, x: J.num(d["x"]) ?? 0)
+        }
+        if kind == .flat, faces.count > 1 { faces = [faces[0]] }
+        guard !faces.isEmpty else {
+            f.uncertain = ["面の寸法(faces)を読み取れませんでした。「数値を直す」で入れるか、チャットで読ませてください"]
+            return f
+        }
+        let minX = faces.map { $0.x }.min() ?? 0
+        for i in faces.indices { faces[i].x -= minX }
+        var ys: [Double] = [0]
+        for fc in faces { ys.append((ys.last ?? 0) + fc.len) }
+
+        // 外形(反時計回り): 下の辺 → 右側を上へ → 上の辺 → 左側を下へ。曲げ線の両端には必ず頂点を置く
+        var pts: [P2] = []
+        pts.append(P2(x: faces[0].x, y: 0))
+        pts.append(P2(x: faces[0].x + faces[0].w, y: 0))
+        for i in faces.indices {
+            let xr = faces[i].x + faces[i].w
+            pts.append(P2(x: xr, y: ys[i]))
+            pts.append(P2(x: xr, y: ys[i + 1]))
+        }
+        let last = faces.count - 1
+        pts.append(P2(x: faces[last].x, y: ys[last + 1]))
+        for i in stride(from: last, through: 0, by: -1) {
+            pts.append(P2(x: faces[i].x, y: ys[i + 1]))
+            pts.append(P2(x: faces[i].x, y: ys[i]))
+        }
+        var clean: [P2] = []
+        for p in pts {
+            if let q = clean.last, abs(q.x - p.x) < 1e-6, abs(q.y - p.y) < 1e-6 { continue }
+            clean.append(p)
+        }
+        while clean.count > 1, let a = clean.first, let b = clean.last, abs(a.x - b.x) < 1e-6, abs(a.y - b.y) < 1e-6 {
+            clean.removeLast()
+        }
+        var verts = clean.map { OutlineVertex(x: $0.x, y: $0.y) }
+
+        // 角のC・R
+        for c in J.arr(o["corners"]) {
+            let fi = Int(J.num(c["face"]) ?? 0)
+            guard faces.indices.contains(fi), let size = J.num(c["size"]), size > 0 else { continue }
+            let at = J.str(c["at"])
+            let x = at.hasSuffix("right") ? faces[fi].x + faces[fi].w : faces[fi].x
+            let y = at.hasPrefix("top") ? ys[fi + 1] : ys[fi]
+            if let k = verts.firstIndex(where: { abs($0.x - x) < 0.01 && abs($0.y - y) < 0.01 }) {
+                verts[k].cornerType = J.str(c["type"]) == "radius" ? .radius : .chamfer
+                verts[k].cornerSize = size
+            }
+        }
+        f.outline = verts
+
+        // 曲げ線(外寸の積み上げの位置。控除はアプリが引く)
+        let angles = J.list(o["bend_angles"]).compactMap { J.num($0) }
+        if faces.count > 1 {
+            for i in 0..<(faces.count - 1) {
+                var b = Bend()
+                b.axis = .y
+                b.position = ys[i + 1]
+                b.angleDeg = (i < angles.count && angles[i] > 0) ? angles[i] : 90
+                let lo = max(faces[i].x, faces[i + 1].x)
+                let hi = min(faces[i].x + faces[i].w, faces[i + 1].x + faces[i + 1].w)
+                if hi - lo > 0.01 { b.from = lo; b.to = hi }
+                f.bends.append(b)
+            }
+            f.developedBy = .outerDims
+        } else {
+            f.developedBy = .flat
+        }
+
+        // 穴(面の中の座標 → 展開の座標)
+        for hd in J.arr(o["holes"]) {
+            let fi = Int(J.num(hd["face"]) ?? 0)
+            guard faces.indices.contains(fi) else { continue }
+            let x = (J.num(hd["x"]) ?? 0) + faces[fi].x
+            let y = (J.num(hd["y"]) ?? 0) + ys[fi]
+            var hole: Hole
+            switch J.str(hd["type"]) {
+            case "slot":
+                let len = J.num(hd["length"]) ?? 0
+                guard let w = J.num(hd["width"]), w > 0 else { continue }
+                let half = max(0, (len - w) / 2)
+                hole = Hole(type: .slot)
+                hole.width = w
+                if (J.num(hd["angle"]) ?? 0) >= 45 {
+                    hole.x1 = x; hole.x2 = x; hole.y1 = y - half; hole.y2 = y + half
+                } else {
+                    hole.x1 = x - half; hole.x2 = x + half; hole.y1 = y; hole.y2 = y
+                }
+            case "rect":
+                guard let w = J.num(hd["w"]), let hh = J.num(hd["h"]), w > 0, hh > 0 else { continue }
+                hole = Hole(type: .rect)
+                hole.cx = x; hole.cy = y; hole.w = w; hole.h = hh
+                hole.cornerR = J.num(hd["r"]) ?? 0
+            default:
+                guard let d = J.num(hd["d"]), d > 0 else { continue }
+                hole = Hole(type: .circle)
+                hole.cx = x; hole.cy = y; hole.d = d
+            }
+            f.holes.append(hole)
+        }
+
+        let width = faces.map { $0.x + $0.w }.max() ?? 0
+        f.keyDimensions = [
+            KeyDimension(label: "全体の横", value: width, axis: "x"),
+            KeyDimension(label: "全体の縦(外寸の合計)", value: ys.last ?? 0, axis: "y")
+        ]
+        f.confidence = 0.8
+        return f
+    }
+}
