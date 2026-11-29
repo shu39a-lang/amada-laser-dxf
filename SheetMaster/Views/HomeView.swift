@@ -411,7 +411,7 @@ struct HelpView: View {
             }
             Section {
                 NavigationLink("会社のパソコンへの送り方") { TransferGuideView() }
-                LabeledContent("バージョン", value: AppInfo.version)
+                LabeledContent("バージョン", value: AppInfo.version + "(ビルド " + AppInfo.build + ")")
             }
         }
         .smScreen()
