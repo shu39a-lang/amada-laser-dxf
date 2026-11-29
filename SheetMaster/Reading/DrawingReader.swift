@@ -1404,3 +1404,54 @@ final class BackgroundReads {
         }
     }
 }
+
+// MARK: - v4.2 Claude(チャット)の答えを貼り付けて図面を作る(APIを使わないので費用がかからない)
+
+struct PasteError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
+extension DrawingReader {
+    /// 「sheetmaster-1」形式の答え(説明文やコードブロックの印が混ざっていてもよい)から図面の記録を作る。
+    ///  部品ごとの形は、AIで読んだときと同じ parseFlat・検算(simpleCheck)・控除の計算を通る
+    static func importPasted(_ text: String) throws -> DrawingRecord {
+        guard let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"), s < e,
+              let data = String(text[s...e]).data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw PasteError(message: "データを読み込めませんでした。Claudeの答えの最初の { から最後の } までを、全部コピーして貼り付けてください")
+        }
+        let partsJSON = J.arr(o["parts"])
+        guard !partsJSON.isEmpty else {
+            throw PasteError(message: "部品(parts)が入っていません。図面を読ませたときの指示文(sheetmaster-1)を使ってください")
+        }
+        var rec = DrawingRecord()
+        rec.drawingNumber = J.str(o["drawing_number"])
+        rec.title = J.str(o["title"])
+        let company = J.str(o["company"])
+        rec.company = company.isEmpty ? nil : company
+        rec.productNumber = J.str(o["product_number"])
+        rec.notes = J.strs(o["notes"]) + J.strs(o["unused_dimensions"]).map { "使わなかった寸法: " + $0 }
+        rec.questions = J.strs(o["questions"])
+        var anyBend = false
+        for (i, p) in partsJSON.enumerated() {
+            var f = parseFlat(p)
+            let bent = f.developedBy != .flat || !f.bends.isEmpty || (J.num(p["bends_count"]) ?? 0) > 0
+            let kind: ReadKind = bent ? .bent : .flat
+            if bent { anyBend = true }
+            var part = simplePart(p, kind: kind)
+            part.partKey = "P\(i + 1)"
+            if part.name.isEmpty { part.name = "部品\(i + 1)" }
+            let problems = simpleCheck(p, f, kind: kind)
+            if !problems.isEmpty { f.uncertain = problems.map { "検算が合いません: " + $0 } + f.uncertain }
+            f.rawJSON = J.pretty(p)
+            part.flat = f
+            rec.parts.append(part)
+        }
+        rec.readKind = rec.parts.count > 1 ? ReadKind.assembly.rawValue
+            : (anyBend ? ReadKind.bent.rawValue : ReadKind.flat.rawValue)
+        rec.analysis = "Claudeの答えを貼り付けて作成"
+        rec.appVersion = AppInfo.version
+        return rec
+    }
+}

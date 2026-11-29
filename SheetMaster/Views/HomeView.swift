@@ -18,6 +18,9 @@ struct HomeView: View {
     @State private var hints = ""
     /// v3.9: 使い方の画面
     @State private var showHelp = false
+    /// v4.2: Claudeの答えを貼り付けて作る
+    @State private var showPaste = false
+    @State private var pastedID: UUID?
     /// v4.1: 図面の種類(平板・曲げ板・組立品)。前回選んだものを覚えておく
     @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
     private var kind: ReadKind { ReadKind(rawValue: kindRaw) ?? .flat }
@@ -159,6 +162,15 @@ struct HomeView: View {
                 }
             }
 
+            // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
+            Section {
+                Button { showPaste = true } label: {
+                    Label("Claudeの答えを貼り付けて作る", systemImage: "doc.on.clipboard")
+                }
+            } footer: {
+                Text("Claudeのアプリに図面の写真と指示文を送り、返ってきた答えをコピーして貼り付けます。AIの費用はかかりません。")
+            }
+
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
             Section {
                 NavigationLink {
@@ -215,6 +227,11 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showHelp) {
             NavigationStack { HelpView() }
+        }
+        .sheet(isPresented: $showPaste, onDismiss: {
+            if let id = pastedID { pastedID = nil; openID = id }
+        }) {
+            NavigationStack { PasteImportSheet { id in pastedID = id } }
         }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
@@ -594,6 +611,85 @@ struct ReadKindPicker: View {
                 .tint(on ? Color.green : Color.white)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.green : Color.clear, lineWidth: 2))
             }
+        }
+    }
+}
+
+// MARK: - v4.2 Claudeの答えを貼り付けて図面を作る
+
+struct PasteImportSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    /// 作った図面の id を返す(閉じたあとで結果の画面を開く)
+    let onDone: (UUID) -> Void
+    @State private var text = ""
+    @State private var pick: PhotosPickerItem?
+    @State private var photo: UIImage?
+    @State private var errorText: String?
+
+    var body: some View {
+        Form {
+            Section {
+                Button {
+                    text = UIPasteboard.general.string ?? ""
+                    errorText = text.isEmpty ? "コピーした文字がありません。Claudeの答えをコピーしてから押してください" : nil
+                } label: {
+                    Label("コピーした答えを貼り付ける", systemImage: "doc.on.clipboard")
+                }
+                TextEditor(text: $text)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(minHeight: 180)
+            } header: {
+                Text("Claudeの答え")
+            } footer: {
+                Text("説明文ごと貼り付けて大丈夫です。{ から } までのデータを読み取ります。")
+            }
+            Section {
+                PhotosPicker(selection: $pick, matching: .images) {
+                    Label(photo == nil ? "図面の写真を選ぶ(任意)" : "写真を選び直す", systemImage: "photo")
+                }
+                if let p = photo {
+                    Image(uiImage: p).resizable().scaledToFit().frame(maxHeight: 160)
+                }
+            } footer: {
+                Text("写真を付けると「元の図面を見る」で確かめられます。")
+            }
+            Section {
+                Button {
+                    make()
+                } label: {
+                    Text("取り込む").bold().frame(maxWidth: .infinity)
+                }
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if let e = errorText {
+                    Text(e).foregroundStyle(.red).font(.footnote)
+                }
+            }
+        }
+        .navigationTitle("答えを貼り付けて作る")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+        }
+        .onChange(of: pick) { _, item in
+            guard let item else { return }
+            Task {
+                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) {
+                    photo = img
+                }
+            }
+        }
+    }
+
+    @MainActor private func make() {
+        do {
+            var rec = try DrawingReader.importPasted(text)
+            if let p = photo, let name = store.storeImage(p) { rec.imageFiles = [name] }
+            store.upsert(rec)
+            onDone(rec.id)
+            dismiss()
+        } catch {
+            errorText = error.localizedDescription
         }
     }
 }
