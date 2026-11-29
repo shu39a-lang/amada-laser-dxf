@@ -330,6 +330,10 @@ struct DrawingReader {
         rec.analysis = f.analysis
         rec.rawInventory = nil
         if part.name.isEmpty { part.name = rec.title.isEmpty ? "板" : rec.title }
+        // v4.2: 選んだ種類が図面と合っていなければ、勧める種類を記録(結果の画面の上に黄色で出す)
+        let sug = Self.kindSuggestion(out, f, kind: kind)
+        rec.kindSuggestion = sug?.kind.rawValue
+        rec.kindSuggestionNote = sug?.note
 
         // 前の読み取りの部品(AIで読んだもの)は入れ替える。形から作った部品・取り込んだDXFは残す
         let kept = rec.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
@@ -422,6 +426,30 @@ struct DrawingReader {
             if n < 2 { probs.append("曲げ線 \(Fmt.num(b.position)) の両端に外形の頂点がありません") }
         }
         return probs
+    }
+
+    /// v4.2: 作業者の選んだ種類(平板・曲げ板)が図面と合っているか。合っていなければ勧める種類と説明
+    ///  - 板が2枚以上 → 組立品
+    ///  - 平板を選んだのに曲げのある板・曲げ線がある → 曲げ板
+    ///  - 曲げ板を選んだのに曲げが1つも無い → 平板
+    static func kindSuggestion(_ o: [String: Any], _ f: FlatPattern, kind: ReadKind) -> (kind: ReadKind, note: String)? {
+        guard kind != .assembly else { return nil }
+        let plates = Int(J.num(o["plate_count"]) ?? 1)
+        let bentPlates = Int(J.num(o["bent_plate_count"]) ?? 0)
+        let reason = J.str(o["kind_reason"])
+        let why = reason.isEmpty ? "" : "\n(AIの見立て: \(reason))"
+        let hasBends = !f.bends.isEmpty || f.faces != nil || Int(J.num(o["bends_count"]) ?? 0) > 0
+        if plates >= 2 {
+            let bentText = bentPlates >= 1 ? "そのうち\(bentPlates)つに曲げがある" : "曲げの無い板を組み合わせた"
+            return (.assembly, "この図面は\(plates)つの部品からなる組立品で、\(bentText)ものではありませんか?「\(kind.label)」は板1枚の読み方なので、ほかの部品が出ていません。" + why)
+        }
+        if kind == .flat && (bentPlates >= 1 || hasBends) {
+            return (.bent, "この板には曲げがあるのではありませんか?「平板」の読み方では曲げを展開しません。" + why)
+        }
+        if kind == .bent && bentPlates == 0 && !hasBends {
+            return (.flat, "この板には曲げが無いのではありませんか?(曲げ板として読みましたが、曲げが見つかりませんでした)" + why)
+        }
+        return nil
     }
 
     /// "2-M6" → 2、"4×φ5.5" → 4、"φ8" → 1

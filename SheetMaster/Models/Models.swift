@@ -346,6 +346,9 @@ struct DrawingRecord: Codable, Hashable, Identifiable {
     var processedAt: Date? = nil
     /// v4.1: 読み取りの種類(ReadKind の rawValue)。nil = 4.0までの読み方(組立品と同じ)
     var readKind: String? = nil
+    /// v4.2: 選んだ種類が図面と合わないとき、アプリが勧める種類(ReadKind の rawValue)と、その説明。nil = 提案なし
+    var kindSuggestion: String? = nil
+    var kindSuggestionNote: String? = nil
 
     var kind: ReadKind { ReadKind(rawValue: readKind ?? "") ?? .assembly }
 }

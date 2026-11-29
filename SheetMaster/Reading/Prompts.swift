@@ -534,6 +534,12 @@ extension Prompts {
             break
         }
         s += """
+【種類の確かめ(必須。作業者が種類を選び間違えていないかを見る)】
+- plate_count: この図面に描かれている板の数。本体だけでなく、下や横に溶接・ボルト留めする小さな板・金具(L字の受け・ブラケット)、リブ、補強板も1枚ずつ数える。同じ形の板が2個あれば2枚と数える(「2×1-φ9」「2×2-R5」の「2×」は、同じ部品が2個あるという意味のことが多い)。
+- bent_plate_count: そのうち曲げのある板の数(断面がL字・コの字などに折れて描かれている板)。
+- kind_reason: 何を見てそう数えたか(例:「200×90のベース板と、その下に溶接するL字の金具2個。右側面図で金具がL字に描かれている」)。
+- 作業者の選んだ種類と合わなくても、出す形はこの種類の決まりどおり(1部品)でよい。合わないことはアプリが作業者に知らせる。
+
 【検算(必須。アプリも同じ検算をして、合わなければ読み直しになる)】
 - hole_callouts: 図面の穴の指示を、書かれたとおりに1つずつ並べる(例: "2-M6", "2-φ11", "4-φ5.5", "φ8")。同じ穴の指示を2回書かない。アプリは「先頭の数の合計 = 穴の数」を確かめる。
 - 寸法の連鎖を足し算で確かめ、合わなければ analysis と uncertain に書く。
@@ -591,8 +597,14 @@ report_flat_pattern ツールで1回だけ返す。analysis は300字以内、un
             props["section"] = section
         }
         o["properties"] = props
+        // v4.2: 種類の確かめ(作業者が平板・曲げ板・組立品を選び間違えたときに知らせる)
+        let count: [String: Any] = ["type": "integer"]
+        props["plate_count"] = count
+        props["bent_plate_count"] = count
+        props["kind_reason"] = str
         // v4.2: 検算の項目を必ず書かせる
         if var req = o["required"] as? [String] {
+            req.append(contentsOf: ["plate_count", "bent_plate_count", "kind_reason"])
             req.append("hole_callouts")
             if kind != .flat { req.append("section") }
             o["required"] = req

@@ -42,6 +42,9 @@ struct ResultView: View {
                     // v4.0: 会社名(DXFの保存フォルダの分類)。読み取れなければここで入力する
                     CompanyField(drawingID: drawingID, onRed: true)
 
+                    // v4.2: 選んだ種類が図面と合わないときの注意(黄色)
+                    KindSuggestionBanner(drawingID: drawingID)
+
                     // v4.0: 確認の進み具合・加工済みの印・色の意味(別の小さな画面部品にした)
                     ResultStatusBar(drawingID: drawingID)
 
@@ -1217,31 +1220,120 @@ struct ReadKindSwitchSection: View {
     }
 
     @MainActor private func reread(as k: ReadKind) async {
-        guard !running, let d = store.drawings.first(where: { $0.id == drawingID }) else { return }
+        guard !running else { return }
         errorText = nil
         running = true
         let keep = KeepAwake()
         keep.begin()
         defer { running = false; keep.end() }
-        let imgs = d.imageFiles.compactMap { store.loadImage($0) }
-        guard !imgs.isEmpty else { errorText = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
-            if k == .assembly {
-                var result = try await reader.readInventory(images: imgs, into: d, hints: d.hints ?? "") { text in progressText = text }
-                let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
-                for var p in kept {
-                    if result.parts.contains(where: { $0.partKey == p.partKey }) { p.partKey = PartOps.newKey(result) }
-                    result.parts.append(p)
-                }
-                store.upsert(result)
-                Prefetcher.shared.start(record: result, images: imgs, reader: reader)
-            } else {
-                let result = try await reader.readSimple(kind: k, images: imgs, into: d, hints: d.hints ?? "") { text in progressText = text }
-                store.upsert(result)
-            }
+            try await Self.perform(store: store, drawingID: drawingID, as: k) { text in progressText = text }
         } catch {
             errorText = error.localizedDescription
         }
+    }
+
+    /// 別の種類で読み直す(このセクションと、v4.2 の黄色の注意の両方から使う)
+    @MainActor static func perform(store: AppStore, drawingID: UUID, as k: ReadKind,
+                                   progress: @escaping @MainActor (String) -> Void) async throws {
+        guard let d = store.drawings.first(where: { $0.id == drawingID }) else { return }
+        let imgs = d.imageFiles.compactMap { store.loadImage($0) }
+        guard !imgs.isEmpty else { throw ClaudeError.noToolResult("元の写真がありません") }
+        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        if k == .assembly {
+            var result = try await reader.readInventory(images: imgs, into: d, hints: d.hints ?? "", progress: progress)
+            let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+            for var p in kept {
+                if result.parts.contains(where: { $0.partKey == p.partKey }) { p.partKey = PartOps.newKey(result) }
+                result.parts.append(p)
+            }
+            result.kindSuggestion = nil
+            result.kindSuggestionNote = nil
+            store.upsert(result)
+            Prefetcher.shared.start(record: result, images: imgs, reader: reader)
+        } else {
+            let result = try await reader.readSimple(kind: k, images: imgs, into: d, hints: d.hints ?? "", progress: progress)
+            store.upsert(result)
+        }
+    }
+}
+
+/// v4.2: 選んだ種類(平板・曲げ板)が図面と合わないと分かったときの注意。
+///  例:「この図面は3つの部品からなる組立品で、そのうち2つに曲げがあるものではありませんか?」
+///  ボタン1つで勧める種類で読み直せる。「このままでよい」で消せる
+struct KindSuggestionBanner: View {
+    @Environment(AppStore.self) private var store
+    let drawingID: UUID
+    @State private var running = false
+    @State private var progressText = ""
+    @State private var errorText: String?
+
+    var body: some View {
+        if let d = store.drawings.first(where: { $0.id == drawingID }),
+           let raw = d.kindSuggestion, let k = ReadKind(rawValue: raw), k != d.kind {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text("図面の種類を確かめてください").font(.subheadline.bold())
+                }
+                .foregroundStyle(Color.yellow)
+                Text(d.kindSuggestionNote ?? "")
+                    .font(.footnote)
+                    .foregroundStyle(Color.yellow)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    Task { await reread(as: k) }
+                } label: {
+                    HStack {
+                        Image(systemName: k.icon)
+                        Text("\(k.label)として読み直す")
+                            .bold()
+                        Spacer()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.yellow)
+                .foregroundStyle(Color.black)
+                .disabled(running)
+                Button("このままでよい(注意を消す)") { dismiss() }
+                    .font(.footnote)
+                    .foregroundStyle(Color.yellow.opacity(0.85))
+                    .disabled(running)
+                if running {
+                    HStack {
+                        SpinningGear(size: 18)
+                        Text(progressText.isEmpty ? "読み直し中…" : progressText).font(.footnote)
+                    }
+                    .foregroundStyle(Color.white)
+                }
+                Text(k.costHint).font(.caption).foregroundStyle(Color.white.opacity(0.7))
+                if let e = errorText { Text(e).foregroundStyle(Color.red).font(.footnote) }
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.yellow.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.yellow, lineWidth: 1.5))
+        }
+    }
+
+    @MainActor private func reread(as k: ReadKind) async {
+        guard !running else { return }
+        errorText = nil
+        running = true
+        let keep = KeepAwake()
+        keep.begin()
+        defer { running = false; keep.end() }
+        do {
+            try await ReadKindSwitchSection.perform(store: store, drawingID: drawingID, as: k) { text in progressText = text }
+        } catch {
+            errorText = error.localizedDescription
+        }
+    }
+
+    @MainActor private func dismiss() {
+        guard var d = store.drawings.first(where: { $0.id == drawingID }) else { return }
+        d.kindSuggestion = nil
+        d.kindSuggestionNote = nil
+        store.upsert(d)
     }
 }
