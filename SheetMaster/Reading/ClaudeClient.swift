@@ -25,11 +25,42 @@ enum ClaudeError: LocalizedError {
             case 529: return "AIが混み合っています(529)。少し待ってから再実行してください"
             default: return "APIエラー(\(code)): \(msg)"
             }
-        case .truncated: return "回答が長すぎて途中で切れました"
+        case .truncated: return "回答が長すぎて途中で切れました" + StreamStats.shared.summary
         case .noToolResult(let s): return "読み取り結果の形式が不正でした: \(s.prefix(200))"
         case .network(let s): return "通信が途中で切れました: \(s)\n電波の良い所で、画面を開いたまま「指示して読み直す」を押してください"
         case .refused: return "AIが回答を控えました(安全チェックの誤判定と思われます)。「この部品だけ読み直す」をもう一度押すか、設定でAIモデルを切り替えてください"
         }
+    }
+}
+
+/// v4.3.5: 最後の1回の受信の内訳(考えた分・前置きの文章・答えのデータの字数と、文章・データの頭)。
+///  「回答が長すぎて途中で切れました」のときに表示して、何が長いのかを分かるようにする
+final class StreamStats: @unchecked Sendable {
+    static let shared = StreamStats()
+    private let lock = NSLock()
+    private var thinking = 0, text = 0, json = 0
+    private var textHead = "", jsonHead = "", jsonTail = ""
+    func reset() { lock.lock(); thinking = 0; text = 0; json = 0; textHead = ""; jsonHead = ""; jsonTail = ""; lock.unlock() }
+    func add(thinking t: Int) { lock.lock(); thinking += t; lock.unlock() }
+    func add(text s: String) {
+        lock.lock(); text += s.count
+        if textHead.count < 200 { textHead += s }
+        lock.unlock()
+    }
+    func add(json s: String) {
+        lock.lock(); json += s.count
+        if jsonHead.count < 200 { jsonHead += s }
+        jsonTail = String((jsonTail + s).suffix(200))
+        lock.unlock()
+    }
+    var summary: String {
+        lock.lock(); defer { lock.unlock() }
+        var out = "\n【内訳】考えた分 \(thinking)字・前置きの文章 \(text)字・答えのデータ \(json)字"
+        if !textHead.isEmpty { out += "\n【文章の始め】" + String(textHead.prefix(200)) }
+        if !jsonHead.isEmpty { out += "\n【データの始め】" + String(jsonHead.prefix(200)) }
+        if !jsonTail.isEmpty { out += "\n【データの終わり】" + jsonTail }
+        out += "\n(この画面の写真を Claude に送ってください)"
+        return out
     }
 }
 
@@ -210,6 +241,7 @@ struct ClaudeClient {
 
         var blocks: [Int: StreamBlock] = [:]
         var stop: String? = nil
+        StreamStats.shared.reset()
         // v4.0.2: 使ったトークンを記録(途中で切れても、そこまでの分は記録する)
         var usage = CallUsage()
         let model = self.model
@@ -236,13 +268,16 @@ struct ClaudeClient {
                 case "text_delta":
                     let s = delta["text"] as? String ?? ""
                     blocks[idx]?.text += s
+                    StreamStats.shared.add(text: s)
                     onProgress?(s.count)
                 case "input_json_delta":
                     let s = delta["partial_json"] as? String ?? ""
                     blocks[idx]?.json += s
+                    StreamStats.shared.add(json: s)
                     onProgress?(s.count)
                 case "thinking_delta":
                     let s = delta["thinking"] as? String ?? ""
+                    StreamStats.shared.add(thinking: s.count)
                     onProgress?(s.count)
                 default:
                     break
