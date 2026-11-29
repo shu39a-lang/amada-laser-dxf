@@ -683,9 +683,15 @@ struct GeminiReader {
             return ["contents": [["role": "user", "parts": parts]], "generationConfig": gen]
         }
 
+        // v4.3.2: 少しずつ受け取る(ストリーミング)。4.3.1 までは答えが全部できるまで通信が無言になり、
+        //  考える量を増やすと待ちが長くなって「ネットワーク接続が切れました」になっていた。
+        //  それでも通信が切れたときは、1回だけ自動で送り直す
         var useThinkingConfig = true
-        for _ in 0..<2 {
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+        var networkRetried = false
+        var attempts = 0
+        while attempts < 4 {
+            attempts += 1
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse") else {
                 throw ClaudeError.noToolResult("Gemini のモデル名が正しくありません: \(model)")
             }
             var req = URLRequest(url: url)
@@ -693,38 +699,65 @@ struct GeminiReader {
             req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body(withThinking: useThinkingConfig))
-            let (data, resp) = try await Self.session.data(for: req)
-            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let obj = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
-            if code != 200 {
-                let err = obj["error"] as? [String: Any]
-                let msg = (err?["message"] as? String) ?? (String(data: data.prefix(300), encoding: .utf8) ?? "")
-                // 考える量の指定に対応していないモデルなら、指定を外してすぐ送り直す
-                if code == 400, useThinkingConfig, msg.lowercased().contains("think") {
-                    useThinkingConfig = false
+            do {
+                let (bytes, resp) = try await Self.session.bytes(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code != 200 {
+                    var buf = Data()
+                    for try await b in bytes { buf.append(b); if buf.count > 20000 { break } }
+                    let obj = ((try? JSONSerialization.jsonObject(with: buf)) as? [String: Any])
+                        ?? (((try? JSONSerialization.jsonObject(with: buf)) as? [[String: Any]])?.first ?? [:])
+                    let err = obj["error"] as? [String: Any]
+                    let msg = (err?["message"] as? String) ?? (String(data: buf.prefix(300), encoding: .utf8) ?? "")
+                    // 考える量の指定に対応していないモデルなら、指定を外してすぐ送り直す
+                    if code == 400, useThinkingConfig, msg.lowercased().contains("think") {
+                        useThinkingConfig = false
+                        continue
+                    }
+                    throw ClaudeError.http(code, "Gemini: " + msg)
+                }
+                var text = ""
+                var finish = ""
+                var usage: [String: Any]? = nil
+                for try await line in bytes.lines {
+                    guard line.hasPrefix("data:") else { continue }
+                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+                    guard let d = payload.data(using: .utf8),
+                          let ev = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
+                    if let u = ev["usageMetadata"] as? [String: Any] { usage = u }
+                    let cands = ev["candidates"] as? [[String: Any]] ?? []
+                    if let f = cands.first?["finishReason"] as? String, !f.isEmpty { finish = f }
+                    let content = cands.first?["content"] as? [String: Any] ?? [:]
+                    let ps = content["parts"] as? [[String: Any]] ?? []
+                    for p in ps where (p["thought"] as? Bool) != true {
+                        if let t = p["text"] as? String { text += t }
+                    }
+                }
+                // 費用の記録(図面ごと・日ごと)
+                if let u = usage {
+                    var cu = CallUsage()
+                    cu.input = (u["promptTokenCount"] as? NSNumber)?.intValue ?? 0
+                    cu.output = ((u["candidatesTokenCount"] as? NSNumber)?.intValue ?? 0)
+                        + ((u["thoughtsTokenCount"] as? NSNumber)?.intValue ?? 0)
+                    CostLedger.shared.record(cu, model: model)
+                }
+                if finish == "MAX_TOKENS" { throw ClaudeError.truncated }
+                if text.isEmpty {
+                    if finish == "SAFETY" || finish == "PROHIBITED_CONTENT" { throw ClaudeError.refused }
+                    throw ClaudeError.noToolResult("Gemini の答えが空でした(\(finish))")
+                }
+                return text
+            } catch let e as ClaudeError {
+                throw e
+            } catch {
+                if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
+                if !networkRetried {
+                    networkRetried = true
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
                     continue
                 }
-                throw ClaudeError.http(code, "Gemini: " + msg)
+                throw ClaudeError.network(error.localizedDescription)
             }
-            // 費用の記録(図面ごと・日ごと)
-            if let u = obj["usageMetadata"] as? [String: Any] {
-                var cu = CallUsage()
-                cu.input = (u["promptTokenCount"] as? NSNumber)?.intValue ?? 0
-                cu.output = ((u["candidatesTokenCount"] as? NSNumber)?.intValue ?? 0)
-                    + ((u["thoughtsTokenCount"] as? NSNumber)?.intValue ?? 0)
-                CostLedger.shared.record(cu, model: model)
-            }
-            let cands = obj["candidates"] as? [[String: Any]] ?? []
-            let finish = cands.first?["finishReason"] as? String ?? ""
-            let content = cands.first?["content"] as? [String: Any] ?? [:]
-            let ps = content["parts"] as? [[String: Any]] ?? []
-            let text = ps.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
-            if finish == "MAX_TOKENS" { throw ClaudeError.truncated }
-            if text.isEmpty {
-                if finish == "SAFETY" || finish == "PROHIBITED_CONTENT" { throw ClaudeError.refused }
-                throw ClaudeError.noToolResult("Gemini の答えが空でした(\(finish))")
-            }
-            return text
         }
         throw ClaudeError.network("Gemini に送れませんでした")
     }
