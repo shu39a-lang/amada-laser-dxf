@@ -1745,14 +1745,17 @@ extension DrawingReader {
         let system = Prompts.chatPrompt(tapTable: settings.tapDrills)
         let main = ClaudeClient(apiKey: client.apiKey, model: settings.model)
         let out: [String: Any]
+        var refusedFirst = false
         do {
+            // v4.4.3: 考える深さは low(8000 → 3000)。medium では Sonnet でも1回2万トークン前後かかっていた
             out = try await main.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                               thinkingBudget: 8000, onProgress: onProgress)
+                                               thinkingBudget: 3000, onProgress: onProgress)
         } catch ClaudeError.refused {
+            refusedFirst = true
             let otherModel = settings.model == "claude-opus-5-5" ? "claude-sonnet-5-5" : "claude-opus-5-5"
             let other = ClaudeClient(apiKey: client.apiKey, model: otherModel)
             out = try await other.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                                thinkingBudget: 8000, onProgress: onProgress)
+                                                thinkingBudget: 3000, onProgress: onProgress)
         }
         let data = try JSONSerialization.data(withJSONObject: out)
         var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
@@ -1761,6 +1764,10 @@ extension DrawingReader {
         r.imageFiles = base.imageFiles
         r.hints = h.isEmpty ? nil : h
         r.analysis = "チャットと同じ指示文で読み取り(\(settings.model))"
+        // v4.4.3: 送り直しがあったら、その理由を「図面の注記」に残す(費用が何回分かかったか分かるように)
+        let retries = RetryLog.shared.items
+        if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
+        if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました(2回分の費用)") }
         return r
     }
 }

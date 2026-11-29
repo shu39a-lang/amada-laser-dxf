@@ -106,10 +106,21 @@ struct HomeView: View {
             Section {
                 ReadKindPicker(kindRaw: $kindRaw)
                     .disabled(running)
+                // v4.4.3: 平板・曲げ板の読み方を最初の画面で選ぶ(設定と同じ値)
+                if kind != .assembly && store.settings.provider == .claude {
+                    Picker("読み方", selection: Binding(
+                        get: { store.settings.readModeID == "chat" ? "chat" : "quick" },
+                        set: { store.settings.readMode = $0 })) {
+                        Text("速い(数秒・約2円)").tag("quick")
+                        Text("正確(1〜3分)").tag("chat")
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(running)
+                }
             } header: {
                 Text("図面の種類")
             } footer: {
-                Text(kind.costHint + "。迷ったら安い方で読み、足りなければ結果の画面から上の種類で読み直せます。")
+                Text(readHint)
             }
 
             // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
@@ -273,6 +284,16 @@ struct HomeView: View {
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
         }
+    }
+
+    /// v4.4.3: 種類と読み方の目安
+    private var readHint: String {
+        if kind == .assembly { return kind.costHint + "。" }
+        if store.settings.provider != .claude { return "Google Gemini で読みます(設定で切り替え)。" }
+        if store.settings.readModeID == "chat" {
+            return "正確: チャットと同じ指示文で、AIに考えさせて読みます(1〜3分・数十円)。円弧・斜辺・円弧長穴のある複雑な形向け。追加料金を出したくないときは、下の「Claudeに送る指示文をコピー」でチャットに読ませると0円です。"
+        }
+        return "速い: 数字だけを読み、形はアプリが組み立てます(数秒・約2円)。長方形の面を曲げた形向け。円弧・斜辺・円弧長穴などがあると読めないので、そのときは「正確」かチャットで読んでください。"
     }
 
     // MARK: v4.2.6 コピーしたClaudeの答えから、すぐ図面を作る

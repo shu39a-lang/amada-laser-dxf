@@ -107,6 +107,16 @@ final class ForcedToolSwitch: @unchecked Sendable {
     func disable(_ model: String) { lock.lock(); off.insert(model); lock.unlock() }
 }
 
+/// v4.4.3: 最後の読み取りで送り直した理由(費用が何回分かかったかを分かるようにする)
+final class RetryLog: @unchecked Sendable {
+    static let shared = RetryLog()
+    private let lock = NSLock()
+    private var list: [String] = []
+    func reset() { lock.lock(); list = []; lock.unlock() }
+    func add(_ s: String) { lock.lock(); list.append(s); lock.unlock() }
+    var items: [String] { lock.lock(); defer { lock.unlock() }; return list }
+}
+
 /// v4.4.2: 考える量(今の API の決まり)。
 ///  最近のモデル(Opus 5.5・Sonnet 5.5 など)は、何も指定しないと見えない所で自由に考える(料金は考えた分もかかり、max_tokens にも数える)。
 ///  考える量を数(budget_tokens)で指定すると 400 になり、4.4.1 まではそのたびに指定を外して送り直していたため、
@@ -863,7 +873,10 @@ extension ClaudeClient {
         }
         var lastError: Error = ClaudeError.network("unknown")
         var attempt = 0
-        while attempt < 4 {
+        RetryLog.shared.reset()
+        // v4.4.3: 途中まで受け取ってから失敗すると、そこまでの分も料金がかかる。
+        //  混雑・通信切れでの送り直しは1回だけにする(4.4.2 までは最大3回で、3回分払うことがあった)
+        while attempt < 2 {
             if attempt > 0 { try await Task.sleep(nanoseconds: UInt64(attempt * 3) * 1_000_000_000) }
             do {
                 return try await streamOnce(try makeRequest(), toolName: "", onProgress: onProgress)
@@ -873,13 +886,17 @@ extension ClaudeClient {
                 let lower = msg.lowercased()
                 if code == 400, !dropEffort, lower.contains("effort") || lower.contains("output_config") { dropEffort = true; continue }
                 if code == 400, !dropThinking, lower.contains("thinking") { dropThinking = true; continue }
-                if [429, 500, 502, 503, 504, 529].contains(code) { attempt += 1; continue }
+                if [429, 500, 502, 503, 504, 529].contains(code) {
+                    RetryLog.shared.add("混雑・サーバー(\(code))")
+                    attempt += 1; continue
+                }
                 throw lastError
             } catch let e as ClaudeError {
                 throw e
             } catch {
                 if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
                 lastError = ClaudeError.network(error.localizedDescription)
+                RetryLog.shared.add("通信切れ(" + error.localizedDescription + ")")
                 attempt += 1
             }
         }
