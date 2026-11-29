@@ -654,8 +654,8 @@ struct GeminiReader {
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 180
-        c.timeoutIntervalForResource = 600
+        c.timeoutIntervalForRequest = 300
+        c.timeoutIntervalForResource = 900
         return URLSession(configuration: c)
     }()
 
@@ -673,11 +673,13 @@ struct GeminiReader {
             var gen: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 32768, "temperature": 0.2]
             if withThinking {
                 // 考える量(モデルの世代で書き方が違う)
+                // v4.3.3: 考えている途中の要約も流してもらう(includeThoughts)。
+                //  考えている間も通信にデータが流れ続けるので、無言で切られない(要約は答えには使わない)
                 if model.contains("gemini-3") {
-                    gen["thinkingConfig"] = ["thinkingLevel": effort]
+                    gen["thinkingConfig"] = ["thinkingLevel": effort, "includeThoughts": effort != "low"] as [String: Any]
                 } else if model.contains("2.5") {
                     let budget = effort == "low" ? 0 : (effort == "high" ? 8192 : 2048)
-                    gen["thinkingConfig"] = ["thinkingBudget": budget]
+                    gen["thinkingConfig"] = ["thinkingBudget": budget, "includeThoughts": budget > 0] as [String: Any]
                 }
             }
             return ["contents": [["role": "user", "parts": parts]], "generationConfig": gen]
