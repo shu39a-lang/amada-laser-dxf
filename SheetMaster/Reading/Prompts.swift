@@ -646,7 +646,10 @@ extension Prompts {
 
 【座標の決まり】
 - 単位mm。原点は展開形の左下、Xは右、Yは上。outline は反時計回りの頂点の列(最初の点を最後に重ねない)。
-- 曲げ板は developed_by="outer_dims"。断面の1つ目の面を一番下に置き、外寸を下から積み上げる。曲げ線は横の線(axis="y")で、position は外寸の積み上げ(1本目 = 1つ目の面の外寸)。曲げ線の上には板の左右の端の頂点を必ず置く。
+- 曲げ板は developed_by="outer_dims"。曲げ線がすべて平行な部品(L字・Z字・コの字・ハットなど)は、断面の1つ目の面を一番下に置き、外寸を下から積み上げる。曲げ線は横の線(axis="y")で、position は外寸の積み上げ(1本目 = 1つ目の面の外寸)。曲げ線の上には板の左右の端の頂点を必ず置く。
+- 曲げ線どうしが直交する部品(1つの面の、隣り合う2辺からそれぞれ別の面が曲がる。例: 正面の板の右の辺から立ち上がり、下の辺から底の板が曲がる)は、一列に並べてはいけない。展開図では、その面を中心に、隣の面を曲げた辺の側へ外寸どおりにつなげて、L字・T字の形に並べる。
+  横の曲げ線は axis="y"(position = その Y)、縦の曲げ線は axis="x"(position = その X)。曲げ線が板の一部の範囲だけにあるときは start / end(横線なら X、縦線なら Y の範囲)を書く。
+  どの面とどの面が、どの辺で曲げでつながっているかを、まず各ビューで確かめてから並べる。
 - 平板は developed_by="flat"。bends は空。
 - C面取り: 頂点に corner_type="chamfer"、corner_size。R: corner_type="radius"、corner_size=半径。円弧の辺: arc_to_next = {"cx","cy","clockwise"}。
 - 「指示なき角はR1〜2」「糸面取り」などの一般注記は形に入れない。
@@ -668,7 +671,7 @@ extension Prompts {
    "section": [{"name": "", "outer_length": 0, "how": "外寸の出し方"}],
    "outline": [{"x": 0, "y": 0}],
    "holes": [],
-   "bends": [{"axis": "y", "position": 0, "angle_deg": 90}],
+   "bends": [{"axis": "y", "position": 0, "angle_deg": 90, "start": null, "end": null}],
    "hole_callouts": ["図面の穴の指示を書かれたとおりに(例: 2-M5)"],
    "key_dimensions": [{"label": "全体の横", "value": 0, "axis": "x"}, {"label": "全体の縦(外寸の合計)", "value": 0, "axis": "y"}],
    "uncertain": [], "confidence": 0.9
