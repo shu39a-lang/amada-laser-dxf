@@ -102,7 +102,10 @@ struct ClaudeClient {
                 "stream": true,
                 "system": systemBlocks,
                 "tools": [["name": toolName, "description": toolDescription, "input_schema": schema]],
-                "tool_choice": ["type": "auto"],
+                // v4.2.8: 考える機能を使わないときは、ツール(答えのデータ)だけを書かせる。
+                //  auto のままだと、答えの前に長い文章を書いて時間と費用が何倍にもなっていた
+                //  (考える機能を使うときは、API の決まりで auto しか使えない)
+                "tool_choice": thinking ? ["type": "auto"] : ["type": "tool", "name": toolName],
                 "messages": [["role": "user", "content": Self.withCacheTTL(content, longTTL: longTTL)]]
             ]
             if thinking {

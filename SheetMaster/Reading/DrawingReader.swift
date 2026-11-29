@@ -362,7 +362,8 @@ struct DrawingReader {
         // v4.2.7: 考える量を大きく減らす(平板は考えない、曲げ板は2000)。
         //  費用と時間のほとんどは「考える分」だった。細かいずれは作業者が図面と見比べて直すので、
         //  大きく外れない形を速く安く出すことを優先する
-        let budget = kind == .flat ? 0 : 2000
+        //  v4.2.8: 曲げ板も考えない(0)。答えのデータだけを書かせて、1回30秒〜1分を目指す
+        let budget = 0
         func call(_ c: ClaudeClient, _ maxTokens: Int,
                   _ blocks: [[String: Any]], _ thinking: Int) async throws -> [String: Any] {
             try await c.callTool(system: system, content: blocks, toolName: "report_flat_pattern",
@@ -377,14 +378,15 @@ struct DrawingReader {
         shortContent.append(["type": "text", "text": Self.shortAnswerNote])
         let shortBudget = min(budget, 4000)
         do {
-            return try await call(simpleClient, 16000, content, budget)
+            // v4.2.8: 答えのデータは1,500〜3,000トークンほどなので、上限は8000で十分
+            return try await call(simpleClient, 8000, content, budget)
         } catch ClaudeError.truncated {
-            return try await call(simpleClient, 32000, shortContent, shortBudget)
+            return try await call(simpleClient, 16000, shortContent, shortBudget)
         } catch ClaudeError.refused {
-            // 安全チェックの誤判定。もう一方のAIで、考える量を減らして1回
-            return try await call(simpleFallback, 24000, content, shortBudget)
+            // 安全チェックの誤判定。もう一方のAIで1回
+            return try await call(simpleFallback, 8000, content, shortBudget)
         } catch ClaudeError.noToolResult(_) {
-            return try await call(simpleFallback, 24000, content, budget)
+            return try await call(simpleFallback, 8000, content, budget)
         }
     }
 
