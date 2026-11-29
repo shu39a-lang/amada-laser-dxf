@@ -382,6 +382,13 @@ struct CostRates {
 
     static func of(_ model: String) -> CostRates {
         let m = model.lowercased()
+        // v4.3.0: Google Gemini(1Mトークンあたりのドル。2026年11月の料金表)
+        if m.contains("gemini") {
+            if m.contains("flash-lite") { return CostRates(input: 0.25, output: 1.5, write5m: 0, write1h: 0, read: 0.025) }
+            if m.contains("gemini-3-flash") { return CostRates(input: 0.5, output: 3, write5m: 0, write1h: 0, read: 0.05) }
+            if m.contains("2.5-flash") { return CostRates(input: 0.3, output: 2.5, write5m: 0, write1h: 0, read: 0.03) }
+            return CostRates(input: 1.5, output: 9, write5m: 0, write1h: 0, read: 0.15)
+        }
         if m.contains("haiku") { return CostRates(input: 0.10, output: 0.50, write5m: 0.125, write1h: 0.20, read: 0.01) }
         if m.contains("sonnet") { return CostRates(input: 2, output: 10, write5m: 2.5, write1h: 4, read: 0.20) }
         if m.contains("opus-5-5") { return CostRates(input: 4, output: 20, write5m: 5, write1h: 8, read: 0.20) }
@@ -625,5 +632,93 @@ final class DoneChime {
         d.append(contentsOf: Array("data".utf8)); u32(size)
         for v in samples { u16(UInt16(bitPattern: v)) }
         return d
+    }
+}
+
+// MARK: - v4.3.0 Google Gemini で読む(安い・速い)
+
+/// 読み取りに使うAI(設定で切り替え)
+enum AIProvider: String, CaseIterable, Identifiable {
+    case claude, gemini
+    var id: String { rawValue }
+    var label: String { self == .claude ? "Claude" : "Google Gemini(安い・速い)" }
+}
+
+/// Gemini に図面の写真と指示文(sheetmaster-1)を送り、答えの JSON の文字列を受け取る。
+///  答えは responseMimeType = application/json で、JSON だけが返る(前置きの文章が付かない)
+struct GeminiReader {
+    let apiKey: String
+    let model: String
+
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 180
+        c.timeoutIntervalForResource = 600
+        return URLSession(configuration: c)
+    }()
+
+    func read(images: [PreparedImage], prompt: String) async throws -> String {
+        guard !apiKey.isEmpty else { throw ClaudeError.noAPIKey }
+        var parts: [[String: Any]] = []
+        for img in images {
+            parts.append(["text": "【\(img.label)】"])
+            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": img.jpeg.base64EncodedString()]])
+        }
+        parts.append(["text": prompt])
+
+        func body(withThinking: Bool) -> [String: Any] {
+            var gen: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 8192, "temperature": 0.2]
+            if withThinking {
+                // 考える量を最小にする(モデルの世代で書き方が違う)
+                if model.contains("gemini-3") { gen["thinkingConfig"] = ["thinkingLevel": "low"] }
+                else if model.contains("2.5") { gen["thinkingConfig"] = ["thinkingBudget": 0] }
+            }
+            return ["contents": [["role": "user", "parts": parts]], "generationConfig": gen]
+        }
+
+        var useThinkingConfig = true
+        for _ in 0..<2 {
+            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent") else {
+                throw ClaudeError.noToolResult("Gemini のモデル名が正しくありません: \(model)")
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = "POST"
+            req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+            req.setValue("application/json", forHTTPHeaderField: "content-type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body(withThinking: useThinkingConfig))
+            let (data, resp) = try await Self.session.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let obj = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+            if code != 200 {
+                let err = obj["error"] as? [String: Any]
+                let msg = (err?["message"] as? String) ?? (String(data: data.prefix(300), encoding: .utf8) ?? "")
+                // 考える量の指定に対応していないモデルなら、指定を外してすぐ送り直す
+                if code == 400, useThinkingConfig, msg.lowercased().contains("think") {
+                    useThinkingConfig = false
+                    continue
+                }
+                throw ClaudeError.http(code, "Gemini: " + msg)
+            }
+            // 費用の記録(図面ごと・日ごと)
+            if let u = obj["usageMetadata"] as? [String: Any] {
+                var cu = CallUsage()
+                cu.input = (u["promptTokenCount"] as? NSNumber)?.intValue ?? 0
+                cu.output = ((u["candidatesTokenCount"] as? NSNumber)?.intValue ?? 0)
+                    + ((u["thoughtsTokenCount"] as? NSNumber)?.intValue ?? 0)
+                CostLedger.shared.record(cu, model: model)
+            }
+            let cands = obj["candidates"] as? [[String: Any]] ?? []
+            let finish = cands.first?["finishReason"] as? String ?? ""
+            let content = cands.first?["content"] as? [String: Any] ?? [:]
+            let ps = content["parts"] as? [[String: Any]] ?? []
+            let text = ps.filter { ($0["thought"] as? Bool) != true }.compactMap { $0["text"] as? String }.joined()
+            if finish == "MAX_TOKENS" { throw ClaudeError.truncated }
+            if text.isEmpty {
+                if finish == "SAFETY" || finish == "PROHIBITED_CONTENT" { throw ClaudeError.refused }
+                throw ClaudeError.noToolResult("Gemini の答えが空でした(\(finish))")
+            }
+            return text
+        }
+        throw ClaudeError.network("Gemini に送れませんでした")
     }
 }

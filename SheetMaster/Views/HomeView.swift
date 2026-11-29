@@ -383,7 +383,27 @@ struct HomeView: View {
         let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         do {
             let result: DrawingRecord
-            if kind == .assembly {
+            if store.settings.provider == .gemini {
+                // v4.3.0: Google Gemini に1回だけ送って、全部の部品を読む(答えは sheetmaster-1 の JSON だけ)
+                progressText = "Gemini で読み取り中…"
+                let gem = GeminiReader(apiKey: store.geminiKey, model: store.settings.geminiModelID)
+                let prepared = ImagePreprocessor.prepareSimple(images)
+                var prompt = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
+                prompt += "\n\n【作業者が選んだ図面の種類】" + kind.label
+                let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !h.isEmpty { prompt += "\n\n【作業者からの前提(最優先)】\n" + h }
+                let id = rec.id
+                let text = try await CostLedger.$drawingID.withValue(id) {
+                    try await gem.read(images: prepared, prompt: prompt)
+                }
+                var r = try DrawingReader.importPasted(text)
+                r.id = id
+                r.imageFiles = rec.imageFiles
+                r.hints = h.isEmpty ? nil : h
+                r.analysis = "Gemini(\(gem.model))で読み取り"
+                result = r
+                store.upsert(result)
+            } else if kind == .assembly {
                 // v3.6: ここでは部品の洗い出しまで。展開は「部品を確かめる」画面で確かめてから読む
                 result = try await reader.readInventory(images: images, into: rec, hints: hints) { text in progressText = text }
                 store.upsert(result)

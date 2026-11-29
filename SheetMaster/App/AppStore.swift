@@ -17,6 +17,14 @@ struct AppSettings: Codable {
     var asciiFileNames: Bool = true
     var deductions: [DeductionRow] = AppSettings.defaultDeductions
     var tapDrills: [TapDrillRow] = AppSettings.defaultTaps
+    /// v4.3.0: 読み取りに使うAI("claude" / "gemini")と Gemini のモデル名。古い設定ファイルにも無いので Optional
+    var aiProvider: String? = nil
+    var geminiModel: String? = nil
+    var provider: AIProvider { AIProvider(rawValue: aiProvider ?? "") ?? .claude }
+    var geminiModelID: String {
+        let m = (geminiModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return m.isEmpty ? "gemini-3-flash-preview" : m
+    }
 
     static let models: [(id: String, label: String)] = [
         ("claude-opus-5-5", "Opus 5.5(高精度・おすすめ)"),
@@ -57,6 +65,12 @@ final class AppStore {
     var apiKey: String {
         get { Keychain.read("claude_api_key") ?? "" }
         set { Keychain.write("claude_api_key", value: newValue) }
+    }
+
+    /// v4.3.0: Google Gemini の APIキー
+    var geminiKey: String {
+        get { Keychain.read("gemini_api_key") ?? "" }
+        set { Keychain.write("gemini_api_key", value: newValue) }
     }
 
     private let fm = FileManager.default

@@ -8,6 +8,9 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var keyText = ""
     @State private var saved = false
+    /// v4.3.0: Gemini のキー
+    @State private var geminiText = ""
+    @State private var geminiSaved = false
     @AppStorage("doneChimeOn") private var chimeOn = true
 
     var body: some View {
@@ -21,6 +24,31 @@ struct SettingsView: View {
                     saved = true
                 }
                 Text(store.apiKey.isEmpty ? "未設定" : "設定済み").font(.caption).foregroundStyle(.secondary)
+            }
+            // v4.3.0: 読み取りに使うAI(Claude / Google Gemini)
+            Section {
+                Picker("読み取りに使うAI", selection: Binding(
+                    get: { store.settings.provider },
+                    set: { store.settings.aiProvider = $0.rawValue })) {
+                    ForEach(AIProvider.allCases) { p in Text(p.label).tag(p) }
+                }
+                SecureField("Gemini APIキー(AIza…)", text: $geminiText)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                Button(geminiSaved ? "保存しました" : "Gemini のキーを保存") {
+                    store.geminiKey = geminiText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    geminiSaved = true
+                }
+                Text(store.geminiKey.isEmpty ? "Gemini のキー: 未設定" : "Gemini のキー: 設定済み")
+                    .font(.caption).foregroundStyle(.secondary)
+                TextField("Gemini のモデル", text: Binding(
+                    get: { store.settings.geminiModel ?? "" },
+                    set: { store.settings.geminiModel = $0 }),
+                          prompt: Text("gemini-3-flash-preview"))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+            } header: {
+                Text("読み取りに使うAI")
+            } footer: {
+                Text("Google Gemini を選ぶと、平板・曲げ板・組立品のどれも Gemini に1回だけ送って読みます(1図面数円の見込み)。キーは Google AI Studio(aistudio.google.com)で作れます。モデル名は空なら gemini-3-flash-preview。")
             }
             Section("読み取り") {
                 Picker("AIモデル", selection: $store.settings.model) {
@@ -75,7 +103,7 @@ struct SettingsView: View {
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
-        .onAppear { keyText = store.apiKey }
+        .onAppear { keyText = store.apiKey; geminiText = store.geminiKey }
     }
 }
 
