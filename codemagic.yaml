@@ -1,6 +1,6 @@
 workflows:
   sheet-master-v2:
-    name: SHEET MASTER v4.2.6 - TestFlight
+    name: SHEET MASTER v4.2.7 - TestFlight
     instance_type: mac_mini_m2
     max_build_duration: 60
     integrations:

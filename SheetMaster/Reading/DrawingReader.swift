@@ -283,13 +283,14 @@ struct DrawingReader {
                                        partHint: "", onProgress: onProgress)
         var part = Self.simplePart(out, kind: kind)
         var f = Self.parseFlat(out)
-        // v4.2: 形が作れない、または検算(穴の数・曲げ線の位置・断面の合計)が合わないときだけ、
-        //  理由を添えて1回だけ読み直す。良くなった方を使う
+        // v4.2.7: 読み直すのは「形が作れなかった」ときだけ(1回)。
+        //  検算(穴の数・曲げ線の位置・断面の合計)が合わないだけなら読み直さず、「要確認」に出して作業者が直す
+        //  (4.2.6までは検算が合わないたびにもう1回送っていたため、時間と費用が2〜3倍になっていた)
         var shape = Self.shapeProblem(f, part: part, settings: settings)
         var problems = Self.simpleCheck(out, f, kind: kind)
-        if shape != nil || !problems.isEmpty {
+        if shape != nil {
             let reason = ([shape].compactMap { $0 } + problems).joined(separator: " / ")
-            await progress("検算が合わないので、もう一度読み取り中…")
+            await progress("形が作れなかったので、もう一度読み取り中…")
             var note = "前回の回答は検算が合いませんでした(\(reason))。"
             note += kind == .bent
                 ? "手順1〜3をやり直し、section・bends・outline・holes・hole_callouts が互いに合うようにしてください。"
@@ -358,8 +359,10 @@ struct DrawingReader {
         content.append(["type": "text", "text": text])
         let system = Prompts.simpleSystem(kind: kind, tapTable: settings.tapDrills)
         let schema = Prompts.simpleSchema(kind: kind)
-        // v4.2: 曲げ板は断面→面→展開の手順を踏むので、考える量を少し増やす
-        let budget = kind == .flat ? 3000 : 8000
+        // v4.2.7: 考える量を大きく減らす(平板は考えない、曲げ板は2000)。
+        //  費用と時間のほとんどは「考える分」だった。細かいずれは作業者が図面と見比べて直すので、
+        //  大きく外れない形を速く安く出すことを優先する
+        let budget = kind == .flat ? 0 : 2000
         func call(_ c: ClaudeClient, _ maxTokens: Int,
                   _ blocks: [[String: Any]], _ thinking: Int) async throws -> [String: Any] {
             try await c.callTool(system: system, content: blocks, toolName: "report_flat_pattern",
@@ -374,7 +377,7 @@ struct DrawingReader {
         shortContent.append(["type": "text", "text": Self.shortAnswerNote])
         let shortBudget = min(budget, 4000)
         do {
-            return try await call(simpleClient, 32000, content, budget)
+            return try await call(simpleClient, 16000, content, budget)
         } catch ClaudeError.truncated {
             return try await call(simpleClient, 32000, shortContent, shortBudget)
         } catch ClaudeError.refused {
