@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import MessageUI
 
 /// ③ DXFファイルを作る(できたファイルの中身を確認してから送る)
 struct ExportView: View {
@@ -13,6 +14,12 @@ struct ExportView: View {
     @State private var zoom: Exporter.ExportedFile?
     /// v4.0: できたDXFファイルそのものを開いて見る
     @State private var viewingDXF: DXFFileRef?
+    /// v4.5.1: DXFをメールで送る
+    @AppStorage(MailSettings.enabledKey) private var mailOn = false
+    @AppStorage(MailSettings.recipientsKey) private var mailRecipientsText = ""
+    @State private var showMail = false
+    @State private var mailNote: String?
+    @State private var autoMailDone = false
 
     var body: some View {
         List {
@@ -101,6 +108,7 @@ struct ExportView: View {
                 } footer: {
                     Text("OneDrive・Googleドライブ・メール・「ファイル」アプリなどに保存して、会社のパソコンで開いてください。")
                 }
+                mailSection
             }
             if !skipped.isEmpty {
                 Section("作れなかった部品") {
@@ -118,8 +126,23 @@ struct ExportView: View {
         .smScreen() // v3.9: アマダの赤の背景
         .navigationTitle("DXFファイル")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear(perform: make)
+        .onAppear {
+            make()
+            openMailAutomatically()
+        }
         .sheet(isPresented: $showShare) { ShareSheet(items: files.map(\.url)) }
+        .sheet(isPresented: $showMail) {
+            MailComposer(
+                recipients: MailSettings.parse(mailRecipientsText),
+                subject: DXFMail.subject(drawing: drawing, fileCount: files.count),
+                body: DXFMail.body(drawing: drawing, files: files),
+                attachments: files.map(\.url)
+            ) { result in
+                showMail = false
+                mailNote = MailSettings.resultText(result)
+            }
+            .ignoresSafeArea()
+        }
         .sheet(item: $viewingDXF) { r in DXFFileView(url: r.url) }
         .sheet(item: $zoom) { f in
             // v2.9: ここからも見比べられるようにする(勝手違いは写真と左右が逆なので除く)
@@ -132,6 +155,72 @@ struct ExportView: View {
                 })
             }
         }
+    }
+
+    private var drawing: DrawingRecord? { store.drawings.first(where: { $0.id == drawingID }) }
+
+    /// v4.5.1: メールで送る(ボタン)と、送り先の設定
+    @ViewBuilder
+    private var mailSection: some View {
+        let recipients = MailSettings.parse(mailRecipientsText)
+        Section {
+            Button {
+                openMail()
+            } label: {
+                HStack {
+                    Spacer()
+                    Label("メールで送る", systemImage: "envelope.fill").font(.title3.bold())
+                    Spacer()
+                }
+                .padding(.vertical, 8)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.green)
+            .disabled(recipients.isEmpty)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets())
+            if let mailNote {
+                Text(mailNote).font(.footnote.bold())
+                    .foregroundStyle(mailNote.contains("送れません") || mailNote.contains("開けません") ? Color.orange : Color.green)
+            }
+            NavigationLink {
+                MailSettingsView()
+            } label: {
+                Label("メール送信の設定(送り先・オン/オフ)", systemImage: "gearshape.fill").font(.subheadline.bold())
+            }
+        } header: {
+            Text("メール")
+        } footer: {
+            if recipients.isEmpty {
+                Text("送り先がまだ登録されていません。「メール送信の設定」で登録すると、DXFを作ったときにメール画面が自動で開きます。")
+            } else {
+                Text((mailOn ? "自動でメールを作る:オン" : "自動でメールを作る:オフ(ボタンを押したときだけ作ります)")
+                     + "\n送り先: " + recipients.joined(separator: "、"))
+            }
+        }
+    }
+
+    /// v4.5.1: 送り先・DXFの添付が入ったメール画面を開く(送信は利用者が押す)
+    private func openMail() {
+        guard !files.isEmpty else { return }
+        guard !MailSettings.parse(mailRecipientsText).isEmpty else {
+            mailNote = "送り先が登録されていません。「メール送信の設定」で登録してください"
+            return
+        }
+        guard MailSettings.canSendMail else {
+            mailNote = MailSettings.notReadyText
+            return
+        }
+        showMail = true
+    }
+
+    /// v4.5.1: 設定がオンなら、DXFができたときに一度だけメール画面を開く
+    private func openMailAutomatically() {
+        // ファイルの有無は、開く直前の openMail で確かめる
+        guard MailSettings.isActive, !autoMailDone else { return }
+        autoMailDone = true
+        // 画面の切り替えが終わってから開く
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { openMail() }
     }
 
     private var companyBinding: Binding<String> {
@@ -599,6 +688,10 @@ struct BatchGroupView: View {
     @State private var skipped: [String] = []
     @State private var showShare = false
     @State private var made = false
+    /// v4.5.1: DXFをメールで送る
+    @AppStorage(MailSettings.recipientsKey) private var mailRecipientsText = ""
+    @State private var showMail = false
+    @State private var mailNote: String?
 
     private var items: [Exporter.Item] {
         let targets = store.drawings.filter { $0.reviewPending != true && (includeProcessed || $0.processed != true) }
@@ -630,7 +723,14 @@ struct BatchGroupView: View {
                     files = r.files
                     skipped = r.skipped
                     made = true
-                    if !files.isEmpty { showShare = true }
+                    // v4.5.1: メールがオンなら、メール画面を開く(できなければ今までどおり送る画面)
+                    if !files.isEmpty {
+                        if MailSettings.isActive && MailSettings.canSendMail {
+                            showMail = true
+                        } else {
+                            showShare = true
+                        }
+                    }
                 } label: {
                     HStack {
                         Spacer()
@@ -653,6 +753,19 @@ struct BatchGroupView: View {
                     ForEach(skipped, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) }
                     if !files.isEmpty {
                         Button("もう一度送る・保存する") { showShare = true }
+                        Button("メールで送る") {
+                            if MailSettings.parse(mailRecipientsText).isEmpty {
+                                mailNote = "送り先が登録されていません。「メール送信の設定」で登録してください"
+                            } else if !MailSettings.canSendMail {
+                                mailNote = MailSettings.notReadyText
+                            } else {
+                                showMail = true
+                            }
+                        }
+                        if let mailNote {
+                            Text(mailNote).font(.footnote)
+                        }
+                        NavigationLink("メール送信の設定(送り先・オン/オフ)") { MailSettingsView() }
                         Button("この部品の図面を、まとめて加工済みにする") { markProcessed(chosen) }
                     }
                 }
@@ -662,6 +775,19 @@ struct BatchGroupView: View {
         .navigationTitle("まとめて出す")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showShare) { ShareSheet(items: files.map(\.url)) }
+        .sheet(isPresented: $showMail) {
+            MailComposer(
+                recipients: MailSettings.parse(mailRecipientsText),
+                subject: DXFMail.batchSubject(key: key, fileCount: files.count,
+                                              sheets: Exporter.sheetCount(items.filter { !unselected.contains($0.id) })),
+                body: DXFMail.body(drawing: nil, files: files),
+                attachments: files.map(\.url)
+            ) { result in
+                showMail = false
+                mailNote = MailSettings.resultText(result)
+            }
+            .ignoresSafeArea()
+        }
     }
 
     private func markProcessed(_ chosen: [Exporter.Item]) {

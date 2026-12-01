@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import MessageUI
 
 // MARK: - 設定(歯車ボタンから)
 
@@ -102,6 +103,12 @@ struct SettingsView: View {
             Section("DXF") {
                 Toggle("曲げ線もDXFに入れる(BENDレイヤー)", isOn: $store.settings.includeBendLayer)
                 Toggle("ファイル名を英数字のみにする", isOn: $store.settings.asciiFileNames)
+                // v4.5.1: DXFをメールで送る(送り先の設定・オン/オフ)
+                NavigationLink {
+                    MailSettingsView()
+                } label: {
+                    Label("メール送信の設定(送り先・オン/オフ)", systemImage: "envelope.fill")
+                }
             }
             // v4.0.2: AIの費用の目安
             AICostSettingsSection()
@@ -415,5 +422,228 @@ struct AICostSettingsSection: View {
         } footer: {
             Text("AIの答えに付いてくる使用量から、このiPhoneで計算した目安です。読み直し・写真合わせの分も、その図面に足します。正確な請求額は Claude Console の「コスト」で確かめてください(日付は世界標準時)。この版より前の読み取り分は記録されていません。")
         }
+    }
+}
+
+// MARK: - v4.5.1 DXFをメールで送る(送り先の設定・メール画面)
+//
+// オンにすると、DXFができたときに「送り先・件名・DXFの添付」が入ったメール画面が開く。
+// iPhoneの決まりで、送信は利用者が「送信」を押したときだけ行われる(勝手には送らない)。
+// DXFはオン・オフに関係なく、今までどおり「ファイル」アプリ(DXF/会社/素材/板厚)に保存される。
+
+enum MailSettings {
+    static let enabledKey = "dxfMailOn"
+    static let recipientsKey = "dxfMailRecipients"
+
+    static var enabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+
+    static var recipients: [String] { parse(UserDefaults.standard.string(forKey: recipientsKey) ?? "") }
+
+    /// オンで、送り先が1件以上あるとき
+    static var isActive: Bool { enabled && !recipients.isEmpty }
+
+    static func parse(_ text: String) -> [String] {
+        text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func isValid(_ address: String) -> Bool {
+        let a = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !a.contains(" "), a.filter({ $0 == "@" }).count == 1 else { return false }
+        let parts = a.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty else { return false }
+        let domain = parts[1]
+        return domain.contains(".") && !domain.hasPrefix(".") && !domain.hasSuffix(".")
+    }
+
+    @MainActor static var canSendMail: Bool { MFMailComposeViewController.canSendMail() }
+
+    static func resultText(_ result: MFMailComposeResult) -> String {
+        switch result {
+        case .sent: return "メールを送信しました(DXFはiPhoneにも保存されています)"
+        case .saved: return "メールを下書きに保存しました(DXFはiPhoneにも保存されています)"
+        case .cancelled: return "メールは送りませんでした(DXFはiPhoneに保存されています)"
+        case .failed: return "メールを送れませんでした。電波を確かめて、もう一度「メールで送る」を押してください"
+        @unknown default: return "メールの画面を閉じました"
+        }
+    }
+
+    static let notReadyText = "この iPhone の「メール」アプリにメールアカウントが設定されていないため、メール画面を開けません。「設定」アプリ →「メール」→「アカウント」で追加するか、「まとめて送る・保存する」からGmailなどを選んでください。"
+}
+
+/// 送り先の設定(複数登録・オン/オフ)
+struct MailSettingsView: View {
+    @AppStorage(MailSettings.enabledKey) private var on = false
+    @AppStorage(MailSettings.recipientsKey) private var recipientsText = ""
+    @State private var newAddress = ""
+    @State private var errorText: String?
+
+    private var list: [String] { MailSettings.parse(recipientsText) }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle(isOn: $on) {
+                    Label("DXFを作ったらメールを作る", systemImage: "envelope.fill").font(.headline)
+                }
+                .tint(.green)
+                Text(on ? (list.isEmpty ? "オン(送り先がまだありません。下で追加してください)" : "オン:\(list.count)件の送り先にメールを作ります") : "オフ:メールは作りません")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(on ? (list.isEmpty ? Color.orange : Color.green) : Color.secondary)
+            } footer: {
+                Text("オンにすると、DXFができたときに、下の送り先・DXFの添付が入ったメール画面が開きます。「送信」を押すと送られます。オフにするとメールは作りません。DXFはオン・オフに関係なく、iPhoneの「ファイル」アプリに保存されます。")
+            }
+
+            Section {
+                if list.isEmpty {
+                    Text("まだ登録されていません").foregroundStyle(.secondary)
+                }
+                ForEach(list, id: \.self) { address in
+                    HStack {
+                        Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                        Text(address).textSelection(.enabled)
+                        Spacer()
+                        Button(role: .destructive) {
+                            remove(address)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .onDelete { offsets in
+                    var items = list
+                    items.remove(atOffsets: offsets)
+                    recipientsText = items.joined(separator: "\n")
+                }
+                HStack {
+                    TextField("例: cad@example.co.jp", text: $newAddress)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .onSubmit(add)
+                    Button("追加", action: add)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(newAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if let errorText {
+                    Text(errorText).font(.footnote).foregroundStyle(.red)
+                }
+            } header: {
+                Text("送り先(いくつでも登録できます)")
+            } footer: {
+                Text("登録した送り先すべてに、同じメールを作ります。いらない送り先はゴミ箱のボタンか、左へスワイプで消せます。")
+            }
+
+            if !MailSettings.canSendMail {
+                Section {
+                    Text(MailSettings.notReadyText).font(.footnote).foregroundStyle(.orange)
+                }
+            }
+        }
+        .smScreen()
+        .navigationTitle("メール送信の設定")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func add() {
+        let address = newAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { return }
+        guard MailSettings.isValid(address) else {
+            errorText = "メールアドレスの形が正しくありません(例: name@example.co.jp)"
+            return
+        }
+        guard !list.contains(where: { $0.lowercased() == address.lowercased() }) else {
+            errorText = "この送り先は登録済みです"
+            return
+        }
+        recipientsText = (list + [address]).joined(separator: "\n")
+        newAddress = ""
+        errorText = nil
+    }
+
+    private func remove(_ address: String) {
+        recipientsText = list.filter { $0 != address }.joined(separator: "\n")
+    }
+}
+
+/// iPhoneの「メール」の作成画面(送り先・件名・本文・DXFの添付を入れて開く)
+struct MailComposer: UIViewControllerRepresentable {
+    let recipients: [String]
+    let subject: String
+    let body: String
+    let attachments: [URL]
+    let onFinish: (MFMailComposeResult) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onFinish: onFinish) }
+
+    func makeUIViewController(context: Context) -> MFMailComposeViewController {
+        let vc = MFMailComposeViewController()
+        vc.mailComposeDelegate = context.coordinator
+        vc.setToRecipients(recipients)
+        vc.setSubject(subject)
+        vc.setMessageBody(body, isHTML: false)
+        for url in attachments {
+            if let data = try? Data(contentsOf: url) {
+                vc.addAttachmentData(data, mimeType: "application/dxf", fileName: url.lastPathComponent)
+            }
+        }
+        return vc
+    }
+
+    func updateUIViewController(_ vc: MFMailComposeViewController, context: Context) {}
+
+    final class Coordinator: NSObject, MFMailComposeViewControllerDelegate {
+        let onFinish: (MFMailComposeResult) -> Void
+        init(onFinish: @escaping (MFMailComposeResult) -> Void) { self.onFinish = onFinish }
+
+        func mailComposeController(_ controller: MFMailComposeViewController,
+                                   didFinishWith result: MFMailComposeResult, error: Error?) {
+            onFinish(result)
+        }
+    }
+}
+
+/// メールの件名と本文
+enum DXFMail {
+    static func subject(drawing: DrawingRecord?, fileCount: Int) -> String {
+        var parts = ["DXF"]
+        if let d = drawing {
+            if !d.drawingNumber.isEmpty { parts.append(d.drawingNumber) }
+            if !d.title.isEmpty { parts.append(d.title) }
+            if let c = d.company, !c.trimmingCharacters(in: .whitespaces).isEmpty { parts.append("(" + c + ")") }
+        }
+        parts.append("\(fileCount)ファイル")
+        return parts.joined(separator: " ")
+    }
+
+    static func batchSubject(key: String, fileCount: Int, sheets: Int) -> String {
+        "DXF まとめ \(key) \(fileCount)ファイル 合計\(sheets)枚"
+    }
+
+    static func body(drawing: DrawingRecord?, files: [Exporter.ExportedFile]) -> String {
+        var lines: [String] = []
+        if let d = drawing {
+            if !d.drawingNumber.isEmpty { lines.append("図番: " + d.drawingNumber) }
+            if !d.title.isEmpty { lines.append("品名: " + d.title) }
+            if !d.productNumber.isEmpty { lines.append("製番: " + d.productNumber) }
+            if let c = d.company, !c.isEmpty { lines.append("会社: " + c) }
+            lines.append("")
+        }
+        lines.append("添付したDXF(単位mm・原点は左下):")
+        for f in files {
+            lines.append("・" + f.url.lastPathComponent
+                         + "  \(Fmt.num(f.built.width))×\(Fmt.num(f.built.height))mm 穴\(f.built.holeLabels.count)個 \(f.quantity)枚")
+        }
+        let folders = Array(Set(files.compactMap(\.savedFolder))).sorted()
+        if !folders.isEmpty {
+            lines.append("")
+            lines.append("iPhoneの保存先: " + folders.joined(separator: " / "))
+        }
+        lines.append("")
+        lines.append("SHEET MASTER " + AppInfo.version + " から送信")
+        return lines.joined(separator: "\n")
     }
 }
