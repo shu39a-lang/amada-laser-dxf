@@ -39,7 +39,7 @@ struct SettingsView: View {
             } header: {
                 Text("Claude APIキー")
             } footer: {
-                Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。")
+                Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。\n自動読み取りでは、図面の写真を Anthropic社の Claude に送ります(初めて読み取るときに確認します)。")
             }
             // v4.3.0: 読み取りに使うAI(Claude / Google Gemini)
             Section {

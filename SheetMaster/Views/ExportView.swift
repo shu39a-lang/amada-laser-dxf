@@ -140,9 +140,7 @@ struct ExportView: View {
             Button("今は送らない(今日のフォルダにためる)") { mailNote = DailyDXF.laterText }
             Button("閉じる", role: .cancel) { mailNote = DailyDXF.laterText }
         } message: {
-            Text("送り先: " + MailSettings.parse(mailRecipientsText).joined(separator: "、")
-                 + "\n今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName()
-                 + ")に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。")
+            Text(askMailMessage)
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: files.map(\.url)) }
         .sheet(isPresented: $showMail) {
@@ -208,9 +206,7 @@ struct ExportView: View {
             if recipients.isEmpty {
                 Text("送り先がまだ登録されていません。ホーム画面の一番下「メール送信の設定」で登録してください。")
             } else {
-                Text((mailOn ? "DXFを作ったら送るか聞く:オン" : "DXFを作ったら送るか聞く:オフ(ボタンを押したときだけ作ります)")
-                     + "\n送り先: " + recipients.joined(separator: "、")
-                     + "\nこのDXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName() + ")にも入っています。")
+                Text(mailFooterText(recipients))
             }
         }
     }
@@ -227,6 +223,20 @@ struct ExportView: View {
             return
         }
         showMail = true
+    }
+
+    private var askMailMessage: String {
+        let to: String = "送り先: " + MailSettings.parse(mailRecipientsText).joined(separator: "、")
+        let later: String = "今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName() + ")に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。"
+        return to + "\n" + later
+    }
+
+    /// v5.0.0: メールの欄の説明(長い式は分けて書く。まとめて書くと型の判断に時間がかかりビルドできない)
+    private func mailFooterText(_ recipients: [String]) -> String {
+        let state: String = mailOn ? "DXFを作ったら送るか聞く:オン" : "DXFを作ったら送るか聞く:オフ(ボタンを押したときだけ作ります)"
+        let to: String = "送り先: " + recipients.joined(separator: "、")
+        let folder: String = "このDXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName() + ")にも入っています。"
+        return [state, to, folder].joined(separator: "\n")
     }
 
     /// v4.5.2: 設定がオンなら、DXFができたときに一度だけ「今送る/今は送らない」を聞く

@@ -39,6 +39,8 @@ struct HomeView: View {
     @AppStorage("photoCountPrev") private var photoCountPrev = 0
     /// v5.0.0: プランの画面
     @State private var showPlan = false
+    /// v5.0.0: 図面の写真をAIに送ることへの同意(初回だけ)
+    @State private var askConsent = false
 
     var body: some View {
         List {
@@ -298,6 +300,15 @@ struct HomeView: View {
         .sheet(isPresented: $showPlan) {
             NavigationStack { PlanView(showsClose: true) }
         }
+        .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
+            Button("同意して読み取る") {
+                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+                Task { await run() }
+            }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text(AIAccess.consentText)
+        }
         .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
                       allowsMultipleSelection: true) { result in
             importDXF(result)
@@ -457,6 +468,10 @@ struct HomeView: View {
         } else {
             do {
                 claudeKey = try await AIAccess.claudeKey(store)
+            } catch AIAccessError.needConsent {
+                // 初めての読み取り: 同意を確かめてから読み直す
+                askConsent = true
+                return
             } catch {
                 errorText = error.localizedDescription
                 if case AIAccessError.needPlan = error { showPlan = true }

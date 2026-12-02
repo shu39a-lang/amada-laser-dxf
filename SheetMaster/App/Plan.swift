@@ -170,6 +170,7 @@ final class PlanStore {
 // MARK: - AIを使うときの鍵(自分のキー、または無料体験の受付)
 
 enum AIAccessError: LocalizedError {
+    case needConsent
     case needPlan
     case needOwnKey
     case trialUnavailable
@@ -178,6 +179,8 @@ enum AIAccessError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
+        case .needConsent:
+            return "図面の写真をAIに送る前に、同意の確認が必要です。もう一度「読み取る」を押してください。"
         case .needPlan:
             return "無料の分を使い切りました。続けて読み取るには、設定の「プラン」から月額または年額のプランに申し込んでください。"
         case .needOwnKey:
@@ -194,8 +197,14 @@ enum AIAccessError: LocalizedError {
 
 @MainActor
 enum AIAccess {
+    /// 図面の写真を Anthropic(Claude)に送ることへの同意(App Store の決まり 5.1.2)
+    static let consentKey = "aiSendConsent"
+    static var hasConsent: Bool { UserDefaults.standard.bool(forKey: consentKey) }
+    static let consentText = "自動読み取りでは、選んだ図面の写真と読み取りの指示を、Anthropic社のAI「Claude」に送って読み取ります。無料体験の間はアプリ作者の中継サーバーを通して送ります(写真はサーバーに保存しません)。送った内容は読み取りにだけ使われます。よろしいですか?"
+
     /// 読み取りに使う鍵を返す。無料体験中は中継サーバーの受付(「trial:」で始まる)を返す
     static func claudeKey(_ store: AppStore) async throws -> String {
+        guard hasConsent else { throw AIAccessError.needConsent }
         let plan = PlanStore.shared
         let own = store.apiKey
         if plan.ownKeysAllowed {
