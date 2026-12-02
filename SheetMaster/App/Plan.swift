@@ -25,7 +25,7 @@ enum PlanConfig {
     static let trialRelayURL = ""
     /// 利用規約(Apple 標準の利用規約)とプライバシーポリシー
     static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
-    static let privacyURL = URL(string: "https://shu39a-lang.github.io/amada-laser-dxf/privacy.html")!
+    static let privacyURL = URL(string: "https://github.com/shu39a-lang/amada-laser-dxf/blob/gh-pages/privacy.md")!
     /// 末尾の「/」を除いた中継サーバーのアドレス
     static var trialBaseURL: String {
         var s = trialRelayURL.trimmingCharacters(in: .whitespacesAndNewlines)
