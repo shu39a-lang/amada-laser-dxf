@@ -1423,7 +1423,6 @@ final class BackgroundReads {
               let part = d.parts.first(where: { $0.id == partID }) else { return }
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { errors[partID] = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
         let previous: String? = onlyFix ? part.flat?.rawJSON : nil
         running[partID] = "読み直し中…"
         errors[partID] = nil
@@ -1432,6 +1431,8 @@ final class BackgroundReads {
             keep.begin()
             defer { keep.end() }
             do {
+                // v5.0.0: 自分のキー、または無料体験の受付
+                let reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
                 let f = try await reader.reread(part: part, drawing: d, images: imgs, previous: previous) { text in
                     if self.running[partID] != nil { self.running[partID] = text }
                 }

@@ -13,6 +13,8 @@ struct SheetMasterApp: App {
                 // v4.0: オン・オフのスイッチは、オンで緑になるようにする(白だとオンか分かりにくかった)
                 .toggleStyle(GreenSwitchStyle())
                 .preferredColorScheme(.dark)
+                // v5.0.0: プラン(アプリ内課金)の状態を読み込み、購入の知らせを受け取る
+                .task { PlanStore.shared.start() }
         }
     }
 }

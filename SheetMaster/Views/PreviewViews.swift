@@ -820,10 +820,12 @@ struct CompareView: View {
         guard let img = currentImage, !locating else { return }
         locating = true
         locateError = nil
-        let key = store.apiKey, model = store.settings.model, no = photoNo
+        let model = store.settings.model, no = photoNo
         Task { @MainActor in
             defer { locating = false }
             do {
+                // v5.0.0: 自分のキー、または無料体験の受付
+                let key = try await AIAccess.claudeKey(store)
                 if let al = try await PartLocator.locate(apiKey: key, model: model, image: img, photoNo: no,
                                                          tap: px, partName: title, built: built) {
                     finish(al)

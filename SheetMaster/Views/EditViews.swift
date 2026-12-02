@@ -302,7 +302,14 @@ struct RereadSheet: View {
         let part = d.parts[pi]
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { errorText = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        // v5.0.0: 自分のキー、または無料体験の受付
+        let reader: DrawingReader
+        do {
+            reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
         do {
             let f = try await reader.reread(part: part, drawing: d, images: imgs) { text in progressText = text }
             if let di2 = store.drawings.firstIndex(where: { $0.id == drawingID }),
@@ -537,7 +544,14 @@ struct AddPartSheet: View {
         let d = store.drawings[di]
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { errorText = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        // v5.0.0: 自分のキー、または無料体験の受付
+        let reader: DrawingReader
+        do {
+            reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
         do {
             let f = try await reader.reread(part: p, drawing: d, images: imgs) { text in progressText = text }
             if let di2 = store.drawings.firstIndex(where: { $0.id == drawingID }),

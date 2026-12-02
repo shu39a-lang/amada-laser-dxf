@@ -37,6 +37,8 @@ struct HomeView: View {
     @AppStorage("photoCountMonth") private var photoCountMonth = ""
     @AppStorage("photoCount") private var photoCount = 0
     @AppStorage("photoCountPrev") private var photoCountPrev = 0
+    /// v5.0.0: プランの画面
+    @State private var showPlan = false
 
     var body: some View {
         List {
@@ -53,6 +55,8 @@ struct HomeView: View {
                     .foregroundStyle(.white.opacity(0.7))
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+                // v5.0.0: 無料体験の残り・プランへの入口
+                PlanBanner(showPlan: $showPlan)
             }
             Section {
                 StepHeader(number: 1, title: "図面を入れる")
@@ -291,6 +295,9 @@ struct HomeView: View {
         .sheet(isPresented: $showHelp) {
             NavigationStack { HelpView() }
         }
+        .sheet(isPresented: $showPlan) {
+            NavigationStack { PlanView(showsClose: true) }
+        }
         .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
                       allowsMultipleSelection: true) { result in
             importDXF(result)
@@ -325,9 +332,16 @@ struct HomeView: View {
             pasteMessage = "コピーされているのは指示文です。Claudeの答えをコピーしてから「ペースト」を押してください。"
             return
         }
+        // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
+        guard PlanStore.shared.canCreateDrawing else {
+            pasteMessage = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
         do {
             let rec = try DrawingReader.importPasted(text)
             store.upsert(rec)
+            PlanStore.shared.countNewDrawing()
             pasteMessage = nil
             openID = rec.id
         } catch {
@@ -365,6 +379,12 @@ struct HomeView: View {
     /// v4.2.4: 選んだDXFファイルで、新しい図面を1件作って開く(材質・板厚はファイル名から分かれば入れる)
     @MainActor private func importDXF(_ result: Result<[URL], Error>) {
         dxfMessage = nil
+        // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
+        guard PlanStore.shared.canCreateDrawing else {
+            dxfMessage = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
         guard case .success(let urls) = result, !urls.isEmpty else {
             dxfMessage = "ファイルを選べませんでした"
             return
@@ -404,6 +424,7 @@ struct HomeView: View {
         rec.analysis = "パソコンで作ったDXFを取り込んで作成"
         rec.appVersion = AppInfo.version
         store.upsert(rec)
+        PlanStore.shared.countNewDrawing()
         if !failed.isEmpty {
             dxfMessage = "読み込めなかったファイル: " + failed.joined(separator: "、")
         }
@@ -412,6 +433,12 @@ struct HomeView: View {
 
     @MainActor private func run() async {
         errorText = nil
+        // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
+        guard PlanStore.shared.canCreateDrawing else {
+            errorText = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
         running = true
         // v3.9: 「読み取る」を押した写真の枚数を今月の分に足す(読み取りに失敗しても数える)
         rollPhotoMonth()
@@ -421,14 +448,30 @@ struct HomeView: View {
         defer { running = false; keep.end() }
         // v4.2: 別のアプリを見ている間に終わったとき用に、通知の許可を求めておく(初回だけ確認が出る)
         if chimeOn { DoneChime.shared.requestPermission() }
+        // v5.0.0: Gemini はプラン中(またはテスト版)で、自分のキーがあるときだけ使う
+        let useGemini = store.settings.provider == .gemini && PlanStore.shared.ownKeysAllowed
+        // v5.0.0: 自分のキー、または無料体験の受付(作者の中継サーバー)
+        let claudeKey: String
+        if useGemini {
+            claudeKey = store.apiKey
+        } else {
+            do {
+                claudeKey = try await AIAccess.claudeKey(store)
+            } catch {
+                errorText = error.localizedDescription
+                if case AIAccessError.needPlan = error { showPlan = true }
+                DoneChime.shared.done(success: false)
+                return
+            }
+        }
         var rec = DrawingRecord()
         rec.imageFiles = images.compactMap { store.storeImage($0) }
         // v4.4.7: 読み取りにかかった時間を測る(写真の準備からAIの答えまで)
         let started = Date()
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        let reader = DrawingReader(apiKey: claudeKey, settings: store.settings)
         do {
             let result: DrawingRecord
-            if store.settings.provider == .gemini {
+            if useGemini {
                 // v4.3.0: Google Gemini に1回だけ送って、全部の部品を読む(答えは sheetmaster-1 の JSON だけ)
                 progressText = "Gemini で読み取り中…"
                 let gem = GeminiReader(apiKey: store.geminiKey, model: store.settings.geminiModelID,
@@ -473,6 +516,7 @@ struct HomeView: View {
                 store.upsert(result)
             }
             CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
+            PlanStore.shared.countNewDrawing()
             images = []
             picks = []
             hints = ""
@@ -862,10 +906,16 @@ struct PasteImportSheet: View {
     }
 
     @MainActor private func make() {
+        // v5.0.0: 無料の件数を使い切っていたら作らない
+        guard PlanStore.shared.canCreateDrawing else {
+            errorText = AIAccessError.needPlan.localizedDescription
+            return
+        }
         do {
             var rec = try DrawingReader.importPasted(text)
             if let p = photo, let name = store.storeImage(p) { rec.imageFiles = [name] }
             store.upsert(rec)
+            PlanStore.shared.countNewDrawing()
             onDone(rec.id)
             dismiss()
         } catch {

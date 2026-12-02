@@ -195,9 +195,10 @@ struct ClaudeClient {
             ]
             // v4.4.2: 考える量(thinking / output_config)
             for (k, v) in tf.fields { body[k] = v }
-            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            // v5.0.0: 無料体験のときは中継サーバーへ送る(作者のキーは中継サーバーの中だけ)
+            var req = URLRequest(url: AIEndpoint.messagesURL(apiKey: apiKey))
             req.httpMethod = "POST"
-            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            AIEndpoint.authorize(&req, apiKey: apiKey)
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -885,9 +886,10 @@ extension ClaudeClient {
             let tf = Self.thinkingFields(model: model, level: ThinkLevel.from(budget: thinkingBudget),
                                          dropThinking: dropThinking, dropEffort: dropEffort)
             for (k, v) in tf.fields { body[k] = v }
-            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+            // v5.0.0: 無料体験のときは中継サーバーへ送る(作者のキーは中継サーバーの中だけ)
+            var req = URLRequest(url: AIEndpoint.messagesURL(apiKey: apiKey))
             req.httpMethod = "POST"
-            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+            AIEndpoint.authorize(&req, apiKey: apiKey)
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)

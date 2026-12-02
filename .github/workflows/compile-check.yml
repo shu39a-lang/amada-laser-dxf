@@ -1,0 +1,23 @@
+name: SHEET MASTER compile check
+
+# 手動で動かす(TestFlight には上げない)。Xcode でビルドできるかだけを確かめる
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Build for iPhone simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project SheetMaster.xcodeproj -scheme SheetMaster -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO SHEET_MASTER_BUILD_NUMBER=1 SHEET_MASTER_SIGNING_TEAM= build 2>&1 | tee build.log | grep -E "error:|warning: .*Plan|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build.log

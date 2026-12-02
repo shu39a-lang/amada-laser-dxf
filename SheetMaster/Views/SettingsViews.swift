@@ -17,7 +17,18 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var store = store
         Form {
-            Section("Claude APIキー") {
+            // v5.0.0: プラン(月額・年額)・無料体験の残り
+            Section {
+                NavigationLink {
+                    PlanView()
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("プラン", systemImage: "creditcard.fill").font(.headline)
+                        Text(PlanStore.shared.statusText).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Section {
                 SecureField("sk-ant-…", text: $keyText)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button(saved ? "保存しました" : "保存") {
@@ -25,6 +36,10 @@ struct SettingsView: View {
                     saved = true
                 }
                 Text(store.apiKey.isEmpty ? "未設定" : "設定済み").font(.caption).foregroundStyle(.secondary)
+            } header: {
+                Text("Claude APIキー")
+            } footer: {
+                Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。")
             }
             // v4.3.0: 読み取りに使うAI(Claude / Google Gemini)
             Section {

@@ -807,7 +807,15 @@ struct InventoryReviewView: View {
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         let needsAI = d.parts.contains { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }
         if needsAI && imgs.isEmpty { errorText = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        // v5.0.0: AIで読むときだけ、自分のキーか無料体験の受付を用意する
+        let reader: DrawingReader
+        do {
+            let key = needsAI ? (try await AIAccess.claudeKey(store)) : store.apiKey
+            reader = DrawingReader(apiKey: key, settings: store.settings)
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
         do {
             // v4.0: 先読みが済んでいる部品(中身を変えていないもの)は、その結果を使う
             let pre = Prefetcher.shared.take(record: d)
@@ -830,7 +838,13 @@ struct InventoryReviewView: View {
         defer { running = false; keep.end() }
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { errorText = "元の写真がありません"; return }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        let reader: DrawingReader
+        do {
+            reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
+        } catch {
+            errorText = error.localizedDescription
+            return
+        }
         do {
             var result = try await reader.readInventory(images: imgs, into: d, hints: reHints) { text in progressText = text }
             let kept = d.parts.filter { $0.shapeKind != nil }
@@ -1239,7 +1253,7 @@ struct ReadKindSwitchSection: View {
         guard let d = store.drawings.first(where: { $0.id == drawingID }) else { return }
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { throw ClaudeError.noToolResult("元の写真がありません") }
-        let reader = DrawingReader(apiKey: store.apiKey, settings: store.settings)
+        let reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
         if k == .assembly {
             var result = try await reader.readInventory(images: imgs, into: d, hints: d.hints ?? "", progress: progress)
             let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
