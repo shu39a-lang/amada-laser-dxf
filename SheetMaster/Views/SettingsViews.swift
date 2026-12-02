@@ -485,14 +485,14 @@ struct MailSettingsView: View {
         Form {
             Section {
                 Toggle(isOn: $on) {
-                    Label("DXFを作ったらメールを作る", systemImage: "envelope.fill").font(.headline)
+                    Label("DXFを作ったら送るか聞く", systemImage: "envelope.fill").font(.headline)
                 }
                 .tint(.green)
-                Text(on ? (list.isEmpty ? "オン(送り先がまだありません。下で追加してください)" : "オン:\(list.count)件の送り先にメールを作ります") : "オフ:メールは作りません")
+                Text(on ? (list.isEmpty ? "オン(送り先がまだありません。下で追加してください)" : "オン:DXFを作ったら「今送る/今は送らない」を聞きます(\(list.count)件の送り先)") : "オフ:DXFを作っても聞きません(ためてまとめて送れます)")
                     .font(.subheadline.bold())
                     .foregroundStyle(on ? (list.isEmpty ? Color.orange : Color.green) : Color.secondary)
             } footer: {
-                Text("オンにすると、DXFができたときに、下の送り先・DXFの添付が入ったメール画面が開きます。「送信」を押すと送られます。オフにするとメールは作りません。DXFはオン・オフに関係なく、iPhoneの「ファイル」アプリに保存されます。")
+                Text("オンにすると、DXFができたときに「今送る/今は送らない」を聞きます。「今送る」を選ぶと、送り先・DXFの添付が入ったメール画面が開き、「送信」を押すと送られます。DXFはオン・オフに関係なく「ファイル」アプリ(会社・素材・板厚のフォルダと、作った日のフォルダ)に保存されます。")
             }
 
             Section {
@@ -541,6 +541,17 @@ struct MailSettingsView: View {
                 Section {
                     Text(MailSettings.notReadyText).font(.footnote).foregroundStyle(.orange)
                 }
+            }
+
+            // v4.5.2: ここから、ためたDXFを日付ごとにまとめて送れる
+            Section {
+                NavigationLink {
+                    DailyDXFMailView()
+                } label: {
+                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill").font(.headline)
+                }
+            } footer: {
+                Text("この画面は送り先を登録するところです。送るときは、ここか、ホーム画面の一番下の「日付ごとにまとめてメールで送る」を押してください。")
             }
         }
         .smScreen()
@@ -617,6 +628,22 @@ enum DXFMail {
         }
         parts.append("\(fileCount)ファイル")
         return parts.joined(separator: " ")
+    }
+
+    /// v4.5.2: 日付ごとにまとめて送るときの件名
+    static func dailySubject(days: [String], fileCount: Int) -> String {
+        let d = days.sorted().map { DailyDXF.short($0) }.joined(separator: "・")
+        return "DXF \(d) 作成分 \(fileCount)ファイル"
+    }
+
+    /// v4.5.2: 日付ごとにまとめて送るときの本文
+    static func dailyBody(days: [String], files: [URL]) -> String {
+        var lines = ["作成日: " + days.sorted().map { DailyDXF.title($0) }.joined(separator: "、"), ""]
+        lines.append("添付したDXF(単位mm・原点は左下) \(files.count)ファイル:")
+        for f in files { lines.append("・" + f.lastPathComponent) }
+        lines.append("")
+        lines.append("SHEET MASTER " + AppInfo.version + " から送信")
+        return lines.joined(separator: "\n")
     }
 
     static func batchSubject(key: String, fileCount: Int, sheets: Int) -> String {

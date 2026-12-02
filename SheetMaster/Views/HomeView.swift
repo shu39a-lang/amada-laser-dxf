@@ -232,6 +232,24 @@ struct HomeView: View {
 
             // v4.0: これまでの図面(検索・未加工/加工済み・10件ずつ)。別の小さな画面部品にした
             DrawingListSections(searchText: $searchText, pendingLimit: $pendingLimit, doneLimit: $doneLimit)
+
+            // v4.5.2: ホーム画面の一番下に、メールで送る(日付ごとにまとめて)と送り先の設定
+            Section {
+                NavigationLink {
+                    DailyDXFMailView()
+                } label: {
+                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill").font(.headline)
+                }
+                NavigationLink {
+                    MailSettingsView()
+                } label: {
+                    Label("メール送信の設定(送り先・オン/オフ)", systemImage: "envelope.fill")
+                }
+            } header: {
+                Text("メールで送る")
+            } footer: {
+                Text("DXFは作った日ごとのフォルダにも入ります。1日〜2日分をためて、日付を選んで1通のメールでまとめて送れます。")
+            }
         }
         .onChange(of: searchText) { _, _ in
             pendingLimit = 10

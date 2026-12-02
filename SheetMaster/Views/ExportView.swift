@@ -20,6 +20,8 @@ struct ExportView: View {
     @State private var showMail = false
     @State private var mailNote: String?
     @State private var autoMailDone = false
+    /// v4.5.2: DXFができたら「今送る/今は送らない」を聞く
+    @State private var askMail = false
 
     var body: some View {
         List {
@@ -130,6 +132,18 @@ struct ExportView: View {
             make()
             openMailAutomatically()
         }
+        .confirmationDialog("このDXFをメールで送りますか?", isPresented: $askMail, titleVisibility: .visible) {
+            Button("今送る(メール画面を開く)") {
+                // 選ぶ画面が閉じてからメール画面を開く
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openMail() }
+            }
+            Button("今は送らない(今日のフォルダにためる)") { mailNote = DailyDXF.laterText }
+            Button("閉じる", role: .cancel) { mailNote = DailyDXF.laterText }
+        } message: {
+            Text("送り先: " + MailSettings.parse(mailRecipientsText).joined(separator: "、")
+                 + "\n今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName()
+                 + ")に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。")
+        }
         .sheet(isPresented: $showShare) { ShareSheet(items: files.map(\.url)) }
         .sheet(isPresented: $showMail) {
             MailComposer(
@@ -192,10 +206,11 @@ struct ExportView: View {
             Text("メール")
         } footer: {
             if recipients.isEmpty {
-                Text("送り先がまだ登録されていません。「メール送信の設定」で登録すると、DXFを作ったときにメール画面が自動で開きます。")
+                Text("送り先がまだ登録されていません。ホーム画面の一番下「メール送信の設定」で登録してください。")
             } else {
-                Text((mailOn ? "自動でメールを作る:オン" : "自動でメールを作る:オフ(ボタンを押したときだけ作ります)")
-                     + "\n送り先: " + recipients.joined(separator: "、"))
+                Text((mailOn ? "DXFを作ったら送るか聞く:オン" : "DXFを作ったら送るか聞く:オフ(ボタンを押したときだけ作ります)")
+                     + "\n送り先: " + recipients.joined(separator: "、")
+                     + "\nこのDXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName() + ")にも入っています。")
             }
         }
     }
@@ -214,13 +229,12 @@ struct ExportView: View {
         showMail = true
     }
 
-    /// v4.5.1: 設定がオンなら、DXFができたときに一度だけメール画面を開く
+    /// v4.5.2: 設定がオンなら、DXFができたときに一度だけ「今送る/今は送らない」を聞く
     private func openMailAutomatically() {
-        // ファイルの有無は、開く直前の openMail で確かめる
-        guard MailSettings.isActive, !autoMailDone else { return }
+        guard MailSettings.isActive, !autoMailDone, !files.isEmpty else { return }
         autoMailDone = true
-        // 画面の切り替えが終わってから開く
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { openMail() }
+        // 画面の切り替えが終わってから聞く
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { askMail = true }
     }
 
     private var companyBinding: Binding<String> {
@@ -821,5 +835,239 @@ struct BatchItemRow: View {
             }
             Spacer()
         }
+    }
+}
+
+
+// MARK: - v4.5.2 日付ごとのフォルダのDXFを、まとめてメールで送る
+//
+// DXFは作った日ごとのフォルダ(「ファイル」アプリ → SHEET MASTER → 日付ごとのDXF → 2026-12-02)にも入る。
+// 1日〜2日分をためておき、日付を選んで1通のメールにまとめて送る。
+
+enum DailyDXF {
+    /// 送信済みにした日付(改行区切り)
+    static let sentKey = "dxfDailySentDays"
+
+    static let laterText = "今は送りませんでした。DXFは今日のフォルダにたまっています。ホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。"
+
+    struct Day: Identifiable {
+        let name: String
+        let files: [URL]
+        var id: String { name }
+    }
+
+    /// 日付のフォルダの一覧(新しい日が上)
+    static func days() -> [Day] {
+        let fm = FileManager.default
+        guard let names = try? fm.contentsOfDirectory(atPath: Exporter.dailyRoot.path) else { return [] }
+        return names.sorted(by: >).compactMap { name -> Day? in
+            let dir = Exporter.dailyRoot.appendingPathComponent(name, isDirectory: true)
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { return nil }
+            let files = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.pathExtension.lowercased() == "dxf" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            return files.isEmpty ? nil : Day(name: name, files: files)
+        }
+    }
+
+    /// 2026-12-02 → 2026年12月2日(水)
+    static func title(_ name: String) -> String {
+        let p = DateFormatter()
+        p.locale = Locale(identifier: "en_US_POSIX")
+        p.dateFormat = "yyyy-MM-dd"
+        guard let d = p.date(from: name) else { return name }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "yyyy年M月d日(E)"
+        let text = f.string(from: d)
+        return name == Exporter.dayFolderName() ? text + " 今日" : text
+    }
+
+    /// 2026-12-02 → 12/2
+    static func short(_ name: String) -> String {
+        let parts = name.split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]) else { return name }
+        return "\(m)/\(d)"
+    }
+}
+
+struct DailyDXFMailView: View {
+    @AppStorage(MailSettings.recipientsKey) private var mailRecipientsText = ""
+    @AppStorage(DailyDXF.sentKey) private var sentText = ""
+    @State private var days: [DailyDXF.Day] = []
+    @State private var selected: Set<String> = []
+    @State private var didPreselect = false
+    @State private var showMail = false
+    @State private var showShare = false
+    @State private var note: String?
+    @State private var viewing: DXFFileRef?
+
+    private var recipients: [String] { MailSettings.parse(mailRecipientsText) }
+    private var sentDays: Set<String> { Set(MailSettings.parse(sentText)) }
+    private var chosenDays: [DailyDXF.Day] { days.filter { selected.contains($0.name) } }
+
+    /// 選んだ日のファイル(同じ名前が別の日にもあれば、新しい日の方を使う)
+    private var chosenFiles: [URL] {
+        var seen = Set<String>()
+        var out: [URL] = []
+        for d in chosenDays {
+            for u in d.files where !seen.contains(u.lastPathComponent) {
+                seen.insert(u.lastPathComponent)
+                out.append(u)
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        let files = chosenFiles
+        List {
+            Section {
+                if recipients.isEmpty {
+                    Text("送り先がまだ登録されていません。下の「メール送信の設定」で登録してください。")
+                        .font(.subheadline.bold()).foregroundStyle(.orange)
+                } else {
+                    Label(recipients.joined(separator: "、"), systemImage: "person.2.fill")
+                        .font(.subheadline)
+                }
+                NavigationLink {
+                    MailSettingsView()
+                } label: {
+                    Label("メール送信の設定(送り先・オン/オフ)", systemImage: "gearshape.fill").font(.subheadline.bold())
+                }
+            } header: {
+                Text("送り先")
+            }
+
+            Section {
+                if days.isEmpty {
+                    Text("まだ日付のフォルダがありません。図面の「③ DXFファイル」を開くと、その日のフォルダにDXFが入ります。")
+                        .font(.footnote)
+                }
+                ForEach(days) { d in
+                    Button {
+                        if selected.contains(d.name) { selected.remove(d.name) } else { selected.insert(d.name) }
+                        note = nil
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: selected.contains(d.name) ? "checkmark.circle.fill" : "circle")
+                                .font(.title2)
+                                .foregroundStyle(selected.contains(d.name) ? Color.green : Color.secondary)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(DailyDXF.title(d.name)).font(.headline)
+                                Text("\(d.files.count)ファイル" + (sentDays.contains(d.name) ? " ・ 送信済み" : " ・ まだ送っていません"))
+                                    .font(.caption)
+                                    .foregroundStyle(sentDays.contains(d.name) ? Color.green : Color.secondary)
+                            }
+                            Spacer()
+                        }
+                    }
+                }
+            } header: {
+                Text("送る日を選ぶ(いくつでも)")
+            } footer: {
+                Text("「ファイル」アプリ → このiPhone内 → SHEET MASTER → 日付ごとのDXF に、作った日ごとのフォルダがあります(会社・素材・板厚のフォルダにも、今までどおり入っています)。")
+            }
+
+            Section {
+                Button {
+                    openMail()
+                } label: {
+                    HStack {
+                        Spacer()
+                        Label("選んだ日のDXFをメールで送る(\(files.count)ファイル)", systemImage: "envelope.fill")
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                        Spacer()
+                    }
+                    .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+                .disabled(files.isEmpty || recipients.isEmpty)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                if let note {
+                    Text(note).font(.footnote.bold())
+                        .foregroundStyle(note.contains("送れません") || note.contains("開けません") ? Color.orange : Color.green)
+                }
+                Button {
+                    showShare = true
+                } label: {
+                    Label("メール以外で送る・保存する(Gmail・OneDriveなど)", systemImage: "square.and.arrow.up")
+                        .font(.subheadline)
+                }
+                .disabled(files.isEmpty)
+            } footer: {
+                Text("登録した送り先あての、DXFがすべて添付されたメール画面が開きます。「送信」を押すと送られ、その日は「送信済み」になります。")
+            }
+
+            if !files.isEmpty {
+                Section("送るファイル(タップで中身を見る)") {
+                    ForEach(files, id: \.path) { u in
+                        Button {
+                            viewing = DXFFileRef(url: u)
+                        } label: {
+                            Text(u.lastPathComponent).font(.footnote.monospaced()).lineLimit(2)
+                        }
+                    }
+                }
+            }
+        }
+        .smScreen()
+        .navigationTitle("日付ごとにまとめて送る")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: reload)
+        .refreshable { reload() }
+        .sheet(item: $viewing) { r in DXFFileView(url: r.url) }
+        .sheet(isPresented: $showShare) { ShareSheet(items: chosenFiles) }
+        .sheet(isPresented: $showMail) {
+            MailComposer(
+                recipients: recipients,
+                subject: DXFMail.dailySubject(days: chosenDays.map(\.name), fileCount: chosenFiles.count),
+                body: DXFMail.dailyBody(days: chosenDays.map(\.name), files: chosenFiles),
+                attachments: chosenFiles
+            ) { result in
+                showMail = false
+                note = MailSettings.resultText(result)
+                if result == .sent { markSent(chosenDays.map(\.name)) }
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    private func reload() {
+        days = DailyDXF.days()
+        let names = Set(days.map(\.name))
+        selected = selected.intersection(names)
+        // 初めて開いたときは、まだ送っていない日(なければ今日)を選んでおく
+        if !didPreselect {
+            didPreselect = true
+            let unsent = days.filter { !sentDays.contains($0.name) }.map(\.name)
+            if !unsent.isEmpty {
+                selected = Set(unsent)
+            } else if names.contains(Exporter.dayFolderName()) {
+                selected = [Exporter.dayFolderName()]
+            }
+        }
+    }
+
+    private func openMail() {
+        guard !chosenFiles.isEmpty else { return }
+        guard !recipients.isEmpty else {
+            note = "送り先が登録されていません。「メール送信の設定」で登録してください"
+            return
+        }
+        guard MailSettings.canSendMail else {
+            note = MailSettings.notReadyText
+            return
+        }
+        showMail = true
+    }
+
+    private func markSent(_ names: [String]) {
+        let all = Set(MailSettings.parse(sentText)).union(names)
+        sentText = all.sorted().joined(separator: "\n")
     }
 }

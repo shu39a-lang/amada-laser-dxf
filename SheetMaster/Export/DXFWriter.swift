@@ -152,6 +152,39 @@ enum Exporter {
         }
     }
 
+    // MARK: v4.5.2 日付ごとのフォルダ(「ファイル」アプリ → SHEET MASTER → 日付ごとのDXF → 2026-12-02)
+
+    /// 作った日ごとのフォルダの親(会社・素材・板厚のフォルダとは別に、同じDXFをもう1つ入れる)
+    static var dailyRoot: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("日付ごとのDXF", isDirectory: true)
+    }
+
+    /// その日のフォルダ名(例: 2026-12-02)
+    static func dayFolderName(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
+    }
+
+    /// 今日のフォルダにコピーする(同じ名前は上書き)。保存した場所を返す
+    @discardableResult
+    static func saveToDailyFolder(_ src: URL) -> String? {
+        let fm = FileManager.default
+        let day = dayFolderName()
+        let dir = dailyRoot.appendingPathComponent(day, isDirectory: true)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let dst = dir.appendingPathComponent(src.lastPathComponent)
+            if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+            try fm.copyItem(at: src, to: dst)
+            return "日付ごとのDXF/\(day)"
+        } catch {
+            return nil
+        }
+    }
+
     /// DXFファイルを一時フォルダに書き出す。失敗した部品は理由を返す
     static func export(items: [Item], settings: AppSettings) -> (urls: [URL], skipped: [String]) {
         let r = exportFiles(items: items, settings: settings)
@@ -186,6 +219,8 @@ enum Exporter {
                     let title = "\(it.part.partKey) \(it.part.name)" + (mir ? "(勝手違い)" : "")
                     var ef = ExportedFile(url: url, title: title, quantity: it.part.quantity, built: built)
                     ef.savedFolder = saveToFiles(url, drawing: it.drawing, part: it.part)
+                    // v4.5.2: 元のフォルダに加えて、今日の日付のフォルダにも入れる
+                    saveToDailyFolder(url)
                     files.append(ef)
                 }
             }
