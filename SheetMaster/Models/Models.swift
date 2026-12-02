@@ -307,6 +307,10 @@ struct Part: Codable, Hashable, Identifiable {
         return confirmedQuantity == quantity
     }
 
+    /// v5.0.2: 図面と見比べて「確認しました」を押すまで、DXFを作れない部品
+    ///  (パソコンで作って取り込んだDXFは確認不要。確認のあとで形・板厚・数量を変えると、また確認が必要)
+    var needsCheck: Bool { importedDXF == nil && !isConfirmed }
+
     /// v4.0: 抜く枚数(勝手違いがあれば2倍)
     var sheetCount: Int { quantity * (mirrorPair ? 2 : 1) }
 
@@ -413,7 +417,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.1"
+    static let version = "5.0.2"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

@@ -662,13 +662,14 @@ struct BatchExportView: View {
     var body: some View {
         let targets = store.drawings.filter { $0.reviewPending != true && (includeProcessed || $0.processed != true) }
         let groups = Exporter.groups(targets)
-            .map { g in Exporter.ExportGroup(key: g.key, items: g.items.filter { $0.part.include }) }
+            // v5.0.2: 確認していない部品は出さない(加工済みの図面は前に作ったものなので出す)
+            .map { g in Exporter.ExportGroup(key: g.key, items: g.items.filter { $0.part.include && (!$0.part.needsCheck || $0.drawing.processed == true) }) }
             .filter { !$0.items.isEmpty }
         List {
             Section {
                 Toggle("加工済みの図面も含める", isOn: $includeProcessed)
             } footer: {
-                Text("同じ材質・板厚の部品を、図面をまたいでまとめます。押すと、その材質・板厚の部品の一覧とDXFの作成に進みます。")
+                Text("同じ材質・板厚の部品を、図面をまたいでまとめます。押すと、その材質・板厚の部品の一覧とDXFの作成に進みます。図面と見比べて「確認しました」を押した部品だけが入ります。")
             }
             if groups.isEmpty {
                 Text("まとめられる部品がありません(展開まで済んだ図面の、レーザーの部品が対象です)。").font(.footnote)
@@ -719,7 +720,8 @@ struct BatchGroupView: View {
 
     private var items: [Exporter.Item] {
         let targets = store.drawings.filter { $0.reviewPending != true && (includeProcessed || $0.processed != true) }
-        return Exporter.groups(targets).first(where: { $0.key == key })?.items.filter { $0.part.include } ?? []
+        return Exporter.groups(targets).first(where: { $0.key == key })?.items
+            .filter { $0.part.include && (!$0.part.needsCheck || $0.drawing.processed == true) } ?? []
     }
 
     var body: some View {

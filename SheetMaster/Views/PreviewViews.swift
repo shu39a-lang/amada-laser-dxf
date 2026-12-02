@@ -187,6 +187,9 @@ struct CompareSheet: View {
     let loadImages: () -> [UIImage]
     var savedAlign: [Double]? = nil
     var onSaveAlign: (([Double]?) -> Void)? = nil
+    /// v5.0.2: 確認済みか と「確認しました」を押したときの処理(nil なら確認のボタンを出さない)
+    var confirmed: Bool = false
+    var onConfirm: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -194,6 +197,30 @@ struct CompareSheet: View {
             CompareView(title: title, built: built, loadImages: loadImages,
                         savedAlign: savedAlign, onSaveAlign: onSaveAlign)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+                .safeAreaInset(edge: .bottom) {
+                    if let onConfirm {
+                        VStack(spacing: 6) {
+                            Button {
+                                onConfirm()
+                                dismiss()
+                            } label: {
+                                Label(confirmed ? "確認済み(もう一度押しても同じです)" : "図面と合っている ― 確認しました",
+                                      systemImage: "checkmark.seal.fill")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            Text("違う所があれば「閉じる」で戻り、「数値を直す」で直してから、もう一度見比べてください。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial)
+                    }
+                }
         }
     }
 }

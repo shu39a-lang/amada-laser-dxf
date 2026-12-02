@@ -137,21 +137,34 @@ struct ResultView: View {
             .navigationTitle("読み取り結果")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    showExport = true
-                } label: {
-                    HStack {
-                        Spacer()
-                        Text("3").font(.headline).frame(width: 26, height: 26).background(Circle().fill(Color.black.opacity(0.2)))
-                        Text("DXFファイルを作る").font(.title3.bold())
-                        Spacer()
+                // v5.0.2: 全部の部品を図面と見比べて「確認しました」を押すまで、DXFを作れない
+                //  (加工済みの図面は、前に作ったものなので確認なしで作れる)
+                let waiting = d.processed == true ? [] : laser.filter { $0.needsCheck }
+                VStack(spacing: 4) {
+                    if !waiting.isEmpty {
+                        Text(waitingText(waiting, in: laser))
+                            .font(.footnote.bold())
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.vertical, 10)
+                    Button {
+                        showExport = true
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Text("3").font(.headline).frame(width: 26, height: 26).background(Circle().fill(Color.black.opacity(0.2)))
+                            Text(waiting.isEmpty ? "DXFファイルを作る" : "DXFファイルを作る(確認待ち)").font(.title3.bold())
+                            Spacer()
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Theme.red)
+                    .disabled(laser.isEmpty || !waiting.isEmpty)
                 }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Theme.red)
-                .disabled(laser.isEmpty)
                 .padding(.horizontal)
+                .padding(.top, 6)
                 .padding(.bottom, 6)
                 .background(.ultraThinMaterial)
             }
@@ -191,7 +204,9 @@ struct ResultView: View {
                     CompareSheet(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                  savedAlign: p.manualAlign,
-                                 onSaveAlign: { saveAlign(p.id, $0) })
+                                 onSaveAlign: { saveAlign(p.id, $0) },
+                                 confirmed: p.isConfirmed,
+                                 onConfirm: { confirmPart(p.id) })
                 }
             }
             .navigationDestination(isPresented: $showExport) {
@@ -321,15 +336,22 @@ struct PartCard: View {
                     Button(action: onZoom) { Label("拡大", systemImage: "arrow.up.left.and.arrow.down.right") }
                         .font(.caption)
                 }
-                // v2.9: データのすぐ下に「図面と見比べる」
+                // v2.9: データのすぐ下に「図面と見比べる」(v5.0.2: ここで確認する)
                 Button(action: onCompare) {
-                    Label("図面と見比べる", systemImage: "rectangle.split.2x1")
+                    Label(part.needsCheck ? "図面と見比べて確認する" : "図面と見比べる", systemImage: "rectangle.split.2x1")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Theme.red)
+                if part.importedDXF == nil {
+                    Label(part.isConfirmed ? "確認済み" : "未確認(見比べて「確認しました」を押すと、DXFを作れます)",
+                          systemImage: part.isConfirmed ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+                        .font(.footnote.bold())
+                        .foregroundStyle(part.isConfirmed ? Color.green : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("形を読み取れませんでした").font(.headline).foregroundStyle(.red)
@@ -1011,6 +1033,25 @@ struct ConfirmPartButton: View {
 }
 
 extension ResultView {
+    /// v5.0.2: 見比べ画面の「確認しました」(そのときの形・板厚・数量を覚える。あとで変えるとまた確認が必要)
+    func confirmPart(_ id: UUID) {
+        guard let a = store.drawings.firstIndex(where: { $0.id == drawingID }),
+              let b = store.drawings[a].parts.firstIndex(where: { $0.id == id }) else { return }
+        var p = store.drawings[a].parts[b]
+        p.confirmed = true
+        p.confirmedFlat = p.flat
+        p.confirmedThickness = p.thickness
+        p.confirmedQuantity = p.quantity
+        store.drawings[a].parts[b] = p
+        store.save()
+    }
+
+    /// v5.0.2: DXFのボタンの上の「あと何個」
+    func waitingText(_ waiting: [Part], in laser: [Part]) -> String {
+        let numbers = waiting.compactMap { w in laser.firstIndex(where: { $0.id == w.id }).map { "部品\($0 + 1)" } }
+        return "DXFを作る前に、\(numbers.joined(separator: "・"))を「図面と見比べる」で確かめて「確認しました」を押してください"
+    }
+
     /// v4.0: 確認済みの印を付ける/外す
     func toggleConfirm(_ id: UUID) {
         guard let a = store.drawings.firstIndex(where: { $0.id == drawingID }),
