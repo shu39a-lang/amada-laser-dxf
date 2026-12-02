@@ -1,7 +1,9 @@
 name: SHEET MASTER compile check
 
-# 手動で動かす(TestFlight には上げない)。Xcode でビルドできるかだけを確かめる
+# wip/ で始まるブランチに上げたときに動く(TestFlight には上げない)。Xcode でビルドできるかだけを確かめる
 on:
+  push:
+    branches: ['wip/**']
   workflow_dispatch:
 
 permissions:
