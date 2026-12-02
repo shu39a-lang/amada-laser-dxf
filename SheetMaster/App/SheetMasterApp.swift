@@ -1,8 +1,14 @@
 import SwiftUI
+import UIKit
 
 @main
 struct SheetMasterApp: App {
     @State private var store = AppStore()
+
+    init() {
+        // v5.0.1: 上の帯の文字を金色・セリフ体に
+        Theme.applyAppearance()
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -25,30 +31,74 @@ struct ContentView: View {
     }
 }
 
-/// v3.9: アプリの色。アマダ LASMAC の機械の写真から取った色。ここを変えると全画面の色が変わる
+/// v5.0.1: アプリの色(ボルドー × ゴールド)。ここを変えると全画面の色が変わる
 enum Theme {
-    /// アマダの赤(機械の本体)。大きいボタンの文字・番号の丸の文字など
-    static let red = Color(red: 0xCC / 255.0, green: 0x32 / 255.0, blue: 0x31 / 255.0)
-    /// 画面の背景(本体の赤を少し暗くした色。白い文字が読みやすい)
-    static let background = Color(red: 0x8E / 255.0, green: 0x22 / 255.0, blue: 0x20 / 255.0)
-    /// 機械の上カバーのグレー
+    private static func rgb(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    }
+    /// 金色のボタンの上の文字・番号の丸の文字など(深いボルドー)
+    static let red = rgb(0x3A0A0F)
+    /// 画面の背景の中心の色(深いボルドー)
+    static let background = rgb(0x4A0B12)
+    /// 背景の上の明るい所・暗い所
+    static let backgroundTop = rgb(0x7A1A22)
+    static let backgroundBottom = rgb(0x220407)
+    /// 上の帯(ナビゲーションバー)
+    static let bar = rgb(0x3A080E)
+    /// 金色(明るい・標準・深い)と、淡い金色の文字
+    static let goldLight = rgb(0xFFF1CF)
+    static let gold = rgb(0xE3C27C)
+    static let goldDeep = rgb(0xB8893F)
+    static let goldText = rgb(0xEAD7AE)
+    /// 機械の上カバーのグレー(以前からの色)
     static let gray = Color(red: 0x66 / 255.0, green: 0x63 / 255.0, blue: 0x5E / 255.0)
-    /// 暗いカードの上で読める明るい赤(「部品1」などの見出し)
-    static let redText = Color(red: 1.0, green: 0x5A / 255.0, blue: 0x55 / 255.0)
-    /// 大きいボタン・リンク(機械のロゴの白)
-    static let accent = Color.white
-}
+    /// 暗いカードの上の見出し(「部品1」など)
+    static let redText = rgb(0xF0D49A)
+    /// リンクや小さいボタン(金色)
+    static let accent = gold
+    /// 大きなボタン(撮る・写真を選ぶ)の地の色
+    static let tileTop = rgb(0x8C1D27)
+    static let tileBottom = rgb(0x55101A)
 
-extension View {
-    /// v3.9: 一覧・入力画面の背景をアマダの赤にする
-    func smScreen() -> some View {
-        self
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .toolbarBackground(Theme.background, for: .navigationBar)
+    /// 画面全体の背景(上が少し明るい、深いボルドー)
+    static var backdrop: RadialGradient {
+        RadialGradient(colors: [backgroundTop, background, backgroundBottom],
+                       center: UnitPoint(x: 0.5, y: 0), startRadius: 20, endRadius: 900)
+    }
+    /// 金色の文字・線のグラデーション
+    static var goldGradient: LinearGradient {
+        LinearGradient(colors: [goldLight, gold, goldDeep], startPoint: .top, endPoint: .bottom)
+    }
+
+    /// 上の帯の文字を金色・上品な書体(セリフ体)にする(アプリの起動時に1回)
+    static func applyAppearance() {
+        func serif(_ size: CGFloat, _ weight: UIFont.Weight) -> UIFont {
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            guard let d = base.fontDescriptor.withDesign(.serif) else { return base }
+            return UIFont(descriptor: d, size: size)
+        }
+        let gold = UIColor(red: 0xEA / 255.0, green: 0xD7 / 255.0, blue: 0xAE / 255.0, alpha: 1)
+        let a = UINavigationBarAppearance()
+        a.configureWithOpaqueBackground()
+        a.backgroundColor = UIColor(red: 0x3A / 255.0, green: 0x08 / 255.0, blue: 0x0E / 255.0, alpha: 1)
+        a.shadowColor = UIColor(red: 0xE3 / 255.0, green: 0xC2 / 255.0, blue: 0x7C / 255.0, alpha: 0.25)
+        a.titleTextAttributes = [.foregroundColor: gold, .font: serif(18, .bold), .kern: 1.5]
+        a.largeTitleTextAttributes = [.foregroundColor: gold, .font: serif(32, .heavy), .kern: 2]
+        UINavigationBar.appearance().standardAppearance = a
+        UINavigationBar.appearance().scrollEdgeAppearance = a
+        UINavigationBar.appearance().compactAppearance = a
     }
 }
 
+extension View {
+    /// v3.9: 一覧・入力画面の背景(v5.0.1: 深いボルドーのグラデーション)
+    func smScreen() -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .background(Theme.backdrop.ignoresSafeArea())
+            .toolbarBackground(Theme.bar, for: .navigationBar)
+    }
+}
 
 /// v4.0: オンのとき緑になるスイッチ。
 ///  アプリ全体の色(tint)を白にしているため、普通のスイッチはオンにしても白いままで分かりにくかった

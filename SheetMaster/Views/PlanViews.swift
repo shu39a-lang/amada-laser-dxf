@@ -120,7 +120,7 @@ struct PlanView: View {
     }
 }
 
-/// ホーム画面の上に出す、プランの状態の1行
+/// ホーム画面の上に出す、プランの状態(v5.0.1: 金の縁のカプセル)
 struct PlanBanner: View {
     @Binding var showPlan: Bool
     private var plan: PlanStore { PlanStore.shared }
@@ -128,15 +128,17 @@ struct PlanBanner: View {
     var body: some View {
         if !plan.isSubscribed {
             Button { showPlan = true } label: {
-                HStack {
+                HStack(spacing: 8) {
                     Image(systemName: plan.canCreateDrawing ? "gift.fill" : "exclamationmark.circle.fill")
-                    Text(plan.statusText).font(.subheadline.bold()).multilineTextAlignment(.leading)
-                    Spacer()
-                    Text("プラン").font(.caption.bold())
-                    Image(systemName: "chevron.right").font(.caption)
+                    Text(plan.statusText).font(.footnote.bold()).multilineTextAlignment(.leading)
+                    Image(systemName: "chevron.right").font(.caption2.bold())
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.goldText)
+                .padding(.horizontal, 14).padding(.vertical, 9)
+                .background(Capsule().fill(Theme.gold.opacity(0.12)))
+                .overlay(Capsule().stroke(Theme.gold.opacity(0.4), lineWidth: 1))
             }
+            .buttonStyle(.plain)
         }
     }
 }

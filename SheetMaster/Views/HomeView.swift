@@ -44,38 +44,36 @@ struct HomeView: View {
 
     var body: some View {
         List {
-            // v3.9: アプリ名の下のサブタイトル
+            // v5.0.1: アプリ名(金色のセリフ体)とサブタイトル。版の表示は設定の画面へ移した
             Section {
-                Text("図面を、確かなデータに")
-                    .font(.headline)
-                    .foregroundStyle(.white.opacity(0.9))
+                HomeBrandHeader()
                     .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
-                // v4.0: 入っている版(ビルド番号)。新しい版が入ったかを見分ける
-                Text("版 " + AppInfo.label)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.7))
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0))
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
                 // v5.0.0: 無料体験の残り・プランへの入口
                 PlanBanner(showPlan: $showPlan)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
             }
             Section {
                 StepHeader(number: 1, title: "図面を入れる")
-                HStack(spacing: 12) {
+                // v5.0.1: 大きな2つのボタン(アイコンの下に文字。ボルドーに金の縁)
+                HStack(spacing: 14) {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: {
-                            Label("撮る", systemImage: "camera").frame(maxWidth: .infinity)
+                            GoldTile(title: "撮 る", systemImage: "camera")
                         }
-                        .buttonStyle(.bordered).controlSize(.large)
+                        .buttonStyle(.plain)
                         .disabled(images.count >= 4 || running)
                     }
                     PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
-                        Label("写真を選ぶ", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+                        GoldTile(title: "写真を選ぶ", systemImage: "photo")
                     }
-                    .buttonStyle(.bordered).controlSize(.large)
+                    .buttonStyle(.plain)
                     .disabled(running)
                 }
+                .padding(.vertical, 4)
                 if !images.isEmpty {
                     ScrollView(.horizontal) {
                         HStack {
@@ -262,9 +260,12 @@ struct HomeView: View {
             doneLimit = 10
         }
         .smScreen() // v3.9: アマダの赤の背景
+        // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
         .navigationTitle("SHEET MASTER")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // v3.9: 右上に「使い方」(使う段取り・注意点・送るときの注意)
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showHelp = true } label: {
                     HStack(spacing: 3) {
@@ -551,10 +552,11 @@ struct StepHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             // v3.9: 白い丸に赤い数字(アマダのロゴの色)
+            // v5.0.1: 金色の丸にボルドーの数字
             Text("\(number)")
-                .font(.headline).foregroundStyle(Theme.red)
+                .font(.system(.headline, design: .serif).weight(.heavy)).foregroundStyle(Theme.red)
                 .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white))
+                .background(Circle().fill(Theme.goldGradient))
             Text(title).font(.title3.bold()).foregroundStyle(.white)
         }
     }
@@ -936,5 +938,81 @@ struct PasteImportSheet: View {
         } catch {
             errorText = error.localizedDescription
         }
+    }
+}
+
+
+// MARK: - v5.0.1 トップ画面の名前と大きなボタン(ボルドー × ゴールド)
+
+/// 「SHEET MASTER」(金色のセリフ体・2段)と、サブタイトル
+struct HomeBrandHeader: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: -6) {
+                Text("SHEET")
+                Text("MASTER")
+            }
+            .font(.system(size: 46, weight: .black, design: .serif))
+            .tracking(6)
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
+            .foregroundStyle(Theme.goldGradient)
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+            .accessibilityElement(children: .combine)
+            Rectangle()
+                .fill(LinearGradient(colors: [Theme.gold, Theme.gold.opacity(0)], startPoint: .leading, endPoint: .trailing))
+                .frame(width: 64, height: 2)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+            Text("図面を、確かなデータに")
+                .font(.system(size: 15, weight: .medium))
+                .tracking(4)
+                .foregroundStyle(Theme.goldText)
+            Text("DRAWING TO PRECISION DXF")
+                .font(.system(size: 10, weight: .medium))
+                .tracking(4)
+                .foregroundStyle(Theme.goldText.opacity(0.6))
+                .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 8)
+    }
+}
+
+/// 大きな四角いボタンの中身(アイコンの下に文字。ボルドーに金の縁)
+struct GoldTile: View {
+    let title: String
+    let systemImage: String
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 34, weight: .regular))
+            Text(title)
+                .font(.system(size: 18, weight: .heavy))
+                .tracking(1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(Theme.goldLight)
+        .frame(maxWidth: .infinity, minHeight: 128)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [Theme.tileTop, Theme.tileBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Theme.gold, lineWidth: 1.5)
+        )
+        .overlay(
+            // 上の縁に細い光(立体感)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(LinearGradient(colors: [Theme.goldLight.opacity(0.35), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
+                .padding(1.5)
+        )
+        .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
+        .opacity(enabled ? 1 : 0.45)
+        .contentShape(RoundedRectangle(cornerRadius: 22))
     }
 }
