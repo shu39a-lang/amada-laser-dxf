@@ -945,7 +945,6 @@ struct TemplateBar: View {
     let set: TemplateSet
     @Binding var text: String
     @State private var filling: InstructionTemplate?
-    @State private var showExamples = false
     @State private var showSamples = false
     @State private var saved: [String] = SavedPhrases.load()
 
@@ -994,11 +993,8 @@ struct TemplateBar: View {
                     }
                 }
             }
+            // v5.0.5: 「見本を見る」は「見本から選ぶ」で足りるので外した
             HStack {
-                Button { showExamples = true } label: {
-                    Label("見本を見る", systemImage: "text.book.closed")
-                }
-                .buttonStyle(.borderless)
                 Spacer()
                 Button {
                     SavedPhrases.add(text)
@@ -1013,9 +1009,6 @@ struct TemplateBar: View {
         }
         .sheet(item: $filling) { t in
             TemplateFillSheet(template: t) { filled in append(filled) }
-        }
-        .sheet(isPresented: $showExamples) {
-            NavigationStack { InstructionExamplesView(set: set) }
         }
         .sheet(isPresented: $showSamples) {
             SamplePickerSheet(groups: set.samples ?? []) { lines in
