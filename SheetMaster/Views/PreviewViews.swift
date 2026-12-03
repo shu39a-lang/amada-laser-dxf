@@ -212,7 +212,7 @@ struct CompareSheet: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .tint(.green)
-                            Text("違う所があれば「閉じる」で戻り、「数値を直す」で直してから、もう一度見比べてください。")
+                            Text("違う所があれば「閉じる」で戻り、「確認・変更」で直してから、もう一度見比べてください。")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

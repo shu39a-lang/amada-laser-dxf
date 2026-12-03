@@ -299,6 +299,9 @@ struct Part: Codable, Hashable, Identifiable {
     ///  これがある部品はAIで読まず、このDXFをそのまま表示・送信する
     var importedDXF: String? = nil
     var importedName: String? = nil
+    /// v5.0.3: 「確認・変更」の画面で1行ずつ確認した印(行の名前 → 確認したときの値の指紋)。
+    ///  値を変えると指紋が合わなくなり、その行は自動で未確認に戻る
+    var rowChecks: [String: String]? = nil
 
     var isConfirmed: Bool {
         guard confirmed == true else { return false }
@@ -324,7 +327,7 @@ struct Part: Codable, Hashable, Identifiable {
         case partKey, name, material, thickness, thicknessSource, thicknessEvidence, process,
              quantity, mirrorPair, bendsCount, viewsDescription, confidence, flat, readError, userHint, include, addedBy, manualAlign, shapeKind,
              confirmed, confirmedFlat, confirmedThickness, confirmedQuantity,
-             importedDXF, importedName
+             importedDXF, importedName, rowChecks
     }
 }
 
@@ -417,7 +420,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.2"
+    static let version = "5.0.3"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

@@ -115,7 +115,7 @@ struct ExportView: View {
             if !skipped.isEmpty {
                 Section("作れなかった部品") {
                     ForEach(skipped, id: \.self) { Text($0).font(.footnote).foregroundStyle(.red) }
-                    Text("前の画面で「数値を直す」(板厚の入力など)か「指示して読み直す」をしてから、もう一度作ってください。")
+                    Text("前の画面で「確認・変更」(板厚の入力など)か「指示して読み直す」をしてから、もう一度作ってください。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -669,7 +669,7 @@ struct BatchExportView: View {
             Section {
                 Toggle("加工済みの図面も含める", isOn: $includeProcessed)
             } footer: {
-                Text("同じ材質・板厚の部品を、図面をまたいでまとめます。押すと、その材質・板厚の部品の一覧とDXFの作成に進みます。図面と見比べて「確認しました」を押した部品だけが入ります。")
+                Text("同じ材質・板厚の部品を、図面をまたいでまとめます。押すと、その材質・板厚の部品の一覧とDXFの作成に進みます。「確認・変更」で「すべて確認しました」を押した部品だけが入ります。")
             }
             if groups.isEmpty {
                 Text("まとめられる部品がありません(展開まで済んだ図面の、レーザーの部品が対象です)。").font(.footnote)

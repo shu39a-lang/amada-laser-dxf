@@ -204,9 +204,7 @@ struct ResultView: View {
                     CompareSheet(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                  savedAlign: p.manualAlign,
-                                 onSaveAlign: { saveAlign(p.id, $0) },
-                                 confirmed: p.isConfirmed,
-                                 onConfirm: { confirmPart(p.id) })
+                                 onSaveAlign: { saveAlign(p.id, $0) })
                 }
             }
             .navigationDestination(isPresented: $showExport) {
@@ -338,7 +336,7 @@ struct PartCard: View {
                 }
                 // v2.9: データのすぐ下に「図面と見比べる」(v5.0.2: ここで確認する)
                 Button(action: onCompare) {
-                    Label(part.needsCheck ? "図面と見比べて確認する" : "図面と見比べる", systemImage: "rectangle.split.2x1")
+                    Label("図面と見比べる", systemImage: "rectangle.split.2x1")
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
@@ -346,7 +344,7 @@ struct PartCard: View {
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Theme.red)
                 if part.importedDXF == nil {
-                    Label(part.isConfirmed ? "確認済み" : "未確認(見比べて「確認しました」を押すと、DXFを作れます)",
+                    Label(part.isConfirmed ? "確認済み" : "未確認(「確認・変更」で1行ずつ確かめ、最後に「すべて確認しました」を押すと、DXFを作れます)",
                           systemImage: part.isConfirmed ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
                         .font(.footnote.bold())
                         .foregroundStyle(part.isConfirmed ? Color.green : Color.orange)
@@ -371,7 +369,7 @@ struct PartCard: View {
                     if part.material.isEmpty {
                         HStack(spacing: 6) {
                             AttentionTag(level: .required)
-                            Text("未入力 →「数値を直す」で入力").foregroundStyle(Color.white)
+                            Text("未入力 →「確認・変更」で入力").foregroundStyle(Color.white)
                         }
                         .attention(.required)
                     } else {
@@ -393,7 +391,7 @@ struct PartCard: View {
                     } else {
                         HStack(spacing: 6) {
                             AttentionTag(level: .required)
-                            Text("未入力 →「数値を直す」で入力").foregroundStyle(Color.white)
+                            Text("未入力 →「確認・変更」で入力").foregroundStyle(Color.white)
                         }
                         .attention(.required)
                     }
@@ -418,7 +416,7 @@ struct PartCard: View {
             // v3.0: 推定した所(図のオレンジの丸・穴)
             if !built.checkMarks.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("要確認(図のオレンジの所は推定です。違っていれば「数値を直す」で直してください)")
+                    Text("要確認(図のオレンジの所は推定です。違っていれば「確認・変更」で直してください)")
                         .font(.caption.bold()).foregroundStyle(.orange)
                     ForEach(built.checkMarks.map(\.note).uniqued(), id: \.self) { Text("・" + $0).font(.caption) }
                 }
@@ -451,19 +449,25 @@ struct PartCard: View {
                 .attention(.check)
             }
 
-            HStack(spacing: 10) {
-                Button(action: onEdit) {
-                    Label("数値を直す", systemImage: "pencil").frame(maxWidth: .infinity)
-                }
-                // v4.0: 取り込んだDXFはAIで読まないので、読み直しは出さない
-                if part.importedDXF == nil {
-                    Button(action: onReread) {
-                        Label("指示して読み直す", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
-                    }
-                }
+            // v5.0.3: 要のボタン「確認・変更」(オレンジで大きく)。確認済みなら緑
+            Button(action: onEdit) {
+                Label(part.isConfirmed || part.importedDXF != nil ? "確認・変更(確認済み)" : "確認・変更",
+                      systemImage: part.isConfirmed ? "checkmark.seal.fill" : "checklist")
+                    .font(.title3.bold())
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
             }
-            .buttonStyle(.bordered)
-            .controlSize(.large)
+            .buttonStyle(.borderedProminent)
+            .tint(part.isConfirmed || part.importedDXF != nil ? Color.green : Color.orange)
+            .foregroundStyle(Color.black)
+            // v4.0: 取り込んだDXFはAIで読まないので、読み直しは出さない
+            if part.importedDXF == nil {
+                Button(action: onReread) {
+                    Label("指示して読み直す", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+            }
         }
         .padding()
         .background(RoundedRectangle(cornerRadius: 14).fill(Color(white: 0.11)))
@@ -1049,7 +1053,7 @@ extension ResultView {
     /// v5.0.2: DXFのボタンの上の「あと何個」
     func waitingText(_ waiting: [Part], in laser: [Part]) -> String {
         let numbers = waiting.compactMap { w in laser.firstIndex(where: { $0.id == w.id }).map { "部品\($0 + 1)" } }
-        return "DXFを作る前に、\(numbers.joined(separator: "・"))を「図面と見比べる」で確かめて「確認しました」を押してください"
+        return "DXFを作る前に、\(numbers.joined(separator: "・"))の「確認・変更」を開き、1行ずつ確かめて「すべて確認しました」を押してください"
     }
 
     /// v4.0: 確認済みの印を付ける/外す

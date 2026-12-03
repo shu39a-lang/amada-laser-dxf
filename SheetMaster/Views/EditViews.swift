@@ -1,4 +1,5 @@
 import SwiftUI
+import CryptoKit
 
 /// 数値を直す(変更はプレビューにすぐ反映)
 struct PartEditSheet: View {
@@ -20,6 +21,13 @@ struct PartEditSheet: View {
                     get: { binding.wrappedValue.flat ?? FlatPattern() },
                     set: { binding.wrappedValue.flat = $0 }
                 )
+                // v5.0.3: 1行ずつの確認の印
+                let checks = Binding<[String: String]>(
+                    get: { binding.wrappedValue.rowChecks ?? [:] },
+                    set: { binding.wrappedValue.rowChecks = $0 }
+                )
+                let required = CheckRows.required(for: part)
+                let remaining = required.filter { checks.wrappedValue[$0.key] != $0.value }.count
                 Form {
                     Section {
                         if !built.outline.isEmpty {
@@ -44,6 +52,11 @@ struct PartEditSheet: View {
                         }
                         Stepper("数量 \(part.quantity)枚", value: binding.quantity, in: 1...999)
                         Toggle("勝手違い(左右反転)も作る", isOn: binding.mirrorPair)
+                        // v5.0.3: 板全体(名前・材質・板厚・数量・勝手違い)の確認。右下のオレンジのボタン
+                        HStack {
+                            Spacer()
+                            PlateCheckButton(key: CheckRows.plateKey, print: CheckRows.platePrint(part), checks: checks)
+                        }
                     }
                     // v4.0: 取り込んだDXFは形を直せない(材質・板厚・数量だけ)
                     if part.importedDXF != nil {
@@ -56,18 +69,18 @@ struct PartEditSheet: View {
                         FacesEditor(faces: Binding<FaceModel>(
                             get: { flat.wrappedValue.faces ?? FaceModel() },
                             set: { flat.wrappedValue.faces = $0 }
-                        ))
+                        ), checks: checks)
                     } else if flat.wrappedValue.developedBy == .plateWalls, flat.wrappedValue.plate != nil {
                         PlateEditor(plate: Binding<PlateModel>(
                             get: { flat.wrappedValue.plate ?? PlateModel() },
                             set: { flat.wrappedValue.plate = $0 }
-                        ))
+                        ), checks: checks)
                     } else {
                     Section("穴(\(flat.wrappedValue.holes.count)個)") {
                         // v4.4.9: 穴に関係する要確認(検算が合わない など)をこの欄にオレンジで出す
                         RelatedChecks(texts: flat.wrappedValue.uncertain.filter { $0.contains("穴") })
                         ForEach(flat.holes) { $hole in
-                            HoleEditor(index: (flat.wrappedValue.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole)
+                            HoleEditor(index: (flat.wrappedValue.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole, checks: checks)
                         }
                         .onDelete { flat.wrappedValue.holes.remove(atOffsets: $0) }
                         Button("丸穴を追加") { flat.wrappedValue.holes.append(Hole(type: .circle, d: 10)) }
@@ -81,6 +94,7 @@ struct PartEditSheet: View {
                                     Text(bend.axis == .x ? "縦線 X" : "横線 Y").font(.caption)
                                     NumField(label: "位置", value: $bend.position)
                                     NumField(label: "角度", value: $bend.angleDeg)
+                                    RowCheckButton(key: "bend:" + bend.id.uuidString, print: CheckRows.print(bend), checks: checks)
                                 }
                                 .attention(bendFlagged(bend, flat.wrappedValue.uncertain) ? .check : .ok)
                             }
@@ -98,6 +112,15 @@ struct PartEditSheet: View {
                         RelatedChecks(texts: flat.wrappedValue.uncertain.filter {
                             ($0.contains("寸法") || $0.contains("外形")) && !$0.contains("穴") && !$0.contains("曲げ")
                         })
+                        // v5.0.3: 外形はまとめて1行で確認する
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("外形(\(flat.wrappedValue.outline.count)点)").font(.subheadline.bold())
+                                Text("上の図の外形が図面と合っていれば確認").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            RowCheckButton(key: CheckRows.outlineKey, print: CheckRows.print(flat.wrappedValue.outline), checks: checks)
+                        }
                         DisclosureGroup("外形の頂点(上級者向け)") {
                             ForEach(flat.outline) { $v in
                                 VStack(alignment: .leading) {
@@ -132,6 +155,35 @@ struct PartEditSheet: View {
                     }
                     }
                     }   // v4.0: 取り込んだDXFの部品でなければ(ここまで)
+                    // v5.0.3: 最後に「すべて確認しました」→ DXFを作れるようになる
+                    Section {
+                        if part.isConfirmed {
+                            Label("この部品は確認済みです", systemImage: "checkmark.seal.fill")
+                                .font(.headline).foregroundStyle(.green)
+                        }
+                        Button {
+                            if part.flat?.plate != nil { DrawingReader.syncStrips(in: &store.drawings[di], parentID: partID) }
+                            CheckRows.confirm(&store.drawings[di].parts[pi])
+                            store.save()
+                            dismiss()
+                        } label: {
+                            Label("すべて確認しました", systemImage: "checkmark.seal.fill")
+                                .font(.title3.bold())
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .disabled(remaining > 0)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets())
+                    } footer: {
+                        Text(remaining > 0
+                             ? "あと\(remaining)か所が未確認です。図面と見比べて、合っている行の右の丸を押してください(値を直した行は、もう一度確認が必要です)。"
+                             : "すべての行を確認しました。押すとこの部品が確認済みになり、DXFを作れるようになります。")
+                            .font(.footnote.bold())
+                            .foregroundStyle(remaining > 0 ? Color.orange : Color.green)
+                    }
                     Section {
                         Picker("区分", selection: binding.process) {
                             ForEach(PartProcess.allCases) { Text($0.label).tag($0) }
@@ -142,7 +194,7 @@ struct PartEditSheet: View {
                     }
                 }
                 .smScreen() // v3.9: アマダの赤の背景
-                .navigationTitle(part.name)
+                .navigationTitle("確認・変更 " + part.name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -164,8 +216,20 @@ struct PartEditSheet: View {
 struct HoleEditor: View {
     let index: Int
     @Binding var hole: Hole
+    /// v5.0.3: 1行ずつの確認の印(nil なら確認の丸を出さない)
+    var checks: Binding<[String: String]>? = nil
 
     var body: some View {
+        HStack(alignment: .center, spacing: 8) {
+            fields
+            if let checks {
+                RowCheckButton(key: "hole:" + hole.id.uuidString, print: CheckRows.print(hole), checks: checks)
+            }
+        }
+        .attention(hole.check != nil ? .check : .ok)   // v4.0: 推定した穴はオレンジ
+    }
+
+    private var fields: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("穴\(index)").font(.caption.bold()).foregroundStyle(.red)
@@ -197,7 +261,6 @@ struct HoleEditor: View {
                 }
             }
         }
-        .attention(hole.check != nil ? .check : .ok)   // v4.0: 推定した穴はオレンジ
     }
 }
 
@@ -331,6 +394,8 @@ struct RereadSheet: View {
 /// 曲げ部品(面モデル)の数値を直す
 struct FacesEditor: View {
     @Binding var faces: FaceModel
+    /// v5.0.3: 1行ずつの確認の印(nil なら確認の丸を出さない)
+    var checks: Binding<[String: String]>? = nil
 
     private func faceName(_ id: String) -> String {
         if id == "base" { return faces.baseName }
@@ -343,6 +408,9 @@ struct FacesEditor: View {
                 Text(faces.baseName).font(.caption.bold())
                 NumField(label: "横", value: $faces.width)
                 NumField(label: "縦", value: $faces.height)
+                if let checks {
+                    RowCheckButton(key: CheckRows.baseKey, print: CheckRows.print([faces.width, faces.height]), checks: checks)
+                }
             }
             ForEach($faces.flanges) { $f in
                 VStack(alignment: .leading, spacing: 4) {
@@ -351,6 +419,9 @@ struct FacesEditor: View {
                     HStack {
                         NumField(label: "長さ", value: $f.length)
                         Toggle("内寸", isOn: $f.lengthInner).font(.caption2).fixedSize()
+                        if let checks {
+                            RowCheckButton(key: "flange:" + f.id, print: CheckRows.print(f), checks: checks)
+                        }
                     }
                 }
             }
@@ -393,6 +464,13 @@ struct FacesEditor: View {
                                     .font(.caption2).buttonStyle(.bordered)
                             }
                         }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.trailing, checks == nil ? 0 : 44)
+                .overlay(alignment: .trailing) {
+                    if let checks {
+                        RowCheckButton(key: "feature:" + ft.id.uuidString, print: CheckRows.print(ft), checks: checks)
                     }
                 }
                 // v4.0: 推定した穴は行全体をオレンジの背景にする
@@ -578,6 +656,8 @@ struct AddPartSheet: View {
 /// v3.3: 前板+側壁の数値を直す
 struct PlateEditor: View {
     @Binding var plate: PlateModel
+    /// v5.0.3: 1行ずつの確認の印(nil なら確認の丸を出さない)
+    var checks: Binding<[String: String]>? = nil
 
     private func edgeLabel(_ i: Int) -> String {
         let n = plate.outline.count
@@ -593,6 +673,9 @@ struct PlateEditor: View {
                 HStack {
                     Text(edgeLabel(w.edge)).font(.caption.bold())
                     NumField(label: "奥行", value: $w.depth)
+                    if let checks {
+                        RowCheckButton(key: "wall:\(w.edge)", print: CheckRows.print(w), checks: checks)
+                    }
                 }
             }
             .onDelete { plate.walls.remove(atOffsets: $0) }
@@ -603,7 +686,7 @@ struct PlateEditor: View {
         }
         Section("前板の穴(\(plate.holes.count)個)") {
             ForEach($plate.holes) { $hole in
-                HoleEditor(index: (plate.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole)
+                HoleEditor(index: (plate.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole, checks: checks)
             }
             .onDelete { plate.holes.remove(atOffsets: $0) }
             Button("丸穴を追加") { plate.holes.append(Hole(type: .circle, d: 10)) }
@@ -616,6 +699,9 @@ struct PlateEditor: View {
                         NumField(label: "位置", value: $plate.wallHoles[i].along)
                         NumField(label: "先端から", value: $plate.wallHoles[i].fromFree)
                         NumField(label: "φ", value: $plate.wallHoles[i].hole.d)
+                        if let checks {
+                            RowCheckButton(key: "wallhole:\(i)", print: CheckRows.print(plate.wallHoles[i]), checks: checks)
+                        }
                     }
                     if let c = plate.wallHoles[i].hole.check {
                         Text("要確認: " + c).font(.caption2).foregroundStyle(.orange)
@@ -740,7 +826,7 @@ struct ShapePartSheet: View {
                 } header: {
                     Text("名前・材質・板厚・数量")
                 } footer: {
-                    Text("穴は、作ったあとの「数値を直す」で面を選んで足せます。")
+                    Text("穴は、作ったあとの「確認・変更」で面を選んで足せます。")
                 }
             }
             .onChange(of: kind) { _, k in values = k.fields.map { $0.value } }
@@ -1078,4 +1164,102 @@ struct RelatedChecks: View {
 func bendFlagged(_ bend: Bend, _ texts: [String]) -> Bool {
     let pos = Fmt.num(bend.position)
     return texts.contains { t in t.contains("曲げ線 " + pos) || t.contains("曲げ線" + pos) }
+}
+
+
+// MARK: - v5.0.3 1行ずつの確認(「確認・変更」の画面)
+//
+// 行ごとに「確認したときの値の指紋」を Part.rowChecks に覚える。値を直すと指紋が変わり、自動で未確認に戻る。
+// 全部の行が確認済みになると「すべて確認しました」が押せ、部品が確認済み(isConfirmed)になって DXF を作れる。
+
+enum CheckRows {
+    static let plateKey = "plate"
+    static let outlineKey = "outline"
+    static let baseKey = "faces:base"
+
+    /// 値の指紋(JSON にして SHA-256 の先頭16文字。アプリを開き直しても同じになる)
+    static func print<T: Encodable>(_ value: T) -> String {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        let data = (try? enc.encode(value)) ?? Data()
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined().prefix(16).description
+    }
+
+    /// 板全体(名前・材質・板厚・数量・勝手違い)の指紋
+    static func platePrint(_ p: Part) -> String {
+        print([p.name, p.material, p.thickness.map { String($0) } ?? "", String(p.quantity), String(p.mirrorPair)])
+    }
+
+    /// 確認が必要な行(行の名前 → いまの値の指紋)。画面に出ている確認の丸と同じものを並べる
+    static func required(for p: Part) -> [String: String] {
+        var r: [String: String] = [plateKey: platePrint(p)]
+        guard p.importedDXF == nil, let f = p.flat else { return r }
+        if f.developedBy == .faces, let faces = f.faces {
+            r[baseKey] = print([faces.width, faces.height])
+            for fl in faces.flanges { r["flange:" + fl.id] = print(fl) }
+            for ft in faces.features { r["feature:" + ft.id.uuidString] = print(ft) }
+        } else if f.developedBy == .plateWalls, let plate = f.plate {
+            for w in plate.walls { r["wall:\(w.edge)"] = print(w) }
+            for h in plate.holes { r["hole:" + h.id.uuidString] = print(h) }
+            for (i, wh) in plate.wallHoles.enumerated() { r["wallhole:\(i)"] = print(wh) }
+        } else {
+            for h in f.holes { r["hole:" + h.id.uuidString] = print(h) }
+            for b in f.bends { r["bend:" + b.id.uuidString] = print(b) }
+            if !f.outline.isEmpty { r[outlineKey] = print(f.outline) }
+        }
+        return r
+    }
+
+    /// 「すべて確認しました」: そのときの形・板厚・数量を覚えて確認済みにする
+    static func confirm(_ p: inout Part) {
+        p.confirmed = true
+        p.confirmedFlat = p.flat
+        p.confirmedThickness = p.thickness
+        p.confirmedQuantity = p.quantity
+    }
+}
+
+/// 行の右端の確認の丸(押すと緑のチェック。もう一度押すと外れる)
+struct RowCheckButton: View {
+    let key: String
+    let print: String
+    @Binding var checks: [String: String]
+
+    private var on: Bool { checks[key] == print }
+
+    var body: some View {
+        Button {
+            if on { checks[key] = nil } else { checks[key] = print }
+        } label: {
+            Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 30))
+                .foregroundStyle(on ? Color.green : Color.orange)
+                .frame(width: 40, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(on ? "確認済み" : "確認する")
+    }
+}
+
+/// 板全体の確認(右下のオレンジのボタン → 押すと緑の「確認済み」)
+struct PlateCheckButton: View {
+    let key: String
+    let print: String
+    @Binding var checks: [String: String]
+
+    private var on: Bool { checks[key] == print }
+
+    var body: some View {
+        Button {
+            if on { checks[key] = nil } else { checks[key] = print }
+        } label: {
+            Label(on ? "確認済み" : "確認済みにする", systemImage: on ? "checkmark.seal.fill" : "seal")
+                .font(.subheadline.bold())
+                .foregroundStyle(on ? Color.white : Color.black)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(on ? Color.green : Color.orange))
+        }
+        .buttonStyle(.borderless)
+    }
 }

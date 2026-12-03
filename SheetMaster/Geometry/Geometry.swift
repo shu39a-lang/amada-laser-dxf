@@ -1242,7 +1242,7 @@ enum PlateBuilder {
 //
 // 読み取り結果が実物と大きく違うとき、作業者が「形の種類」と外寸だけを入れて部品を作る。
 // 曲げのある形は面モデル(FaceModel)にして、展開・控除・角の逃げは既存の FaceBuilder に任せる。
-// 作った部品は「数値を直す」で面の寸法・穴・切欠きをそのまま直せる。
+// 作った部品は「確認・変更」で面の寸法・穴・切欠きをそのまま直せる。
 
 enum ShapeKind: String, CaseIterable, Identifiable, Codable {
     case plate, angleL, channel, zee, hat, box, gate
@@ -1263,7 +1263,7 @@ enum ShapeKind: String, CaseIterable, Identifiable, Codable {
 
     var help: String {
         switch self {
-        case .plate: return "曲げの無い長方形の板。穴はあとで「数値を直す」で足します。"
+        case .plate: return "曲げの無い長方形の板。穴はあとで「確認・変更」で足します。"
         case .angleL: return "長さ = 曲げ線の方向の長さ。面1・面2 は外寸。"
         case .channel: return "長さ = 曲げ線の方向の長さ。側面1・中央・側面2 は外寸。3面を覆う大きな板など。"
         case .zee: return "長さ = 曲げ線の方向の長さ。面1・中央・面2 は外寸。"

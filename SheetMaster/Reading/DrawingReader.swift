@@ -1600,7 +1600,7 @@ extension DrawingReader {
         }
         if kind == .flat, faces.count > 1 { faces = [faces[0]] }
         guard !faces.isEmpty else {
-            f.uncertain = ["面の寸法(faces)を読み取れませんでした。「数値を直す」で入れるか、チャットで読ませてください"]
+            f.uncertain = ["面の寸法(faces)を読み取れませんでした。「確認・変更」で入れるか、チャットで読ませてください"]
             return f
         }
         let minX = faces.map { $0.x }.min() ?? 0
