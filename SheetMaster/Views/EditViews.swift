@@ -946,17 +946,31 @@ struct TemplateBar: View {
     @Binding var text: String
     @State private var filling: InstructionTemplate?
     @State private var showExamples = false
+    @State private var showSamples = false
     @State private var saved: [String] = SavedPhrases.load()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("タップで入る(○の所は数字などを入れる)").font(.caption2).foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(set.items) { t in
-                        Button(t.title) { tap(t) }
-                            .buttonStyle(.bordered)
-                            .font(.caption.bold())
+            // v5.0.4: 図面の種類ごとの見本(20個)から、いくつでも選んで入れる
+            if let samples = set.samples {
+                Button { showSamples = true } label: {
+                    Label("見本から選ぶ(\(samples.reduce(0) { $0 + $1.texts.count }))", systemImage: "list.bullet.rectangle.portrait")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(Theme.red)
+                Text("選んで入れたあと、「○」の所を数字などに直してください").font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("タップで入る(○の所は数字などを入れる)").font(.caption2).foregroundStyle(.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(set.items) { t in
+                            Button(t.title) { tap(t) }
+                                .buttonStyle(.bordered)
+                                .font(.caption.bold())
+                        }
                     }
                 }
             }
@@ -1002,6 +1016,11 @@ struct TemplateBar: View {
         }
         .sheet(isPresented: $showExamples) {
             NavigationStack { InstructionExamplesView(set: set) }
+        }
+        .sheet(isPresented: $showSamples) {
+            SamplePickerSheet(groups: set.samples ?? []) { lines in
+                for l in lines { append(l) }
+            }
         }
     }
 
@@ -1261,5 +1280,179 @@ struct PlateCheckButton: View {
                 .background(Capsule().fill(on ? Color.green : Color.orange))
         }
         .buttonStyle(.borderless)
+    }
+}
+
+
+// MARK: - v5.0.4 図面の種類ごとの見本(各20個)。いくつでも選んで入れる
+
+struct SampleGroup: Identifiable {
+    let title: String
+    let texts: [String]
+    var id: String { title }
+}
+
+extension TemplateSet {
+    /// 見本(前提の欄だけ。読み直しの欄は今までの定型文)
+    var samples: [SampleGroup]? {
+        switch self {
+        case .hintsFlat: return SampleGroup.flat
+        case .hintsBent: return SampleGroup.bent
+        case .hintsAssembly: return SampleGroup.assembly
+        case .reread: return nil
+        }
+    }
+}
+
+extension SampleGroup {
+    static let flat: [SampleGroup] = [
+        SampleGroup(title: "基本", texts: [
+            "板厚は t○、材質は ○",
+            "数量は○枚",
+            "部品表の●印の行(板厚○・材質○)を使う",
+            "手書きの寸法を優先する",
+            "図面の縮尺は無視し、寸法の数字だけを使う",
+        ]),
+        SampleGroup(title: "外形", texts: [
+            "外形は横○ × 縦○",
+            "左下の角を基準(0, 0)にする",
+            "四隅の角はR○(○の角はC○)",
+            "○の辺は斜め(左から○の所から右上へ○)",
+            "外形に切欠きがある(幅○・深さ○、左から○)",
+        ]),
+        SampleGroup(title: "穴", texts: [
+            "穴は全部で○個",
+            "φ○の穴が○個、ピッチ○で横に並ぶ",
+            "同じ穴が上下・左右対称に並ぶ",
+            "長穴は 幅○ × 長さ○(中心は左から○・下から○)",
+            "角穴は ○ × ○、角はR○",
+            "M○のタップ穴は下穴φ○で抜く",
+            "皿穴・バーリングは下穴だけ抜く(φ○)",
+            "穴の位置は、すべて左端・下端からの寸法",
+        ]),
+        SampleGroup(title: "その他", texts: [
+            "点線・一点鎖線は加工しない(曲げ線・中心線)",
+            "刻印・文字・けがき線は加工しない",
+        ]),
+    ]
+
+    static let bent: [SampleGroup] = [
+        SampleGroup(title: "基本", texts: [
+            "曲げは○回(曲げ線はすべて平行/直交)",
+            "部品は○種類(本体と○)",
+            "板厚は t○、材質は ○",
+            "寸法はすべて外寸",
+            "○の寸法は内寸(板厚を足す)",
+        ]),
+        SampleGroup(title: "面のつながり", texts: [
+            "面は ○ → ○ → ○ の順につながる",
+            "○は全体の高さ(外から外)で、1つの面の長さではない",
+            "正面図の幅○が底の面、側面図の○が立ち上がり",
+            "○番目の曲げは逆向き(Z曲げ)",
+            "曲げ角度は○°(90°以外)",
+            "ヘミング(折り返し)は ○mm",
+        ]),
+        SampleGroup(title: "穴・切欠き", texts: [
+            "穴は○の面にあり、位置は曲げ線から○",
+            "立ち上がりの面の穴は、先端から○",
+            "角の逃げ(切欠き)は ○ × ○",
+            "曲げにかかる穴は、展開した位置で抜く",
+        ]),
+        SampleGroup(title: "部品の扱い", texts: [
+            "○は別の板(溶接する)なので、別部品として出す",
+            "リブ・補強板は別部品。この板には入れない",
+            "左右の側板は同じ形で勝手違い",
+            "溶接ナット・スタッドは購入品なので読まない",
+            "曲げた状態の寸法から展開する(曲げ控除は設定の表を使う)",
+        ]),
+    ]
+
+    static let assembly: [SampleGroup] = [
+        SampleGroup(title: "全体", texts: [
+            "部品は全部で○種類・合計○枚",
+            "部品表の番号どおりに出す(①〜○)",
+            "部品表にない板(妻板など)も出す",
+            "板厚が違う部品が○種類ある(t○とt○)",
+            "材質はすべて ○(○だけ ○)",
+        ]),
+        SampleGroup(title: "図の読み方", texts: [
+            "上の図は正面図、右は側面図、下は平面図",
+            "○は断面図。曲げ板は○回曲げ",
+            "拡大図(詳細図○)の寸法を優先する",
+            "手書きのスケッチの分け方を優先する",
+        ]),
+        SampleGroup(title: "板の分け方", texts: [
+            "○と○は1枚の板を曲げて作る",
+            "○と○は別の板で、溶接してつなぐ",
+            "底板は1枚、側板は左右で2枚(勝手違い)",
+            "三角のリブが○枚、側面の外側に付く",
+            "補強板 ○ × ○ が○枚",
+        ]),
+        SampleGroup(title: "除外", texts: [
+            "○は購入品(ナット・ボルト・ヒンジ)なので読まない",
+            "パイプ・丸棒・アングルはレーザーで抜かないので出さない",
+            "○はこの図面では作らない(別図面)",
+        ]),
+        SampleGroup(title: "寸法", texts: [
+            "板どうしの重なりは板厚分を引いた寸法にする",
+            "全体寸法○は外から外。部品ごとの寸法は図の数字を使う",
+            "穴位置は組み立てた状態の寸法なので、各部品の位置に直す",
+        ]),
+    ]
+}
+
+/// 見本の一覧。いくつでもチェックして「入れる」で、まとめて入力欄に入る
+struct SamplePickerSheet: View {
+    let groups: [SampleGroup]
+    let onInsert: ([String]) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var picked: [String] = []   // 選んだ順に入れる
+
+    var body: some View {
+        NavigationStack {
+            List {
+                ForEach(groups) { g in
+                    Section(g.title) {
+                        ForEach(g.texts, id: \.self) { t in
+                            Button {
+                                if let i = picked.firstIndex(of: t) { picked.remove(at: i) } else { picked.append(t) }
+                            } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: picked.contains(t) ? "checkmark.circle.fill" : "circle")
+                                        .font(.title3)
+                                        .foregroundStyle(picked.contains(t) ? Color.green : Color.secondary)
+                                    Text(t)
+                                        .foregroundStyle(.white)
+                                        .multilineTextAlignment(.leading)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .smScreen()
+            .navigationTitle("見本から選ぶ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("やめる") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    onInsert(picked)
+                    dismiss()
+                } label: {
+                    Text(picked.isEmpty ? "見本をチェックしてください" : "選んだ\(picked.count)個を入れる")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(Theme.red)
+                .disabled(picked.isEmpty)
+                .padding()
+                .background(.ultraThinMaterial)
+            }
+        }
     }
 }
