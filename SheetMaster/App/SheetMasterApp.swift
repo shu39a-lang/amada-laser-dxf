@@ -59,6 +59,8 @@ enum Theme {
     /// 大きなボタン(撮る・写真を選ぶ)の地の色
     static let tileTop = rgb(0x8C1D27)
     static let tileBottom = rgb(0x55101A)
+    /// v5.0.20: 選んでいない「図面の種類」のボタンの地の色
+    static let tileDim = rgb(0x3A1A1E)
 
     /// 画面全体の背景(上が少し明るい、深いボルドー)
     static var backdrop: RadialGradient {

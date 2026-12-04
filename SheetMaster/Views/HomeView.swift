@@ -74,13 +74,13 @@ struct HomeView: View {
                 HStack(spacing: 14) {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: {
-                            GoldTile(title: "撮 る", systemImage: "camera")
+                            GoldTile(title: "撮 る", systemImage: "camera", step: "1")
                         }
                         .buttonStyle(.plain)
                         .disabled(images.count >= 4 || running)
                     }
                     PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
-                        GoldTile(title: "写真を選ぶ", systemImage: "photo")
+                        GoldTile(title: "写真を選ぶ", systemImage: "photo", step: "1")
                     }
                     .buttonStyle(.plain)
                     .disabled(running)
@@ -162,7 +162,8 @@ struct HomeView: View {
                         if running {
                             SpinningGear(size: 22, color: Theme.red)
                         } else {
-                            Image(systemName: "viewfinder").font(.system(size: 20, weight: .semibold))
+                            // v5.0.20: 押す順の番号「3」(金のボタンの上はボルドーの丸)
+                            StepBadge(text: "3", style: .onGold)
                         }
                         Text(running ? progressText : "読み取る")
                             .lineLimit(2)
@@ -212,13 +213,20 @@ struct HomeView: View {
                     UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
                     pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、下の「ペースト」を押します。"
                 } label: {
-                    GoldWideButtonLabel(title: "① Claudeに送る指示文をコピー", systemImage: "doc.on.doc.fill")
+                    // v5.0.20: 別の方法は A・B。金の縁だけのボタン(本流の 1→2→3 と見分ける)
+                    HStack(spacing: 10) {
+                        StepBadge(text: "A", style: .outline)
+                        Text("Claudeに送る指示文をコピー").lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .goldOutlineButton()
                 }
                 .buttonStyle(.plain)
                 .padding(.vertical, 6)
-                HStack {
-                    Text("② Claudeの答えをコピーしたら")
-                        .font(.subheadline)
+                HStack(spacing: 10) {
+                    StepBadge(text: "B", style: .outline)
+                    Text("Claudeの答えをコピーしたら")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.gold)
                     Spacer()
                     PasteButton(payloadType: String.self) { strings in
                         let text = strings.joined(separator: "\n")
@@ -226,6 +234,7 @@ struct HomeView: View {
                     }
                     .buttonBorderShape(.capsule)
                     .labelStyle(.titleAndIcon)
+                    .tint(Theme.gold)
                 }
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
@@ -430,7 +439,7 @@ struct HomeView: View {
         case .bent:
             return "読み取りに2〜3分かかります。"
         case .assembly:
-            return "読み取りに2〜3分かかります。とても複雑な組立品は読み切れない所が出ることがあります。そのときは下の「① Claudeに送る指示文をコピー」から、Claudeのチャットで読んでください。"
+            return "読み取りに2〜3分かかります。とても複雑な組立品は読み切れない所が出ることがあります。そのときは下の「A Claudeに送る指示文をコピー」から、Claudeのチャットで読んでください。"
         }
     }
 
@@ -757,10 +766,10 @@ struct HelpView: View {
             "結果の画面に進みます(下の「結果を確かめてDXFを作る」へ)",
         ]),
         Topic(title: "B. Claudeのチャットで読む", icon: "bubble.left.and.bubble.right", items: [
-            "最初の画面の金色のボタン「① Claudeに送る指示文をコピー」を押します",
+            "最初の画面の金色のボタン「A Claudeに送る指示文をコピー」を押します",
             "Claude のアプリを開き、入力欄に貼り付けて、図面の写真を付けて送ります",
             "答えが出たら、答えを全部コピーします(説明文ごとで大丈夫です)",
-            "SHEET MASTER に戻り、「② Claudeの答えをコピーしたら」の横の「ペースト」を押します",
+            "SHEET MASTER に戻り、「B Claudeの答えをコピーしたら」の横の「ペースト」を押します",
             "「図面の写真を付けますか?」と聞かれます。「①に入れてある写真を付ける」「写真を選ぶ」「撮る」「付けずに進む」から選びます。写真を付けておくと、結果の画面で図面と見比べられます",
             "結果の画面が開きます(下の「結果を確かめてDXFを作る」へ)",
         ]),
@@ -1027,8 +1036,10 @@ struct DrawingListSections: View {
 }
 
 /// v4.1: 図面の種類を選ぶ3つのボタン
+/// v5.0.20: 押す順の番号「2」付き。選んだものはボルドーに金の縁、選んでいないものは暗い地に細い縁(緑はやめた)
 struct ReadKindPicker: View {
     @Binding var kindRaw: String
+    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         HStack(spacing: 8) {
@@ -1038,16 +1049,29 @@ struct ReadKindPicker: View {
                     kindRaw = k.rawValue
                 } label: {
                     VStack(spacing: 4) {
+                        StepBadge(text: "2", style: on ? .filled : .outline, size: 22)
                         Image(systemName: k.icon).font(.title3)
                         Text(k.label).font(.subheadline.bold())
                         Text(k.detail).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
                     }
+                    .foregroundStyle(on ? Theme.goldLight : Theme.goldText.opacity(0.7))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 10)
+                    .padding(.horizontal, 4)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(on
+                                  ? AnyShapeStyle(LinearGradient(colors: [Theme.tileTop, Theme.tileBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                  : AnyShapeStyle(Theme.tileDim))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(on ? Theme.gold : Theme.gold.opacity(0.3), lineWidth: on ? 2 : 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
                 }
-                .buttonStyle(.bordered)
-                .tint(on ? Color.green : Color.white)
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Color.green : Color.clear, lineWidth: 2))
+                .buttonStyle(.plain)
+                .opacity(enabled ? 1 : 0.5)
             }
         }
     }
@@ -1207,10 +1231,46 @@ extension View {
     }
 }
 
+extension View {
+    /// v5.0.20: 金の縁だけの横長ボタン(見本から選ぶ・Claudeに送る指示文をコピー。本流ではない・任意のボタン)
+    func goldOutlineButton() -> some View {
+        self
+            .font(.system(size: 17, weight: .heavy))
+            .foregroundStyle(Theme.gold)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.18)))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.gold, lineWidth: 1.2))
+            .contentShape(RoundedRectangle(cornerRadius: 16))
+    }
+}
+
+/// v5.0.20: 押す順の番号の丸(1・2・3 と、別の方法の A・B)
+struct StepBadge: View {
+    enum Style { case filled, outline, onGold }
+    let text: String
+    var style: Style = .filled
+    var size: CGFloat = 26
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: size * 0.55, weight: .heavy, design: .serif))
+            .foregroundStyle(style == .filled ? Theme.red : (style == .onGold ? Theme.goldLight : Theme.gold))
+            .frame(width: size, height: size)
+            .background(
+                Circle().fill(style == .filled ? AnyShapeStyle(Theme.goldGradient)
+                              : (style == .onGold ? AnyShapeStyle(Theme.red) : AnyShapeStyle(Color.clear)))
+            )
+            .overlay(Circle().stroke(style == .outline ? Theme.gold : Color.clear, lineWidth: 1.2))
+    }
+}
+
 /// 大きな四角いボタンの中身(アイコンの下に文字。ボルドーに金の縁)
 struct GoldTile: View {
     let title: String
     let systemImage: String
+    /// v5.0.20: 左上に出す押す順の番号(無ければ出さない)
+    var step: String? = nil
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
@@ -1239,6 +1299,9 @@ struct GoldTile: View {
                 .stroke(LinearGradient(colors: [Theme.goldLight.opacity(0.35), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
                 .padding(1.5)
         )
+        .overlay(alignment: .topLeading) {
+            if let step { StepBadge(text: step, style: .filled).padding(10) }
+        }
         .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
         .opacity(enabled ? 1 : 0.45)
         .contentShape(RoundedRectangle(cornerRadius: 22))
@@ -1252,13 +1315,13 @@ struct ChatGuideView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let steps: [(String, String)] = [
-        ("指示文をコピーする", "SHEET MASTER の「① Claudeに送る指示文をコピー」を押します。読み取りの指示文が、自動でコピーされます(画面には何も出ませんが、覚えた状態になっています)。"),
+        ("指示文をコピーする", "SHEET MASTER の「A Claudeに送る指示文をコピー」を押します。読み取りの指示文が、自動でコピーされます(画面には何も出ませんが、覚えた状態になっています)。"),
         ("Claude のアプリを開く", "ホーム画面に戻り、Claude のアプリを開きます。新しいチャットを始めます。"),
         ("指示文を貼り付ける", "文字を入れる欄を指で長押しし、出てきた「ペースト」を押します。長い指示文が入ります。"),
         ("図面の写真を付ける", "入力欄の横の「+」(またはクリップ・カメラのマーク)を押し、図面の写真を選びます。"),
         ("送る", "送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。"),
         ("答えをコピーする", "答えが出終わったら、答えの下にあるコピーのボタン(四角が2つ重なったマーク)を押します。答えの全体がコピーされます。説明文が混ざっていても大丈夫です。"),
-        ("SHEET MASTER に戻って「ペースト」", "SHEET MASTER に戻り、「② Claudeの答えをコピーしたら」の横の「ペースト」を押します。"),
+        ("SHEET MASTER に戻って「ペースト」", "SHEET MASTER に戻り、「B Claudeの答えをコピーしたら」の横の「ペースト」を押します。"),
         ("写真を付けるか選ぶ", "「図面の写真を付けますか?」と聞かれます。写真を付けると、結果の画面で図面と見比べられます。選ぶと結果の画面が開きます。"),
     ]
 
