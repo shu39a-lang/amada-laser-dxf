@@ -242,7 +242,7 @@ struct HomeView: View {
                 // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
                 // v5.0.14: 取り込みの簡単な説明
                 // v5.0.15: メールの添付からも取り込める
-                Text("DXFの取り込み(AIの費用なし)\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)")
+                Text("パソコンからDXFの取り込み\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)")
                     .font(.footnote)
                     .foregroundStyle(Theme.goldText)
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する

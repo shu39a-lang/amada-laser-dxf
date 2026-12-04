@@ -972,16 +972,19 @@ struct TemplateBar: View {
                 }
             }
             if !saved.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
+                // v5.0.23: よく使う文は1行ずつ縦に並べる(横に並べると選びにくいため)
+                VStack(alignment: .leading, spacing: 10) {
                         ForEach(saved, id: \.self) { p in
                             Button { append(p) } label: {
-                                Label(p, systemImage: "star.fill").lineLimit(1).frame(maxWidth: 220)
+                                Label(p, systemImage: "star.fill")
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
                             }
                             // v5.0.22: 登録した文は立体にせず、普通の文字で(押すと入る)
                             .buttonStyle(.borderless)
                             .foregroundStyle(Color.yellow)
-                            .font(.caption)
+                            .font(.subheadline)
                             .contextMenu {
                                 Button("よく使う文から消す", role: .destructive) {
                                     SavedPhrases.remove(p)
@@ -989,8 +992,8 @@ struct TemplateBar: View {
                                 }
                             }
                         }
-                    }
                 }
+                .padding(.vertical, 2)
             }
             // v5.0.5: 「見本を見る」は「見本から選ぶ」で足りるので外した
             HStack {
