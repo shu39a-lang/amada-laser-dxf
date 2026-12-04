@@ -228,6 +228,10 @@ struct HomeView: View {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
                 // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
+                // v5.0.14: 取り込みの簡単な説明
+                Text("パソコンで作ったDXFを使うとき: 下のボタンを押し、「ファイル」アプリ・iCloud・OneDrive・Googleドライブから DXF を選びます(いくつでも選べて、1件の図面になります)。AIの費用はかかりません。")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.goldText)
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
                 Button { importingDXF = true } label: {
                     Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
@@ -829,8 +833,9 @@ struct DrawingListSections: View {
                             let targets = idx.map { pendingShown[$0] }
                             for d in targets { store.delete(d) }
                         }
-                    if pending.count > pendingShown.count {
-                        moreButton(rest: pending.count - pendingShown.count) { pendingLimit += 10 }
+                    if pending.count > pendingShown.count || pendingLimit > 10 {
+                        moreButtons(rest: pending.count - pendingShown.count, expanded: pendingLimit > 10,
+                                    more: { pendingLimit += 10 }, back: { pendingLimit = 10 })
                     }
                 } header: {
                     Text("これまでの図面(未加工)\(pending.count)件")
@@ -843,8 +848,9 @@ struct DrawingListSections: View {
                             let targets = idx.map { doneShown[$0] }
                             for d in targets { store.delete(d) }
                         }
-                    if done.count > doneShown.count {
-                        moreButton(rest: done.count - doneShown.count) { doneLimit += 10 }
+                    if done.count > doneShown.count || doneLimit > 10 {
+                        moreButtons(rest: done.count - doneShown.count, expanded: doneLimit > 10,
+                                    more: { doneLimit += 10 }, back: { doneLimit = 10 })
                     }
                 } header: {
                     Text("加工済み \(done.count)件")
@@ -890,15 +896,34 @@ struct DrawingListSections: View {
     }
 
     /// v4.0: 「さらに10件表示」のボタン
-    private func moreButton(rest: Int, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Spacer()
-                Image(systemName: "chevron.down.circle.fill").font(.title3)
-                Text("さらに\(min(10, rest))件表示(残り\(rest)件)").font(.subheadline.bold())
-                Spacer()
+    /// v5.0.14: 隣に「最初の10件に戻る」(続きを出したあと、長くスクロールして戻らなくてよいように)
+    private func moreButtons(rest: Int, expanded: Bool,
+                             more: @escaping () -> Void, back: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            if rest > 0 {
+                Button(action: more) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.down.circle.fill").font(.title3)
+                        Text("さらに\(min(10, rest))件(残り\(rest)件)").font(.subheadline.bold())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderless)
             }
-            .padding(.vertical, 4)
+            if expanded {
+                Button(action: back) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.up.circle.fill").font(.title3)
+                        Text("最初の10件に戻る").font(.subheadline.bold())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderless)
+            }
         }
     }
 
