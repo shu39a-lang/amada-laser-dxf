@@ -508,6 +508,9 @@ struct ComparePane: View {
     var highlight: (image: CGImage, rect: CGRect, color: Color)? = nil
     /// v5.0.16: 表示する範囲(mm)。nil ならデータの大きさに合わせる
     var viewRect: CGRect? = nil
+    /// v5.0.18: 図面の黒い線を濃くした画像(写真と同じ範囲に重ねる)と、図面と重ならないデータの点(赤で出す)
+    var emphasis: CGImage? = nil
+    var badPoints: [P2] = []
     @State private var panStart: CGPoint?
     @State private var zoomStart: CGFloat?
 
@@ -524,6 +527,12 @@ struct ComparePane: View {
                     if let al = align {
                         g.concatenate(al.screenTransform(m))
                         g.draw(Image(uiImage: img), in: CGRect(origin: .zero, size: img.size))
+                        // v5.0.18: データの形のまわりの図面の線だけを濃い黒で
+                        if let em = emphasis {
+                            var g2 = g
+                            g2.opacity = 1
+                            g2.draw(Image(decorative: em, scale: 1), in: CGRect(origin: .zero, size: img.size))
+                        }
                     } else {
                         let fit = PhotoFit(size: size, image: img, focus: focus, zoom: focusZoom)
                         g.draw(Image(uiImage: img), in: fit.rect)
@@ -561,6 +570,15 @@ struct ComparePane: View {
                                style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                     ctx.stroke(PartPreview.segPath(built.outline, m), with: .color(.white), lineWidth: 1.6)
                     ctx.stroke(PartPreview.segPath(built.holes, m), with: .color(.red), lineWidth: 1.3)
+                    // v5.0.18: 図面の線と重ならない所を赤く光らせる
+                    if !badPoints.isEmpty {
+                        var bad = Path()
+                        for p in badPoints {
+                            let c = m.pt(p)
+                            bad.addEllipse(in: CGRect(x: c.x - 3, y: c.y - 3, width: 6, height: 6))
+                        }
+                        ctx.fill(bad, with: .color(Color.red.opacity(0.85)))
+                    }
                     // 合わせる点 A・B
                     for (i, p) in pickPoints.enumerated() {
                         let c = m.pt(p)
@@ -676,6 +694,8 @@ struct CompareView: View {
     @State private var pickNote: String?
     /// v5.0.16: 重ねたまま図面全体を見る
     @State private var wholeView = false
+    /// v5.0.18: 面ごとの判定(OK・要確認・ずれあり)と、濃くした線
+    @State private var checks: [Int: FaceCheck] = [:]
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -783,6 +803,10 @@ struct CompareView: View {
                         .onEnded { _ in lastOffset = offset })
             )
 
+            if align != nil, let ck = checks[faceIndex] {
+                verdictBadge(ck)
+            }
+
             if align != nil && overlay {
                 HStack {
                     Text("写真の濃さ").font(.caption)
@@ -837,6 +861,7 @@ struct CompareView: View {
             ms = [FaceMatch(level: .unsure, align: al)]
         }
         matches = ms
+        runChecks(Array(ms.indices))
         working = false
         // 最初は自動で合った面から見せる
         if let i = ms.firstIndex(where: { $0.level == .good }) { faceIndex = i }
@@ -858,6 +883,8 @@ struct CompareView: View {
             if let m, m.align != nil {
                 while matches.count < faces.count { matches.append(FaceMatch(level: .notFound, align: nil)) }
                 matches[fi] = m
+                checks[fi] = nil
+                runChecks([fi])
                 picking = false
                 overlay = true
                 resetZoom()
@@ -868,6 +895,55 @@ struct CompareView: View {
     }
 
     private func resetZoom() { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }
+
+    /// v5.0.18: 合わせた面ごとに、図面の線と重なっているかを測る(AIなし)
+    private func runChecks(_ idx: [Int]) {
+        guard let sp = split else { return }
+        var jobs: [(Int, DataFace, PhotoAlignment)] = []
+        for i in idx where sp.faces.indices.contains(i) && matches.indices.contains(i) {
+            if let al = matches[i].align, !sp.faces[i].small { jobs.append((i, sp.faces[i], al)) }
+        }
+        guard !jobs.isEmpty else { return }
+        Task { @MainActor in
+            let res: [(Int, FaceCheck)] = await Task.detached(priority: .userInitiated) { () -> [(Int, FaceCheck)] in
+                jobs.compactMap { j in FaceMatcher.check(face: j.1, align: j.2).map { (j.0, $0) } }
+            }.value
+            for (i, c) in res where matches.indices.contains(i) && matches[i].align?.image === c.image {
+                checks[i] = c
+            }
+        }
+    }
+
+    private func verdictBadge(_ c: FaceCheck) -> some View {
+        let color: Color
+        let word: String
+        let note: String
+        switch c.verdict {
+        case .ok:
+            color = .green; word = "OK"
+            note = "形が図面と重なっています"
+        case .check:
+            color = .yellow; word = "要確認"
+            note = "一部が図面と重なっていません(赤い所)"
+        case .off:
+            color = .red; word = "ずれあり"
+            note = "赤い所が図面と重なっていません"
+        }
+        return HStack(spacing: 10) {
+            Text(word)
+                .font(.headline.bold())
+                .foregroundStyle(Color.black)
+                .padding(.horizontal, 14).padding(.vertical, 5)
+                .background(Capsule().fill(color))
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(note)(\(Int((c.ratio * 100).rounded()))%)").font(.caption.bold()).foregroundStyle(color)
+                Text("形の判定です。寸法の数字は「確認・変更」で確かめてください")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal)
+    }
 
     private func levelColor(_ l: FaceMatch.Level?) -> Color {
         switch l {
@@ -961,7 +1037,9 @@ struct CompareView: View {
                     onTapPhoto: picking ? { rematch(at: $0) } : nil,
                     showPhotoBoxes: false,
                     highlight: highlight,
-                    viewRect: k == .photo && !picking && align == nil ? nil : viewRect)
+                    viewRect: k == .photo && !picking && align == nil ? nil : viewRect,
+                    emphasis: picking ? nil : checks[faceIndex]?.emphasis,
+                    badPoints: picking ? [] : (checks[faceIndex]?.bad ?? []))
             .scaleEffect(scale)
             .offset(offset)
             .clipped()
@@ -1693,5 +1771,93 @@ enum FaceMatcher {
         return FaceMatch(level: b.score < 0.2 && !sameSpotOtherTurn(b, ref, f) ? .good : .unsure,
                          align: alignment(b, face: f, image: image, photoNo: photoNo, k: pair.full.k),
                          scale: Double(b.s) / pair.full.k)
+    }
+}
+
+// MARK: - v5.0.18 重なりの判定(OK・要確認・ずれあり)と図面の線の強調
+
+struct FaceCheck {
+    enum Verdict { case ok, check, off }
+    let verdict: Verdict
+    /// 図面の線と重なっていたデータの点の割合(0〜1)
+    let ratio: Double
+    /// データの形のまわりの図面の線だけを黒くした画像(写真全体と同じ範囲)
+    let emphasis: CGImage?
+    /// 図面の線と重ならなかったデータの点(mm)
+    let bad: [P2]
+    /// どの写真で測ったか(合わせ直したあとに古い結果を使わないため)
+    let image: UIImage
+}
+
+extension FaceMatcher {
+    /// 合わせた面の外形・穴・角の丸みの点が、図面の線(黒い所)の近くにあるかを数える。
+    ///  曲げ線の辺は図面(外寸)と展開で長さが違うので判定に入れない(線の強調には使う)
+    static func check(face f: DataFace, align al: PhotoAlignment) -> FaceCheck? {
+        guard let fd = PhotoField(image: al.image, maxEdge: 1400, window: 45, c: 12) else { return nil }
+        let k = fd.k
+        let W = fd.w, H = fd.h
+        let sMM = hypot(al.ar, al.ai) * k            // この画像で 1mm が何ピクセルか
+        guard sMM > 0 else { return nil }
+        func toField(_ x: Double, _ y: Double) -> (Double, Double) {
+            let zr = x, zi = al.flip ? y : -y
+            let wx = al.ar * zr - al.ai * zi + al.br
+            let wy = al.ar * zi + al.ai * zr + al.bi
+            return (wx * k, wy * k)
+        }
+        let cx = f.center.x, cy = f.center.y
+        let judgePts: [(Double, Double)] = (f.edge + f.holeEdge + f.arcPts).map { (cx + Double($0.x), cy + Double($0.y)) }
+        let bendPts: [(Double, Double)] = f.bendEdge.map { (cx + Double($0.x), cy + Double($0.y)) }
+        guard judgePts.count >= 8 else { return nil }
+
+        // 判定: 約1.2mm(少なくとも2.5ピクセル)以内に図面の線があれば「重なっている」
+        let tol = Float(max(2.5, 1.2 * sMM))
+        var good = 0
+        var bad: [P2] = []
+        for p in judgePts {
+            let q = toField(p.0, p.1)
+            let x = Int(q.0.rounded()), y = Int(q.1.rounded())
+            if x >= 0, y >= 0, x < W, y < H, fd.dist[y * W + x] <= tol {
+                good += 1
+            } else {
+                bad.append(P2(x: p.0, y: p.1))
+            }
+        }
+        let ratio = Double(good) / Double(judgePts.count)
+        let verdict: FaceCheck.Verdict = ratio >= 0.9 ? .ok : (ratio >= 0.7 ? .check : .off)
+
+        // 強調: データの線から約3mm以内にある図面の線(黒い所)を、1ピクセル太らせて黒く
+        let r = max(3, Int((3 * sMM).rounded()))
+        var near = [Bool](repeating: false, count: W * H)
+        for p in judgePts + bendPts {
+            let q = toField(p.0, p.1)
+            let x0 = Int(q.0.rounded()), y0 = Int(q.1.rounded())
+            if x0 < -r || y0 < -r || x0 >= W + r || y0 >= H + r { continue }
+            for yy in max(0, y0 - r)...min(H - 1, max(0, y0 + r)) {
+                for xx in max(0, x0 - r)...min(W - 1, max(0, x0 + r)) {
+                    near[yy * W + xx] = true
+                }
+            }
+        }
+        var rgba = [UInt8](repeating: 0, count: W * H * 4)
+        for y in 0..<H {
+            for x in 0..<W {
+                let i = y * W + x
+                guard near[i], fd.dark[i] == 1 else { continue }
+                for dy in -1...1 {
+                    for dx in -1...1 {
+                        let xx = x + dx, yy = y + dy
+                        guard xx >= 0, yy >= 0, xx < W, yy < H else { continue }
+                        rgba[(yy * W + xx) * 4 + 3] = 255     // 黒(色は0のまま)・不透明
+                    }
+                }
+            }
+        }
+        let img: CGImage? = rgba.withUnsafeMutableBytes { buf -> CGImage? in
+            guard let ctx = CGContext(data: buf.baseAddress, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            return ctx.makeImage()
+        }
+        return FaceCheck(verdict: verdict, ratio: ratio, emphasis: img, bad: bad, image: al.image)
     }
 }
