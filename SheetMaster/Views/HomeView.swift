@@ -19,8 +19,13 @@ struct HomeView: View {
     /// v3.9: 使い方の画面
     @State private var showHelp = false
     /// v4.2: Claudeの答えを貼り付けて作る
-    @State private var showPaste = false
-    @State private var pastedID: UUID?
+    /// v5.0.7: ペーストで作った図面(写真を付けるか聞いている間だけ持つ)
+    @State private var pendingPasted: DrawingRecord?
+    @State private var askPastePhoto = false
+    @State private var pastePhotoPicker = false
+    @State private var pastePhotoPick: PhotosPickerItem?
+    @State private var pasteCamera = false
+    @State private var pastePhotoLoading = false
     /// v4.2.6: 指示文のコピー・コピーした答えから作る ときの知らせ
     @State private var pasteMessage: String?
     /// v4.2.4: パソコンで作ったDXFを取り込んで図面を作る
@@ -45,16 +50,18 @@ struct HomeView: View {
     var body: some View {
         List {
             // v5.0.1: アプリ名(金色のセリフ体)とサブタイトル。版の表示は設定の画面へ移した
+            // v5.0.7: 上の余白を詰めた(名前を区切りの見出しに入れ、一覧の上の余白を0にした)。
+            //  「使い方・歯車」のすぐ下から「SHEET MASTER」が始まる
             Section {
-                HomeBrandHeader()
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 8, trailing: 4))
                 // v5.0.0: 無料体験の残り・プランへの入口
                 PlanBanner(showPlan: $showPlan)
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                     .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+            } header: {
+                HomeBrandHeader()
+                    .textCase(nil)
+                    .padding(.bottom, 6)
             }
             Section {
                 StepHeader(number: 1, title: "図面を入れる")
@@ -186,12 +193,15 @@ struct HomeView: View {
             // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
             Section {
                 // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
+                // v5.0.7: ①を金色の大きなボタンにして目立たせた
                 Button {
                     UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
                     pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、下の「ペースト」を押します。"
                 } label: {
-                    Label("① Claudeに送る指示文をコピー", systemImage: "text.badge.plus")
+                    GoldWideButtonLabel(title: "① Claudeに送る指示文をコピー", systemImage: "doc.on.doc.fill")
                 }
+                .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
                 HStack {
                     Text("② Claudeの答えをコピーしたら")
                         .font(.subheadline)
@@ -206,9 +216,7 @@ struct HomeView: View {
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
-                Button { showPaste = true } label: {
-                    Label("貼り付け画面を開く(図面の写真も付ける)", systemImage: "doc.on.clipboard")
-                }
+                // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
                 Button { importingDXF = true } label: {
                     Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
@@ -217,7 +225,7 @@ struct HomeView: View {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
             } footer: {
-                Text("Claudeの答え: ①で指示文をコピーし、Claudeのアプリに図面の写真と一緒に送ります。返ってきた答えをコピーして戻り、②の「ペースト」を押すと、すぐ結果の画面が開きます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
+                Text("Claudeの答え: ①で指示文をコピーし、Claudeのアプリに図面の写真と一緒に送ります。返ってきた答えをコピーして戻り、②の「ペースト」を押すと「図面の写真を付けますか?」と聞きます。付ける(見比べに使えます)か、付けずに進むかを選ぶと、結果の画面が開きます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
             }
 
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
@@ -259,6 +267,7 @@ struct HomeView: View {
             pendingLimit = 10
             doneLimit = 10
         }
+        .contentMargins(.top, 0, for: .scrollContent) // v5.0.7: 上の余白を詰める
         .smScreen() // v3.9: アマダの赤の背景
         // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
         .navigationTitle("SHEET MASTER")
@@ -314,10 +323,58 @@ struct HomeView: View {
                       allowsMultipleSelection: true) { result in
             importDXF(result)
         }
-        .sheet(isPresented: $showPaste, onDismiss: {
-            if let id = pastedID { pastedID = nil; openID = id }
-        }) {
-            NavigationStack { PasteImportSheet { id in pastedID = id } }
+        // v5.0.7: ペーストしたあと、図面の写真を付けるか聞く(付けなければそのまま結果へ)
+        .confirmationDialog("図面の写真を付けますか?", isPresented: $askPastePhoto, titleVisibility: .visible) {
+            if !images.isEmpty {
+                Button("①に入れてある写真を付ける(\(images.count)枚)") {
+                    finishPasted(with: images)
+                }
+            }
+            // 確認の表示が閉じきってから開く(すぐ開くと出ないことがある)
+            Button("写真を選ぶ") {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    pastePhotoPicker = true
+                }
+            }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("撮る") {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        pasteCamera = true
+                    }
+                }
+            }
+            Button("付けずに進む") { finishPasted(with: []) }
+            Button("やめる", role: .cancel) { pendingPasted = nil }
+        } message: {
+            Text("写真を付けると、結果の画面で図面と見比べられます。付けなくても作れます。")
+        }
+        .photosPicker(isPresented: $pastePhotoPicker, selection: $pastePhotoPick, matching: .images)
+        .onChange(of: pastePhotoPick) { _, item in
+            guard let item else { return }
+            pastePhotoLoading = true
+            pastePhotoPick = nil
+            Task { @MainActor in
+                var picked: [UIImage] = []
+                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { picked = [img] }
+                pastePhotoLoading = false
+                finishPasted(with: picked)
+            }
+        }
+        .onChange(of: pastePhotoPicker) { _, shown in
+            // 写真を選ばずに閉じたときは、写真なしで進む(選んだときは上で進む)
+            guard !shown else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if pendingPasted != nil && pastePhotoPick == nil && !pastePhotoLoading { finishPasted(with: []) }
+            }
+        }
+        .sheet(isPresented: $pasteCamera) {
+            CameraPicker { img in
+                Task { @MainActor in finishPasted(with: img.map { [$0] } ?? []) }
+            }
+            .ignoresSafeArea()
         }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
@@ -352,13 +409,24 @@ struct HomeView: View {
         }
         do {
             let rec = try DrawingReader.importPasted(text)
-            store.upsert(rec)
-            PlanStore.shared.countNewDrawing()
             pasteMessage = nil
-            openID = rec.id
+            // v5.0.7: 作る前に「図面の写真を付けますか?」と聞く
+            pendingPasted = rec
+            askPastePhoto = true
         } catch {
             pasteMessage = error.localizedDescription
         }
+    }
+
+    /// v5.0.7: ペーストで作った図面を保存して、結果の画面を開く(写真があれば付ける)。2回呼ばれても1回だけ作る
+    @MainActor private func finishPasted(with photos: [UIImage]) {
+        guard var rec = pendingPasted else { return }
+        pendingPasted = nil
+        let names = photos.compactMap { store.storeImage($0) }
+        if !names.isEmpty { rec.imageFiles = names }
+        store.upsert(rec)
+        PlanStore.shared.countNewDrawing()
+        openID = rec.id
     }
 
     // MARK: v3.9 今月の読み取り枚数
@@ -975,7 +1043,35 @@ struct HomeBrandHeader: View {
                 .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 8)
+    }
+}
+
+/// v5.0.7: 横長の金色のボタンの中身(目立たせたいボタン用)
+struct GoldWideButtonLabel: View {
+    let title: String
+    let systemImage: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: systemImage)
+                .font(.system(size: 20, weight: .semibold))
+            Text(title)
+                .font(.system(size: 17, weight: .heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .foregroundStyle(Theme.red)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Theme.goldLight.opacity(0.7), lineWidth: 1)
+        )
+        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
