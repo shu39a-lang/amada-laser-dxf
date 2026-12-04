@@ -391,9 +391,9 @@ enum ReadKind: String, CaseIterable, Identifiable, Codable {
     }
     var costHint: String {
         switch self {
-        case .flat: return "AIに1回・安い(目安 数円〜10円)"
-        case .bent: return "AIに1回(目安 10〜30円)"
-        case .assembly: return "部品を洗い出してから1部品ずつ読む(数十円〜)"
+        case .flat: return "正確に読む・速め(1〜2分)"
+        case .bent: return "正確に読む(2〜3分・目安 20〜30円)"
+        case .assembly: return "正確に読む(2〜3分・目安 20〜30円)"
         }
     }
 }
@@ -420,7 +420,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.9"
+    static let version = "5.0.10"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

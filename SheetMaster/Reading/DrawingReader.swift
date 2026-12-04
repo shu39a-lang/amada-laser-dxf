@@ -1727,9 +1727,10 @@ extension DrawingReader {
                        images: [UIImage],
                        into base: DrawingRecord,
                        hints: String,
+                       fast: Bool = false,
                        progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         try await CostLedger.$drawingID.withValue(base.id) {
-            try await readChatStyleBody(kind: kind, images: images, into: base, hints: hints, progress: progress)
+            try await readChatStyleBody(kind: kind, images: images, into: base, hints: hints, fast: fast, progress: progress)
         }
     }
 
@@ -1737,17 +1738,20 @@ extension DrawingReader {
                                    images: [UIImage],
                                    into base: DrawingRecord,
                                    hints: String,
+                                   fast: Bool,
                                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         await progress("写真を準備中…")
         let prepared = ImagePreprocessor.prepareSimple(images, grid: 1)
         guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
         let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        // v5.0.10: 平板は考える量を減らして速く読む(読み方は同じ「正確」)。曲げ板・組立品は今まで通り
+        let budget = fast ? 3000 : 8000
 
-        await progress("チャットと同じ指示文で読み取り中…(2〜3分)")
+        await progress(fast ? "正確に読み取り中…(平板・1〜2分)" : "正確に読み取り中…(2〜3分)")
         let counter = ReceiveCounter()
         let onProgress: (Int) -> Void = { n in
             if let total = counter.add(n) {
-                Task { @MainActor in progress("チャットと同じ指示文で読み取り中…(受信 \(total)字)") }
+                Task { @MainActor in progress("正確に読み取り中…(受信 \(total)字)") }
             }
         }
         var content = ClaudeClient.imageBlocks(prepared, cacheLast: false)
@@ -1761,13 +1765,13 @@ extension DrawingReader {
         do {
             // v4.4.3 で low にしたら、ヒンジ金具の形がまったく読めなかった。v4.4.4 で medium(8000)に戻す
             out = try await main.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                               thinkingBudget: 8000, onProgress: onProgress)
+                                               thinkingBudget: budget, onProgress: onProgress)
         } catch ClaudeError.refused {
             refusedFirst = true
             let otherModel = settings.model == "claude-opus-5-5" ? "claude-sonnet-5-5" : "claude-opus-5-5"
             let other = ClaudeClient(apiKey: client.apiKey, model: otherModel)
             out = try await other.callPlainJSON(system: system, content: content, maxTokens: 20000,
-                                                thinkingBudget: 8000, onProgress: onProgress)
+                                                thinkingBudget: budget, onProgress: onProgress)
         }
         let data = try JSONSerialization.data(withJSONObject: out)
         var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
@@ -1775,7 +1779,7 @@ extension DrawingReader {
         r.createdAt = base.createdAt
         r.imageFiles = base.imageFiles
         r.hints = h.isEmpty ? nil : h
-        r.analysis = "チャットと同じ指示文で読み取り(\(settings.model))"
+        r.analysis = "チャットと同じ指示文で読み取り(\(settings.model)\(fast ? "・平板は速め" : ""))"
         // v4.4.3: 送り直しがあったら、その理由を「図面の注記」に残す(費用が何回分かかったか分かるように)
         let retries = RetryLog.shared.items
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }

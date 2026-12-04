@@ -117,18 +117,7 @@ struct HomeView: View {
             Section {
                 ReadKindPicker(kindRaw: $kindRaw)
                     .disabled(running)
-                // v4.4.3: 平板・曲げ板の読み方を最初の画面で選ぶ(設定と同じ値)
-                if kind != .assembly && store.settings.provider == .claude {
-                    Picker("読み方", selection: Binding(
-                        get: { ["auto", "quick", "chat"].contains(store.settings.readModeID) ? store.settings.readModeID : "auto" },
-                        set: { store.settings.readMode = $0 })) {
-                        Text("自動").tag("auto")
-                        Text("速い").tag("quick")
-                        Text("正確").tag("chat")
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(running)
-                }
+                // v5.0.10: 「自動・速い・正確」の切り替えは外した。どの種類も「正確」で読む(平板だけ速め)
             } header: {
                 Text("図面の種類")
             } footer: {
@@ -184,9 +173,7 @@ struct HomeView: View {
                 }
             } footer: {
                 if running {
-                    Text(kind == .assembly
-                         ? "まず部品を洗い出します(1〜2分)。次の画面で部品の分け方を確かめてから、展開を読みます。受信している文字数が増えていれば正常です。"
-                         : "\(kind.label)として、形と表題欄を1回で読みます。受信している文字数が増えていれば正常です。")
+                    Text("\(kind.label)として、部品の形と表題欄を1回で正確に読みます。受信している文字数が増えていれば正常です。")
                 }
             }
 
@@ -382,16 +369,16 @@ struct HomeView: View {
     }
 
     /// v4.4.3: 種類と読み方の目安
+    /// v5.0.10: どの種類も「正確」(チャットと同じ指示文)で読む。平板は考える量を減らして速め
     private var readHint: String {
-        if kind == .assembly { return kind.costHint + "。" }
-        if store.settings.provider != .claude { return "Google Gemini で読みます(設定で切り替え)。" }
-        if store.settings.readModeID == "auto" {
-            return "自動: まず「速い」で読み(数秒・約2円)、円弧・斜辺・円弧長穴など「速い」で読めない形のときだけ、自動で「正確」で読み直します(さらに1〜3分・20円台)。"
+        switch kind {
+        case .flat:
+            return "正確に読みます(平板は速め・1〜2分)。"
+        case .bent:
+            return "正確に読みます(2〜3分)。"
+        case .assembly:
+            return "正確に読みます(2〜3分)。とても複雑な組立品は読み切れない所が出ることがあります。そのときは下の「① Claudeに送る指示文をコピー」から、Claudeのチャットで読んでください。"
         }
-        if store.settings.readModeID == "chat" {
-            return ""   // v5.0.5: 「正確」の説明文は不要になったので出さない
-        }
-        return "速い: 数字だけを読み、形はアプリが組み立てます(数秒・約2円)。長方形の面を曲げた形向け。円弧・斜辺・円弧長穴などがあると読めないので、そのときは「正確」かチャットで読んでください。"
     }
 
     // MARK: v4.2.6 コピーしたClaudeの答えから、すぐ図面を作る
@@ -576,27 +563,11 @@ struct HomeView: View {
                 r.analysis = "Gemini(\(gem.model))で読み取り"
                 result = r
                 store.upsert(result)
-            } else if kind == .assembly {
-                // v3.6: ここでは部品の洗い出しまで。展開は「部品を確かめる」画面で確かめてから読む
-                result = try await reader.readInventory(images: images, into: rec, hints: hints) { text in progressText = text }
-                store.upsert(result)
-                // v4.0: 部品を確かめている間に、展開を裏で先に読んでおく(時間短縮)
-                Prefetcher.shared.start(record: result, images: images, reader: reader)
             } else {
-                // v4.1: 平板・曲げ板はAIに1回で、形まで読む
-                // v4.4.0: 「数字だけ速く読む」(初期の版と同じ考え方。AIは数字だけ、形はアプリが組み立てる)
-                switch store.settings.readModeID {
-                case "auto":
-                    // v4.4.6: まず速いで読み、読めない形なら自動で正確に読み直す
-                    result = try await reader.readAuto(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
-                case "quick":
-                    result = try await reader.readQuick(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
-                case "chat":
-                    // v4.4.1: チャットと同じ指示文(sheetmaster-1)で、考える量を決めて読む
-                    result = try await reader.readChatStyle(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
-                default:
-                    result = try await reader.readSimple(kind: kind, images: images, into: rec, hints: hints) { text in progressText = text }
-                }
+                // v5.0.10: 平板・曲げ板・組立品のどれも「正確」(チャットと同じ指示文)で1回で読む。
+                //  不正確なまま速く出すより、正確に出す方を優先(作者の判断)。平板だけ考える量を減らして速め
+                result = try await reader.readChatStyle(kind: kind, images: images, into: rec, hints: hints,
+                                                        fast: kind == .flat) { text in progressText = text }
                 store.upsert(result)
             }
             CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
@@ -680,7 +651,7 @@ struct HelpView: View {
             "「① 図面を入れる」で「撮る」か「写真を選ぶ」(最大4枚)。図面全体を真上から、影や光の反射が入らないように撮ります。数字が小さい所はアップの写真を足します",
             "以前に同じ品物を作ったことがあれば、抜いた実物の板の写真も一緒に入れると、板の分け方と形が正確になります",
             "「図面の種類」を選びます: 平板(曲げなし・1枚)/曲げ板(曲げ部品・数枚まで)/組立品(部品がたくさん)",
-            "平板・曲げ板では「読み方」も選べます: 自動(おすすめ。まず速く読み、読めない形のときだけ正確に読み直す)/速い(数秒・約2円)/正確(1〜3分・20円台)",
+            "どの種類も「正確」に読みます(平板は速めで1〜2分、曲げ板・組立品は2〜3分)。とても複雑な組立品は読み切れない所が出ることがあるので、そのときは「B. Claudeのチャットで読む」を使ってください",
             "「前提」の欄に、わかっていることを1行に1つずつ書きます(空でもよい)。例:「曲げは2カ所」。「見本から選ぶ」で書き方の例を選んで入れられます",
             "「読み取る」を押します。「終わったら音で知らせる」をオンにしておくと、終わったときに控えめな音で知らせます",
             "組立品のときは、先に部品の一覧が出ます。いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。よければ「この部品で展開を読む」を押します",

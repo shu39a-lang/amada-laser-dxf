@@ -1299,23 +1299,18 @@ struct ReadKindSwitchSection: View {
         let imgs = d.imageFiles.compactMap { store.loadImage($0) }
         guard !imgs.isEmpty else { throw ClaudeError.noToolResult("元の写真がありません") }
         let reader = DrawingReader(apiKey: try await AIAccess.claudeKey(store), settings: store.settings)
-        if k == .assembly {
-            var result = try await reader.readInventory(images: imgs, into: d, hints: d.hints ?? "", progress: progress)
-            let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
-            for var p in kept {
-                if result.parts.contains(where: { $0.partKey == p.partKey }) { p.partKey = PartOps.newKey(result) }
-                result.parts.append(p)
-            }
-            result.kindSuggestion = nil
-            result.kindSuggestionNote = nil
-            store.upsert(result)
-            Prefetcher.shared.start(record: result, images: imgs, reader: reader)
-            DoneChime.shared.done(success: true, title: result.title)
-        } else {
-            let result = try await reader.readSimple(kind: k, images: imgs, into: d, hints: d.hints ?? "", progress: progress)
-            store.upsert(result)
-            DoneChime.shared.done(success: true, title: result.title)
+        // v5.0.10: 別の種類での読み直しも「正確」で(平板だけ速め)。手で足した部品・取り込んだDXFは残す
+        var result = try await reader.readChatStyle(kind: k, images: imgs, into: d, hints: d.hints ?? "",
+                                                    fast: k == .flat, progress: progress)
+        let kept = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+        for var p in kept {
+            if result.parts.contains(where: { $0.partKey == p.partKey }) { p.partKey = PartOps.newKey(result) }
+            result.parts.append(p)
         }
+        result.kindSuggestion = nil
+        result.kindSuggestionNote = nil
+        store.upsert(result)
+        DoneChime.shared.done(success: true, title: result.title)
     }
 }
 

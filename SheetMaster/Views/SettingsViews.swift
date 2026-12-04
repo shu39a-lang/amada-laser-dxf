@@ -38,19 +38,7 @@ struct SettingsView: View {
                 Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。\n自動読み取りでは、図面の写真を Anthropic社の Claude に送ります(初めて読み取るときに確認します)。")
             }
             // v5.0.9: Google Gemini の欄は外した(読み取りは Claude だけ)
-            // v4.4.0: 数字だけ速く読む
-            Section {
-                Picker("平板・曲げ板の読み方", selection: Binding(
-                    get: { store.settings.readModeID },
-                    set: { store.settings.readMode = $0 })) {
-                    Text("自動(おすすめ)").tag("auto")
-                    Text("速い(数字だけ・数円)").tag("quick")
-                    Text("正確(チャットと同じ指示文・20〜30円)").tag("chat")
-                    Text("今までの読み方").tag("legacy")
-                }
-            } footer: {
-                Text("自動: まず「速い」で読み、AIが「長方形でない」「円弧」「斜辺」などで読めないと答えたときだけ、自動で「正確」で読み直します。\n速い: AIには寸法・穴・材質などの数字だけを読ませ、展開の形はアプリが組み立てます(30秒〜1分の見込み)。斜めの辺・円弧の端・円弧長穴などは苦手です。\n正確: Claudeのチャットで読ませるときと同じ指示文で、考える量を決めて読みます(2〜3分の見込み)。AIモデルは下の「読み取り」の設定を使います。\n前提の欄には「曲げは2回」のような短い一言だけを入れてください(指示文を丸ごと入れないでください)。")
-            }
+            // v5.0.10: 「平板・曲げ板の読み方」(自動・速い・正確)は外した。どれも「正確」で読む
             Section("読み取り") {
                 Picker("AIモデル", selection: $store.settings.model) {
                     ForEach(AppSettings.models.indices, id: \.self) { i in
