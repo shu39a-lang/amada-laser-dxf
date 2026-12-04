@@ -18,6 +18,8 @@ struct HomeView: View {
     @State private var hints = ""
     /// v3.9: 使い方の画面
     @State private var showHelp = false
+    /// v5.0.12: Claudeのチャットで読む、くわしい手順
+    @State private var showChatGuide = false
     /// v4.2: Claudeの答えを貼り付けて作る
     /// v5.0.7: ペーストで作った図面(写真を付けるか聞いている間だけ持つ)
     @State private var pendingPasted: DrawingRecord?
@@ -135,9 +137,12 @@ struct HomeView: View {
                 TemplateBar(set: .hints(kind), text: $hints)
                     .disabled(running)
             } header: {
-                Text("前提(わかれば・空でもOK)")
-            } footer: {
-                Text("わかっていることを入力すると、より正確に読み取れます(1行に1つずつ)。")
+                // v5.0.12: 説明は見出しのすぐ下に
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("前提(わかれば・空でもOK)")
+                    Text("わかっていることを入力すると、より正確に読み取れます(1行に1つずつ)。")
+                        .font(.caption).fontWeight(.regular).textCase(nil)
+                }
             }
 
             Section {
@@ -185,9 +190,19 @@ struct HomeView: View {
             // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
             Section {
                 // v5.0.12: このボタンの使い道の説明
-                Text("組立品など複雑な図面で正確に読めなかったときは、図面の種類を変えて読み直すか、下のボタンで指示文をコピーし、図面の写真と一緒にClaudeのチャットに送ってください。それでも合わないときは、チャットで図面の説明を足しながらやり取りしてください。")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.goldText)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("読み取りが合わないとき").font(.subheadline.bold())
+                    Text("1. 結果の画面で、違う部品の「指示して読み直す」に一言添えて読み直す")
+                    Text("2. それでも合わなければ、下のボタンで指示文をコピーし、Claudeのアプリに貼り付けて図面の写真を付けて送る(説明を足しながらやり取り)")
+                    Button { showChatGuide = true } label: {
+                        Label("くわしい手順を見る", systemImage: "questionmark.circle")
+                            .font(.footnote.bold())
+                    }
+                    .buttonStyle(.borderless)
+                    .padding(.top, 2)
+                }
+                .font(.footnote)
+                .foregroundStyle(Theme.goldText)
                 // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
                 // v5.0.7: ①を金色の大きなボタンにして目立たせた
                 Button {
@@ -220,9 +235,8 @@ struct HomeView: View {
                 if let m = dxfMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
-            } footer: {
-                Text("Claudeの答え: ①で指示文をコピーし、Claudeのアプリに図面の写真と一緒に送ります。返ってきた答えをコピーして戻り、②の「ペースト」を押すと「図面の写真を付けますか?」と聞きます。付ける(見比べに使えます)か、付けずに進むかを選ぶと、結果の画面が開きます。\nDXF: パソコンで作ったDXFを「ファイル」アプリ・iCloud・OneDrive・Googleドライブから選びます(いくつでも。選んだ分が1件の図面の部品になります)。形もDXFも変えずにそのまま送ります。\nどちらもAIの費用はかかりません。")
             }
+            // v5.0.12: DXFの取り込みの下の長い説明は外した(使い方の画面にある)
 
             // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
             Section {
@@ -299,6 +313,9 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showSettings) {
             NavigationStack { SettingsView() }
+        }
+        .sheet(isPresented: $showChatGuide) {
+            NavigationStack { ChatGuideView() }
         }
         .sheet(isPresented: $showHelp) {
             NavigationStack { HelpView() }
@@ -1138,5 +1155,60 @@ struct GoldTile: View {
         .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
         .opacity(enabled ? 1 : 0.45)
         .contentShape(RoundedRectangle(cornerRadius: 22))
+    }
+}
+
+
+// MARK: - v5.0.12 Claudeのチャットで読む、くわしい手順(コピー・貼り付けに慣れていない人向け)
+
+struct ChatGuideView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    private let steps: [(String, String)] = [
+        ("指示文をコピーする", "SHEET MASTER の「① Claudeに送る指示文をコピー」を押します。読み取りの指示文が、自動でコピーされます(画面には何も出ませんが、覚えた状態になっています)。"),
+        ("Claude のアプリを開く", "ホーム画面に戻り、Claude のアプリを開きます。新しいチャットを始めます。"),
+        ("指示文を貼り付ける", "文字を入れる欄を指で長押しし、出てきた「ペースト」を押します。長い指示文が入ります。"),
+        ("図面の写真を付ける", "入力欄の横の「+」(またはクリップ・カメラのマーク)を押し、図面の写真を選びます。"),
+        ("送る", "送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。"),
+        ("答えをコピーする", "答えが出終わったら、答えの下にあるコピーのボタン(四角が2つ重なったマーク)を押します。答えの全体がコピーされます。説明文が混ざっていても大丈夫です。"),
+        ("SHEET MASTER に戻って「ペースト」", "SHEET MASTER に戻り、「② Claudeの答えをコピーしたら」の横の「ペースト」を押します。"),
+        ("写真を付けるか選ぶ", "「図面の写真を付けますか?」と聞かれます。写真を付けると、結果の画面で図面と見比べられます。選ぶと結果の画面が開きます。"),
+    ]
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Array(steps.enumerated()), id: \.offset) { pair in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(pair.offset + 1)")
+                            .font(.system(.headline, design: .serif).weight(.heavy))
+                            .foregroundStyle(Theme.red)
+                            .frame(width: 26, height: 26)
+                            .background(Circle().fill(Theme.goldGradient))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(pair.element.0).font(.headline)
+                            Text(pair.element.1).font(.subheadline)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: {
+                Text("Claudeのチャットで読む手順").textCase(nil)
+            } footer: {
+                Text("AIの費用はかかりません(Claude の契約の範囲内)。")
+            }
+            Section {
+                Text("同じチャットの中で、違っている所を書いて送ります。\n例:「部品2の右の穴は、左端から50の位置です」「曲げは2カ所です」\n新しい答えが出たら、もう一度コピーして SHEET MASTER の「ペースト」を押します(新しい図面として作られます。前のものは一覧から左へスワイプで消せます)。")
+                    .font(.subheadline)
+            } header: {
+                Text("答えが合わないとき").textCase(nil)
+            }
+        }
+        .smScreen()
+        .navigationTitle("くわしい手順")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } }
+        }
     }
 }
