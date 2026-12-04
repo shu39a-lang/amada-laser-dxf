@@ -61,6 +61,11 @@ enum Theme {
     static let tileBottom = rgb(0x55101A)
     /// v5.0.20: 選んでいない「図面の種類」のボタンの地の色
     static let tileDim = rgb(0x3A1A1E)
+    /// v5.0.21: 立体の「厚み」の色(金のボタンの下・大きなタイルの下・題字の奥)
+    static let goldEdge = rgb(0x7A5420)
+    static let tileEdge = rgb(0x2A060B)
+    static let titleEdge = rgb(0x8A6226)
+    static let titleEdgeDark = rgb(0x4A300E)
 
     /// 画面全体の背景(上が少し明るい、深いボルドー)
     static var backdrop: RadialGradient {
@@ -109,5 +114,115 @@ struct GreenSwitchStyle: ToggleStyle {
         Toggle(configuration)
             .toggleStyle(.switch)
             .tint(Color.green)
+    }
+}
+
+// MARK: - v5.0.20(5.0.21) 立体的なボタン
+//  どの画面のボタンも、上が明るく下が暗い面・上の縁の光・下の「厚み」・影で、押せる板のように見せる。
+//  押している間は少し沈む(厚みと影が小さくなる)。
+//  .bordered → .smRaised、.borderedProminent → .smRaisedProminent に置き換えた(.tint の色はそのまま効く)
+
+/// ボタンの「厚み」と光の共通の部品
+private struct RaisedPlate<S: ShapeStyle>: View {
+    let fill: S
+    let base: Color?
+    let border: AnyShapeStyle
+    let radius: CGFloat
+    let pressed: Bool
+    var depth: CGFloat = 3
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        ZStack {
+            // 下の厚み(同じ形を暗くして少し下にずらす)
+            shape.fill(Color.black.opacity(0.55))
+                .offset(y: pressed ? 1 : depth)
+            if let base { shape.fill(base) }
+            shape.fill(fill)
+            // 面の光(上が明るく、下が暗い)
+            shape.fill(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.black.opacity(0.22)],
+                                      startPoint: .top, endPoint: .bottom))
+            // 上の縁の細い光
+            shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.65), Color.white.opacity(0.0)],
+                                              startPoint: .top, endPoint: .center), lineWidth: 1)
+            shape.strokeBorder(border, lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(pressed ? 0.25 : 0.45), radius: pressed ? 1.5 : 4, y: pressed ? 1 : 3)
+    }
+}
+
+struct SMRaisedButtonStyle: ButtonStyle {
+    var prominent: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        Body(configuration: configuration, prominent: prominent)
+    }
+
+    private struct Body: View {
+        let configuration: ButtonStyleConfiguration
+        let prominent: Bool
+        @Environment(\.controlSize) private var size
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            let pad: (h: CGFloat, v: CGFloat, r: CGFloat) = {
+                switch size {
+                case .mini: return (8, 4, 7)
+                case .small: return (10, 5, 8)
+                case .large, .extraLarge: return (18, 12, 13)
+                default: return (13, 8, 10)
+                }
+            }()
+            let pressed = configuration.isPressed
+            Group {
+                if prominent {
+                    configuration.label
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, pad.h).padding(.vertical, pad.v)
+                        .background(RaisedPlate(fill: TintShapeStyle(), base: nil,
+                                                border: AnyShapeStyle(Color.black.opacity(0.25)),
+                                                radius: pad.r, pressed: pressed))
+                } else {
+                    configuration.label
+                        .foregroundStyle(.tint)
+                        .padding(.horizontal, pad.h).padding(.vertical, pad.v)
+                        .background(RaisedPlate(fill: TintShapeStyle().opacity(0.2), base: Color(white: 0.13),
+                                                border: AnyShapeStyle(TintShapeStyle().opacity(0.45)),
+                                                radius: pad.r, pressed: pressed))
+                }
+            }
+            .offset(y: pressed ? 2 : 0)
+            .scaleEffect(pressed ? 0.985 : 1)
+            .opacity(enabled ? 1 : 0.45)
+            .animation(.easeOut(duration: 0.08), value: pressed)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
+/// 自分で形を描いているボタン(金のボタン・大きなタイルなど)に、押したときの沈みだけを足す
+struct SMPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .offset(y: configuration.isPressed ? 2 : 0)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .brightness(configuration.isPressed ? -0.04 : 0)
+            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == SMRaisedButtonStyle {
+    static var smRaised: SMRaisedButtonStyle { SMRaisedButtonStyle(prominent: false) }
+    static var smRaisedProminent: SMRaisedButtonStyle { SMRaisedButtonStyle(prominent: true) }
+}
+
+extension ButtonStyle where Self == SMPressStyle {
+    static var smPress: SMPressStyle { SMPressStyle() }
+}
+
+extension View {
+    /// 金のボタン・タイルの下に付ける「厚み」(同じ形を濃い色で少し下に)
+    func smThickness<S: Shape>(_ shape: S, color: Color, depth: CGFloat = 4) -> some View {
+        self.background(shape.fill(color).offset(y: depth))
     }
 }

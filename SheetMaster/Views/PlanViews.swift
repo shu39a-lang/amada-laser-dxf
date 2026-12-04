@@ -174,7 +174,7 @@ struct PlanBanner: View {
                 .background(Capsule().fill(Theme.gold.opacity(0.12)))
                 .overlay(Capsule().stroke(Theme.gold.opacity(0.4), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.smPress)
         }
     }
 }

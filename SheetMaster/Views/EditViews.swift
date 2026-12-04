@@ -129,7 +129,7 @@ struct PartEditSheet: View {
                                             Text("要確認: " + c).font(.caption2).foregroundStyle(.orange)
                                             Spacer()
                                             Button("確定") { v.check = nil }
-                                                .font(.caption2).buttonStyle(.bordered)
+                                                .font(.caption2).buttonStyle(.smRaised)
                                         }
                                     }
                                     HStack {
@@ -172,7 +172,7 @@ struct PartEditSheet: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.smRaisedProminent)
                         .tint(.green)
                         .disabled(remaining > 0)
                         .listRowBackground(Color.clear)
@@ -255,7 +255,7 @@ struct HoleEditor: View {
                     Spacer()
                     // v3.6: 実物・図面で確かめたら確定にする(オレンジの印が消える)
                     Button("確定") { hole.check = nil }
-                        .font(.caption2).buttonStyle(.bordered)
+                        .font(.caption2).buttonStyle(.smRaised)
                 }
             }
         }
@@ -459,7 +459,7 @@ struct FacesEditor: View {
                                 Text(c).font(.caption2)
                                 Spacer()
                                 Button("確定") { ft.hole.check = nil }
-                                    .font(.caption2).buttonStyle(.bordered)
+                                    .font(.caption2).buttonStyle(.smRaised)
                             }
                         }
                     }
@@ -957,7 +957,7 @@ struct TemplateBar: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .goldOutlineButton()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.smPress)
                 Text("選んで入れたあと、「○」の所を数字などに直してください").font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("タップで入る(○の所は数字などを入れる)").font(.caption2).foregroundStyle(.secondary)
@@ -965,7 +965,7 @@ struct TemplateBar: View {
                     HStack(spacing: 6) {
                         ForEach(set.items) { t in
                             Button(t.title) { tap(t) }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.smRaised)
                                 .font(.caption.bold())
                         }
                     }
@@ -978,7 +978,7 @@ struct TemplateBar: View {
                             Button { append(p) } label: {
                                 Label(p, systemImage: "star.fill").lineLimit(1).frame(maxWidth: 220)
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(.smRaised)
                             .tint(.yellow)
                             .font(.caption)
                             .contextMenu {
@@ -1438,7 +1438,7 @@ struct SamplePickerSheet: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 8)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .foregroundStyle(Theme.red)
                 .disabled(picked.isEmpty)
                 .padding()

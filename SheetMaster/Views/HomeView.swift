@@ -76,13 +76,13 @@ struct HomeView: View {
                         Button { showCamera = true } label: {
                             GoldTile(title: "撮 る", systemImage: "camera", step: "1")
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.smPress)
                         .disabled(images.count >= 4 || running)
                     }
                     PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
                         GoldTile(title: "写真を選ぶ", systemImage: "photo", step: "1")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.smPress)
                     .disabled(running)
                 }
                 .padding(.vertical, 4)
@@ -171,7 +171,7 @@ struct HomeView: View {
                     }
                     .goldWideButton()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.smPress)
                 .padding(.vertical, 6)   // v5.0.12: ほかの2つのボタンと同じ幅・高さ(カードの中)
                 // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
                 Toggle(isOn: $chimeOn) {
@@ -220,7 +220,7 @@ struct HomeView: View {
                     }
                     .goldOutlineButton()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.smPress)
                 .padding(.vertical, 6)
                 HStack(spacing: 10) {
                     StepBadge(text: "B", style: .outline)
@@ -704,6 +704,8 @@ struct StepHeader: View {
                 .font(.system(.headline, design: .serif).weight(.heavy)).foregroundStyle(Theme.red)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Theme.goldGradient))
+                .overlay(Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.7), .clear], startPoint: .top, endPoint: .center), lineWidth: 1))
+                .shadow(color: .black.opacity(0.45), radius: 2, y: 2)
             Text(title).font(.title3.bold()).foregroundStyle(.white)
         }
     }
@@ -1068,9 +1070,19 @@ struct ReadKindPicker: View {
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
                             .stroke(on ? Theme.gold : Theme.gold.opacity(0.3), lineWidth: on ? 2 : 1)
                     )
+                    // v5.0.21: 立体感。選んだものは浮き上がり、選んでいないものは低い
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(LinearGradient(colors: [Color.white.opacity(on ? 0.18 : 0.08), Color.white.opacity(0.0)], startPoint: .top, endPoint: .center))
+                            .padding(2)
+                            .allowsHitTesting(false)
+                    )
+                    .smThickness(RoundedRectangle(cornerRadius: 14, style: .continuous),
+                                 color: on ? Theme.tileEdge : Color.black.opacity(0.5), depth: on ? 5 : 2)
+                    .shadow(color: .black.opacity(on ? 0.5 : 0.3), radius: on ? 6 : 2, y: on ? 5 : 2)
                     .contentShape(RoundedRectangle(cornerRadius: 14))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.smPress)
                 .opacity(enabled ? 1 : 0.5)
             }
         }
@@ -1165,21 +1177,47 @@ struct PasteImportSheet: View {
 
 // MARK: - v5.0.1 トップ画面の名前と大きなボタン(ボルドー × ゴールド)
 
+/// v5.0.21: 立体の金文字(1行)
+struct EmbossedTitle: View {
+    let text: String
+
+    private func word() -> some View {
+        Text(text)
+            .font(.system(size: 46, weight: .black, design: .serif))
+            .tracking(6)
+    }
+
+    var body: some View {
+        ZStack {
+            // 厚み: 濃い金茶を少しずつ右下へ重ねる(奥ほど暗い)
+            ForEach((1...5).reversed(), id: \.self) { i in
+                word()
+                    .foregroundStyle(i >= 4 ? Theme.titleEdgeDark : Theme.titleEdge)
+                    .offset(x: CGFloat(i) * 0.5, y: CGFloat(i) * 1.0)
+            }
+            // 表の面(金のグラデーション)
+            word().foregroundStyle(Theme.goldGradient)
+            // 上半分の光
+            word().foregroundStyle(LinearGradient(colors: [Color.white.opacity(0.55), Color.white.opacity(0.0)],
+                                                  startPoint: .top, endPoint: .center))
+        }
+        .shadow(color: .black.opacity(0.6), radius: 6, x: 2, y: 7)
+    }
+}
+
 /// 「SHEET MASTER」(金色のセリフ体・2段)と、サブタイトル
 struct HomeBrandHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // v5.0.21: 金の板を彫り出したような立体の文字(下に厚み・上に光・濃い影)
             VStack(alignment: .leading, spacing: -6) {
-                Text("SHEET")
-                Text("MASTER")
+                EmbossedTitle(text: "SHEET")
+                EmbossedTitle(text: "MASTER")
             }
-            .font(.system(size: 46, weight: .black, design: .serif))
-            .tracking(6)
             .lineLimit(1)
             .minimumScaleFactor(0.6)
-            .foregroundStyle(Theme.goldGradient)
-            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("SHEET MASTER")
             Rectangle()
                 .fill(LinearGradient(colors: [Theme.gold, Theme.gold.opacity(0)], startPoint: .leading, endPoint: .trailing))
                 .frame(width: 64, height: 2)
@@ -1225,8 +1263,17 @@ extension View {
             .frame(maxWidth: .infinity, minHeight: 58)
             .padding(.horizontal, 12)
             .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.goldLight.opacity(0.7), lineWidth: 1))
-            .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+            // v5.0.21: 立体感(上半分の光・上の縁の光・下の金の厚み)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.0)], startPoint: .top, endPoint: .center))
+                    .padding(2)
+                    .allowsHitTesting(false)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [Color.white.opacity(0.9), Theme.goldDeep.opacity(0.8)], startPoint: .top, endPoint: .bottom), lineWidth: 1.2))
+            .smThickness(RoundedRectangle(cornerRadius: 16, style: .continuous), color: Theme.goldEdge, depth: 5)
+            .shadow(color: .black.opacity(0.55), radius: 8, y: 7)
             .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 }
@@ -1239,8 +1286,13 @@ extension View {
             .foregroundStyle(Theme.gold)
             .frame(maxWidth: .infinity, minHeight: 54)
             .padding(.horizontal, 12)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.18)))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.gold, lineWidth: 1.2))
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [Theme.tileTop.opacity(0.55), Color.black.opacity(0.35)], startPoint: .top, endPoint: .bottom)))
+            // v5.0.21: 立体感(上の縁の光・下の厚み・影)
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(LinearGradient(colors: [Theme.goldLight, Theme.gold, Theme.goldDeep], startPoint: .top, endPoint: .bottom), lineWidth: 1.4))
+            .smThickness(RoundedRectangle(cornerRadius: 16, style: .continuous), color: Color.black.opacity(0.6), depth: 4)
+            .shadow(color: .black.opacity(0.45), radius: 6, y: 5)
             .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 }
@@ -1262,6 +1314,9 @@ struct StepBadge: View {
                               : (style == .onGold ? AnyShapeStyle(Theme.red) : AnyShapeStyle(Color.clear)))
             )
             .overlay(Circle().stroke(style == .outline ? Theme.gold : Color.clear, lineWidth: 1.2))
+            // v5.0.21: 丸にも上の光と小さな影
+            .overlay(Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(style == .outline ? 0.0 : 0.6), .clear], startPoint: .top, endPoint: .center), lineWidth: 1))
+            .shadow(color: .black.opacity(style == .outline ? 0 : 0.4), radius: 1.5, y: 1.5)
     }
 }
 
@@ -1299,10 +1354,18 @@ struct GoldTile: View {
                 .stroke(LinearGradient(colors: [Theme.goldLight.opacity(0.35), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
                 .padding(1.5)
         )
+        .overlay(
+            // v5.0.21: 上半分の光(立体感)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [Color.white.opacity(0.16), Color.white.opacity(0.0)], startPoint: .top, endPoint: .center))
+                .padding(2)
+                .allowsHitTesting(false)
+        )
         .overlay(alignment: .topLeading) {
             if let step { StepBadge(text: step, style: .filled).padding(10) }
         }
-        .shadow(color: .black.opacity(0.45), radius: 12, y: 8)
+        .smThickness(RoundedRectangle(cornerRadius: 22, style: .continuous), color: Theme.tileEdge, depth: 6)
+        .shadow(color: .black.opacity(0.55), radius: 12, y: 10)
         .opacity(enabled ? 1 : 0.45)
         .contentShape(RoundedRectangle(cornerRadius: 22))
     }

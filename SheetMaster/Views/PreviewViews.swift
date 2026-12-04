@@ -157,7 +157,7 @@ struct FullPreviewView: View {
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 4)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.smRaisedProminent)
                     .foregroundStyle(Theme.red)
                     .padding(.horizontal)
                 }
@@ -210,7 +210,7 @@ struct CompareSheet: View {
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.smRaisedProminent)
                             .tint(.green)
                             Text("違う所があれば「閉じる」で戻り、「確認・変更」で直してから、もう一度見比べてください。")
                                 .font(.caption).foregroundStyle(.secondary)
@@ -976,7 +976,7 @@ struct CompareView: View {
                         .background(Capsule().fill(faceIndex == f.id ? Color.white.opacity(0.18) : Color.white.opacity(0.06)))
                         .overlay(Capsule().stroke(faceIndex == f.id ? levelColor(lv) : Color.clear, lineWidth: 1.5))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.smPress)
                     .foregroundStyle(Color.white)
                 }
             }
@@ -1011,7 +1011,7 @@ struct CompareView: View {
                         .multilineTextAlignment(.center).padding(.horizontal)
                 }
                 Button("やめる") { picking = false; pickNote = nil; resetZoom() }
-                    .font(.caption).buttonStyle(.bordered)
+                    .font(.caption).buttonStyle(.smRaised)
             } else {
                 Text(statusText).font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).padding(.horizontal)
@@ -1025,7 +1025,7 @@ struct CompareView: View {
                     } label: {
                         Label("図をタップして選び直す", systemImage: "hand.tap")
                     }
-                    .font(.caption).buttonStyle(.bordered)
+                    .font(.caption).buttonStyle(.smRaised)
                 }
             }
         }

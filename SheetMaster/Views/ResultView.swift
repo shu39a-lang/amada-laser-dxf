@@ -78,7 +78,7 @@ struct ResultView: View {
                         Label("形から部品を作る", systemImage: "square.on.square.dashed")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.smRaised)
                     .controlSize(.large)
                     Text("L字・コの字・門形などの形を選んで外寸を入れると、曲げ控除表で展開した部品ができます(AIは使いません)。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -90,7 +90,7 @@ struct ResultView: View {
                         Label("板を追加して読む", systemImage: "plus.rectangle.on.rectangle")
                             .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.smRaised)
                     .controlSize(.large)
                     Text("図面に描かれているのに出てこない板(両端の妻板など)があれば、ここから「①の下の台形も板」のように一言書いて追加できます。")
                         .font(.caption).foregroundStyle(.secondary)
@@ -106,7 +106,7 @@ struct ResultView: View {
                                     Spacer()
                                     // AIが板を対象外に分けてしまったとき用
                                     Button("板として読む") { makeLaser(p.id) }
-                                        .font(.caption).buttonStyle(.bordered)
+                                        .font(.caption).buttonStyle(.smRaised)
                                 }
                             }
                         }
@@ -159,7 +159,7 @@ struct ResultView: View {
                         }
                         .padding(.vertical, 10)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.smRaisedProminent)
                     .foregroundStyle(Theme.red)
                     .disabled(laser.isEmpty || !waiting.isEmpty)
                 }
@@ -341,7 +341,7 @@ struct PartCard: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .foregroundStyle(Theme.red)
                 if part.importedDXF == nil {
                     Label(part.isConfirmed ? "確認済み" : "未確認(「確認・変更」で1行ずつ確かめ、最後に「すべて確認しました」を押すと、DXFを作れます)",
@@ -457,7 +457,7 @@ struct PartCard: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.smRaisedProminent)
             .tint(part.isConfirmed || part.importedDXF != nil ? Color.green : Color.orange)
             .foregroundStyle(Color.black)
             // v4.0: 取り込んだDXFはAIで読まないので、読み直しは出さない
@@ -465,7 +465,7 @@ struct PartCard: View {
                 Button(action: onReread) {
                     Label("指示して読み直す", systemImage: "arrow.clockwise").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.smRaised)
                 .controlSize(.large)
             }
         }
@@ -679,7 +679,7 @@ struct InventoryReviewView: View {
                                 }
                                 Spacer()
                                 Button("板にする") { setProcess(p.id, .laser) }
-                                    .font(.caption).buttonStyle(.bordered)
+                                    .font(.caption).buttonStyle(.smRaised)
                                 Button(role: .destructive) {
                                     PartOps.remove(store, drawingID: drawingID, partID: p.id)
                                 } label: { Image(systemName: "trash") }
@@ -716,7 +716,7 @@ struct InventoryReviewView: View {
                     }
                     .padding(.vertical, 10)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .foregroundStyle(Theme.red)
                 .disabled(laser.isEmpty && !running)
                 .padding(.horizontal)
@@ -961,7 +961,7 @@ struct ReviewPartRow: View {
                 Button(role: .destructive, action: onDelete) { Label("削除", systemImage: "trash") }
             }
             .font(.caption)
-            .buttonStyle(.bordered)
+            .buttonStyle(.smRaised)
         }
         .padding(.vertical, 4)
     }
@@ -1031,7 +1031,7 @@ struct ConfirmPartButton: View {
             }
             .padding(.vertical, 6)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.smRaised)
         .tint(confirmed ? Color.green : Color.yellow)
     }
 }
@@ -1097,7 +1097,7 @@ struct ResultStatusBar: View {
                           systemImage: processed ? "checkmark.seal.fill" : "seal")
                         .font(.subheadline.bold())
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.smRaised)
                 .tint(processed ? Color.green : Color.white)
             }
             AICostLine(drawingID: drawingID)
@@ -1130,7 +1130,7 @@ struct ImportDXFSection: View {
                 Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
                     .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.smRaised)
             .controlSize(.large)
             Text("手入力でしか作れない複雑な板などを、パソコンで作ったDXFのまま、この図面の部品として一緒にしておけます。OneDrive・Googleドライブ・iCloud・「ファイル」アプリから選べます(いくつでも)。形もDXFも変えずにそのまま送ります。")
                 .font(.caption)
@@ -1249,7 +1249,7 @@ struct ReadKindSwitchSection: View {
                             Spacer()
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.smRaised)
                     .disabled(running)
                 }
                 if running {
@@ -1351,7 +1351,7 @@ struct KindSuggestionBanner: View {
                         Spacer()
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .tint(Color.yellow)
                 .foregroundStyle(Color.black)
                 .disabled(running)

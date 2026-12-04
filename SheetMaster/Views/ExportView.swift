@@ -87,7 +87,7 @@ struct ExportView: View {
                                 } label: {
                                     Label("DXFを見る", systemImage: "doc.viewfinder").font(.caption.bold())
                                 }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.smRaised)
                             }
                         }
                     }
@@ -103,7 +103,7 @@ struct ExportView: View {
                         }
                         .padding(.vertical, 8)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.smRaisedProminent)
                     .foregroundStyle(Theme.red)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
@@ -186,7 +186,7 @@ struct ExportView: View {
                 }
                 .padding(.vertical, 8)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.smRaisedProminent)
             .tint(.green)
             .disabled(recipients.isEmpty)
             .listRowBackground(Color.clear)
@@ -765,7 +765,7 @@ struct BatchGroupView: View {
                     }
                     .padding(.vertical, 6)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .foregroundStyle(Theme.red)
                 .disabled(chosen.isEmpty)
                 .listRowBackground(Color.clear)
@@ -995,7 +995,7 @@ struct DailyDXFMailView: View {
                     }
                     .padding(.vertical, 8)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.smRaisedProminent)
                 .tint(.green)
                 .disabled(files.isEmpty || recipients.isEmpty)
                 .listRowBackground(Color.clear)

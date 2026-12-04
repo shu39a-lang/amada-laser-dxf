@@ -495,7 +495,8 @@ struct MailSettingsView: View {
                         .autocorrectionDisabled()
                         .onSubmit(add)
                     Button("追加", action: add)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.smRaisedProminent)
+                        .foregroundStyle(Theme.red)
                         .disabled(newAddress.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 if let errorText {
