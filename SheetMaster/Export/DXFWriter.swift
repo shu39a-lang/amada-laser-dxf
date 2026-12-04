@@ -1,9 +1,33 @@
 import Foundation
 import UniformTypeIdentifiers
 
-/// AutoCAD R12 形式(AC1009)のASCII DXF。LINE / ARC / CIRCLE だけを使う(古いCAM・アマダ系ソフトでも読める形)
+/// v5.0.6: DXFの出し方(読み込むソフトに合わせた設定)。
+///  どちらも R12 形式(AC1009・古いソフトでも読める)・単位mm・寸法や文字は入れない。違うのは「線のまとめ方」と「レイヤー名」だけ。
+enum DXFStyle: String, Codable, CaseIterable, Identifiable {
+    /// 国内大手(アマダ・三菱電機・トルンプ・マザック・村田機械など): 線と円弧をそのまま・切断線は CUT レイヤー(今までと同じ)
+    case standard
+    /// 海外製・その他のソフト: 1つの形を「閉じたポリライン」1本にまとめる・レイヤーは 0
+    case generic
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .standard: return "国内大手(アマダ・三菱・トルンプ・マザックなど)"
+        case .generic: return "海外製・その他のソフト"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .standard: return "線と円弧のまま・切断線はCUTレイヤー(今までと同じ形)"
+        case .generic: return "1つの形を閉じた線(ポリライン)1本にまとめる・レイヤー0"
+        }
+    }
+    var cutLayer: String { self == .standard ? "CUT" : "0" }
+    var usePolylines: Bool { self == .generic }
+}
+
+/// AutoCAD R12 形式(AC1009)のASCII DXF。LINE / ARC / CIRCLE(+ v5.0.6 の「その他」では POLYLINE)だけを使う(古いCAM・アマダ系ソフトでも読める形)
 enum DXFWriter {
-    static func dxf(_ b: BuiltPart, includeBendLayer: Bool) -> String {
+    static func dxf(_ b: BuiltPart, includeBendLayer: Bool, style: DXFStyle = .standard) -> String {
         var e: [String] = []
         func g(_ code: Int, _ v: String) { e.append(String(code)); e.append(v) }
         func n(_ v: Double) -> String { String(format: "%.4f", v) }
@@ -20,7 +44,9 @@ enum DXFWriter {
         g(0, "TABLE"); g(2, "LTYPE"); g(70, "1")
         g(0, "LTYPE"); g(2, "CONTINUOUS"); g(70, "0"); g(3, "Solid line"); g(72, "65"); g(73, "0"); g(40, n(0))
         g(0, "ENDTAB")
-        let layers: [(String, Int)] = includeBendLayer ? [("0", 7), ("CUT", 7), ("BEND", 1)] : [("0", 7), ("CUT", 7)]
+        var layers: [(String, Int)] = [("0", 7)]
+        if style.cutLayer != "0" { layers.append((style.cutLayer, 7)) }
+        if includeBendLayer { layers.append(("BEND", 1)) }
         g(0, "TABLE"); g(2, "LAYER"); g(70, String(layers.count))
         for (name, color) in layers {
             g(0, "LAYER"); g(2, name); g(70, "0"); g(62, String(color)); g(6, "CONTINUOUS")
@@ -45,12 +71,90 @@ enum DXFWriter {
                 g(10, n(c.x)); g(20, n(c.y)); g(30, n(0)); g(40, n(r))
             }
         }
-        for s in b.outline { put(s, layer: "CUT") }
-        for s in b.holes { put(s, layer: "CUT") }
+        // v5.0.6: 閉じたポリライン(R12 の POLYLINE + VERTEX。円弧は bulge で表す)
+        func putPoly(_ verts: [(P2, Double)], layer: String) {
+            g(0, "POLYLINE"); g(8, layer); g(66, "1")
+            g(10, n(0)); g(20, n(0)); g(30, n(0)); g(70, "1")
+            for (p, bulge) in verts {
+                g(0, "VERTEX"); g(8, layer)
+                g(10, n(p.x)); g(20, n(p.y)); g(30, n(0))
+                if abs(bulge) > 1e-12 { g(42, String(format: "%.10f", bulge)) }
+            }
+            g(0, "SEQEND"); g(8, layer)
+        }
+        let cut = style.cutLayer
+        for group in [b.outline, b.holes] {
+            if style.usePolylines {
+                // つながる線はポリライン1本に。円とつながらなかった線は、今まで通り線・円弧のまま出す(形は欠けない)
+                let r = chain(group)
+                for loop in r.loops { putPoly(loop, layer: cut) }
+                for s in r.rest { put(s, layer: cut) }
+            } else {
+                for s in group { put(s, layer: cut) }
+            }
+        }
         if includeBendLayer { for s in b.bendLines { put(s, layer: "BEND") } }
         g(0, "ENDSEC")
         g(0, "EOF")
         return e.joined(separator: "\r\n") + "\r\n"
+    }
+
+    // MARK: v5.0.6 線をつないで閉じた形にする
+
+    /// 1本の辺(始点・終点・ふくらみ)。bulge = tan(中心角/4)、正なら反時計回り
+    private struct Edge { var a: P2; var b: P2; var bulge: Double; var seg: Seg }
+
+    /// 線・円弧を端点でつないで、閉じた形(頂点とふくらみの列)にする。
+    ///  円はそのまま rest に入れる。閉じなかった線も rest に戻す(そのまま LINE / ARC で出す)
+    static func chain(_ segs: [Seg], tol: Double = 0.01) -> (loops: [[(P2, Double)]], rest: [Seg]) {
+        var edges: [Edge] = []
+        var rest: [Seg] = []
+        for s in segs {
+            switch s {
+            case .line(let a, let b):
+                if hypot(b.x - a.x, b.y - a.y) < 1e-9 { continue }   // 長さ0の線は捨てる
+                edges.append(Edge(a: a, b: b, bulge: 0, seg: s))
+            case .arc(let c, let r, let s0, let e0):
+                let sweep = normDeg(e0 - s0)
+                if sweep < 1e-9 || r < 1e-9 { rest.append(s); continue }
+                let a = P2(x: c.x + r * cos(s0 * .pi / 180), y: c.y + r * sin(s0 * .pi / 180))
+                let b = P2(x: c.x + r * cos(e0 * .pi / 180), y: c.y + r * sin(e0 * .pi / 180))
+                edges.append(Edge(a: a, b: b, bulge: tan(sweep * .pi / 180 / 4), seg: s))
+            case .circle:
+                rest.append(s)
+            }
+        }
+        func same(_ p: P2, _ q: P2) -> Bool { abs(p.x - q.x) <= tol && abs(p.y - q.y) <= tol }
+        var used = Array(repeating: false, count: edges.count)
+        var loops: [[(P2, Double)]] = []
+        for i in edges.indices where !used[i] {
+            used[i] = true
+            var members = [i]
+            var verts: [(P2, Double)] = [(edges[i].a, edges[i].bulge)]
+            let start = edges[i].a
+            var cur = edges[i].b
+            var closed = same(cur, start)
+            while !closed {
+                var found = false
+                for j in edges.indices where !used[j] {
+                    if same(edges[j].a, cur) {
+                        verts.append((edges[j].a, edges[j].bulge)); cur = edges[j].b
+                    } else if same(edges[j].b, cur) {
+                        verts.append((edges[j].b, -edges[j].bulge)); cur = edges[j].a   // 逆向きにたどる
+                    } else { continue }
+                    used[j] = true; members.append(j); found = true
+                    break
+                }
+                if !found { break }
+                closed = same(cur, start)
+            }
+            if closed && (verts.count >= 2 || abs(verts[0].1) > 1e-12) {
+                loops.append(verts)
+            } else {
+                rest.append(contentsOf: members.map { edges[$0].seg })   // 閉じなかった線は、元のまま出す
+            }
+        }
+        return (loops, rest)
     }
 
     static func normDeg(_ d: Double) -> Double {
@@ -212,7 +316,7 @@ enum Exporter {
                 if let n = imported {
                     data = try? Data(contentsOf: ImportedDXF.url(n))
                 } else {
-                    data = DXFWriter.dxf(built, includeBendLayer: settings.includeBendLayer)
+                    data = DXFWriter.dxf(built, includeBendLayer: settings.includeBendLayer, style: settings.dxfStyleValue)
                         .data(using: .ascii, allowLossyConversion: true)
                 }
                 if let d = data, (try? d.write(to: url)) != nil {

@@ -115,7 +115,17 @@ struct SettingsView: View {
             } footer: {
                 Text("控除表の初期値は仮の値です。現場の曲げ控除表の数値に入れ替えてください。")
             }
-            Section("DXF") {
+            Section {
+                // v5.0.6: 読み込むソフトに合わせたDXFの出し方
+                Picker("読み込むソフト", selection: Binding(
+                    get: { store.settings.dxfStyleValue },
+                    set: { store.settings.dxfStyle = $0.rawValue }
+                )) {
+                    ForEach(DXFStyle.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Text(store.settings.dxfStyleValue.detail)
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("曲げ線もDXFに入れる(BENDレイヤー)", isOn: $store.settings.includeBendLayer)
                 Toggle("ファイル名を英数字のみにする", isOn: $store.settings.asciiFileNames)
                 // v4.5.1: DXFをメールで送る(送り先の設定・オン/オフ)
@@ -124,6 +134,10 @@ struct SettingsView: View {
                 } label: {
                     Label("メール送信の設定(送り先・オン/オフ)", systemImage: "envelope.fill")
                 }
+            } header: {
+                Text("DXF")
+            } footer: {
+                Text("どちらを選んでも、古いソフトでも読める形式(R12)・単位はmm・寸法線や文字は入らない・切断線は閉じた形で出します。国内の主なメーカーのソフトは「国内大手」でそのまま読めます。線がつながらない・読み込めないと言われたときは「海外製・その他」を試してください。")
             }
             // v4.0.2: AIの費用の目安
             AICostSettingsSection()

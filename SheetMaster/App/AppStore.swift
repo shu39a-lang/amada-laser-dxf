@@ -15,6 +15,9 @@ struct AppSettings: Codable {
     var tileMode: TileMode = .standard
     var includeBendLayer: Bool = false
     var asciiFileNames: Bool = true
+    /// v5.0.6: DXFの出し方(DXFStyle の rawValue)。古い設定ファイルにも無いので Optional。空なら国内大手(今まで通り)
+    var dxfStyle: String? = nil
+    var dxfStyleValue: DXFStyle { DXFStyle(rawValue: dxfStyle ?? "") ?? .standard }
     var deductions: [DeductionRow] = AppSettings.defaultDeductions
     var tapDrills: [TapDrillRow] = AppSettings.defaultTaps
     /// v4.3.0: 読み取りに使うAI("claude" / "gemini")と Gemini のモデル名。古い設定ファイルにも無いので Optional
