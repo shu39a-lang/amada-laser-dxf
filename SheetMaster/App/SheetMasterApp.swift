@@ -155,10 +155,10 @@ struct SMRaisedButtonStyle: ButtonStyle {
     var prominent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        Body(configuration: configuration, prominent: prominent)
+        RaisedLabel(configuration: configuration, prominent: prominent)
     }
 
-    private struct Body: View {
+    private struct RaisedLabel: View {
         let configuration: ButtonStyleConfiguration
         let prominent: Bool
         @Environment(\.controlSize) private var size
