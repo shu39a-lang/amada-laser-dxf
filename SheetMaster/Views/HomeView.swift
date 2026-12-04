@@ -141,24 +141,37 @@ struct HomeView: View {
             }
 
             Section {
+                // v5.0.11: 写真が無いときも薄くしない(押すと「先に写真を入れて」と出す)。金色の大きなボタン
                 Button {
                     guard !running else { return }
+                    guard !images.isEmpty else {
+                        errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
+                        return
+                    }
                     Task { await run() }
                 } label: {
-                    HStack {
-                        Spacer()
-                        if running { SpinningGear(size: 26) }
-                        Text(running ? progressText : "読み取る").font(.title3.bold())
-                        Spacer()
+                    HStack(spacing: 10) {
+                        if running {
+                            SpinningGear(size: 24, color: Theme.red)
+                        } else {
+                            Image(systemName: "viewfinder").font(.system(size: 20, weight: .semibold))
+                        }
+                        Text(running ? progressText : "読み取る")
+                            .font(.system(size: 19, weight: .heavy))
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
                     }
-                    .padding(.vertical, 8)
+                    .foregroundStyle(Theme.red)
+                    .frame(maxWidth: .infinity, minHeight: 58)
+                    .padding(.horizontal, 12)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.goldLight.opacity(0.7), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+                    .contentShape(RoundedRectangle(cornerRadius: 16))
                 }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Theme.red)
-                // v3.5: 読み取り中に無効にすると、ボタン全体が薄くなって歯車が止まって見えたので、無効にしない(二重押しは上で防ぐ)
-                .disabled(images.isEmpty && !running)
+                .buttonStyle(.plain)
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
                 // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
                 Toggle(isOn: $chimeOn) {
                     Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
@@ -373,11 +386,11 @@ struct HomeView: View {
     private var readHint: String {
         switch kind {
         case .flat:
-            return "正確に読みます(平板は速め・1〜2分)。"
+            return "読み取りに1〜2分かかります。"
         case .bent:
-            return "正確に読みます(2〜3分)。"
+            return "読み取りに2〜3分かかります。"
         case .assembly:
-            return "正確に読みます(2〜3分)。とても複雑な組立品は読み切れない所が出ることがあります。そのときは下の「① Claudeに送る指示文をコピー」から、Claudeのチャットで読んでください。"
+            return "読み取りに2〜3分かかります。とても複雑な組立品は読み切れない所が出ることがあります。そのときは下の「① Claudeに送る指示文をコピー」から、Claudeのチャットで読んでください。"
         }
     }
 
@@ -530,7 +543,9 @@ struct HomeView: View {
                 return
             } catch {
                 errorText = error.localizedDescription
+                // v5.0.11: プランが無い・キーが無いときは、プランの画面(申し込み・キーの入力)を自動で開く
                 if case AIAccessError.needPlan = error { showPlan = true }
+                if case AIAccessError.needOwnKey = error { showPlan = true }
                 DoneChime.shared.done(success: false)
                 return
             }
@@ -635,8 +650,8 @@ struct HelpView: View {
     private let topics: [Topic] = [
         Topic(title: "はじめに(最初の1回だけ)", icon: "gearshape", items: [
             "図面は無料で\(PlanConfig.freeDrawings)件まで作れます(アプリの自動読み取り・Claudeのチャットの答え・パソコンのDXFの取り込みの、どれでも1件)。無料の間はAPIキーがなくても自動読み取りが使えます",
-            "それより多く作るときは、右上の歯車 →「プラン」で月額か年額のプランに入ります",
-            "プラン中にアプリの自動読み取りを使うときは、ご自分の Claude APIキーを歯車 →「Claude APIキー」に入れて保存します(作り方は「プラン」の画面)。Claudeのチャットで読む方法なら、キーは要りません",
+            "無料の分を使い切ると、次に読み取ろうとしたときにプランの画面が自動で開きます。月額\(PlanConfig.monthlyPriceText)か年額\(PlanConfig.yearlyPriceText)のプランを選んで購入します(右上の歯車 →「プラン」からも開けます)",
+            "プランを購入したら、Claude のAPIキーを購入して(Anthropic で前払い)、プランの画面の下か、歯車 →「Claude APIキー」に入れて保存します。Claudeのチャットで読む方法なら、キーは要りません",
             "歯車 →「曲げ控除表」を、会社の曲げ控除表の数値に入れ替えます(初期値は仮の値。入れ替えたら「仮マークをすべて外す」)",
             "歯車 →「タップ下穴表」で下穴の径を確かめます(例: M3 → φ2.5)",
             "DXFをメールで送るときは、歯車 →「メール送信の設定」で送り先を登録します(いくつでも登録できます)",
@@ -651,7 +666,7 @@ struct HelpView: View {
             "「① 図面を入れる」で「撮る」か「写真を選ぶ」(最大4枚)。図面全体を真上から、影や光の反射が入らないように撮ります。数字が小さい所はアップの写真を足します",
             "以前に同じ品物を作ったことがあれば、抜いた実物の板の写真も一緒に入れると、板の分け方と形が正確になります",
             "「図面の種類」を選びます: 平板(曲げなし・1枚)/曲げ板(曲げ部品・数枚まで)/組立品(部品がたくさん)",
-            "どの種類も「正確」に読みます(平板は速めで1〜2分、曲げ板・組立品は2〜3分)。とても複雑な組立品は読み切れない所が出ることがあるので、そのときは「B. Claudeのチャットで読む」を使ってください",
+            "読み取りには、平板で1〜2分、曲げ板・組立品で2〜3分かかります。とても複雑な組立品は読み切れない所が出ることがあるので、そのときは「B. Claudeのチャットで読む」を使ってください",
             "「前提」の欄に、わかっていることを1行に1つずつ書きます(空でもよい)。例:「曲げは2カ所」。「見本から選ぶ」で書き方の例を選んで入れられます",
             "「読み取る」を押します。「終わったら音で知らせる」をオンにしておくと、終わったときに控えめな音で知らせます",
             "組立品のときは、先に部品の一覧が出ます。いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。よければ「この部品で展開を読む」を押します",

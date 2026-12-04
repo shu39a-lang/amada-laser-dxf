@@ -21,6 +21,9 @@ enum PlanConfig {
     static var productIDs: [String] { [monthlyID, yearlyID] }
     /// 無料で作れる図面の数
     static let freeDrawings = 5
+    /// v5.0.11: 説明に出す料金(実際の料金は App Store Connect で決める。変えたらここも直す)
+    static let monthlyPriceText = "3,500円"
+    static let yearlyPriceText = "35,000円"
     /// 中継サーバーのアドレス(deploy-trial-relay.sh の最後に出る https://…run.app)。空なら無料の自動読み取りは使えない
     static let trialRelayURL = ""
     /// 利用規約(Apple 標準の利用規約)とプライバシーポリシー
@@ -52,19 +55,25 @@ final class PlanStore {
     var freeUsed: Int = Int(Keychain.read(PlanStore.freeUsedKey) ?? "") ?? 0
     /// 中継サーバーが知らせた、無料の自動読み取りの残り回数
     var trialServerRemaining: Int?
+    /// v5.0.11: テスト版で「販売版と同じ動き」(無料5件 → 使い切ったらプランの画面)を試す
+    var simulateSale: Bool = UserDefaults.standard.bool(forKey: "simulateSale") {
+        didSet { UserDefaults.standard.set(simulateSale, forKey: "simulateSale") }
+    }
+    /// テスト版で、プランなしで使える状態(「販売版と同じ動き」を選んでいないとき)
+    var testBypass: Bool { isTestBuild && !simulateSale }
 
     private static let freeUsedKey = "free_drawings_used"
     @ObservationIgnored private var updatesTask: Task<Void, Never>?
 
     var freeRemaining: Int { max(0, PlanConfig.freeDrawings - freeUsed) }
     /// 自分のキーで読み取れる(プラン中、またはテスト版)
-    var ownKeysAllowed: Bool { isSubscribed || isTestBuild }
+    var ownKeysAllowed: Bool { isSubscribed || testBypass }
     /// 新しい図面を作れる
     var canCreateDrawing: Bool { ownKeysAllowed || freeRemaining > 0 }
 
     var statusText: String {
         if isSubscribed { return activeProductID == PlanConfig.yearlyID ? "年額プランをご利用中" : "月額プランをご利用中" }
-        if isTestBuild { return "テスト版(TestFlight)のため、プランなしで使えます" }
+        if testBypass { return "テスト版(TestFlight)のため、プランなしで使えます" }
         return freeRemaining > 0 ? "無料体験中:あと\(freeRemaining)件の図面を無料で作れます" : "無料の\(PlanConfig.freeDrawings)件を使い切りました"
     }
 
@@ -157,6 +166,14 @@ final class PlanStore {
         Keychain.write(Self.freeUsedKey, value: String(freeUsed))
     }
 
+    /// v5.0.11: テスト版だけ。無料の件数を0件使った状態に戻す(販売版の動きを何度も試すため)
+    func resetFreeForTest() {
+        guard isTestBuild else { return }
+        freeUsed = 0
+        trialServerRemaining = nil
+        Keychain.write(Self.freeUsedKey, value: "0")
+    }
+
     /// 中継サーバーで無料分が尽きたと分かったとき
     func markTrialUsedUp() {
         trialServerRemaining = 0
@@ -182,7 +199,7 @@ enum AIAccessError: LocalizedError {
         case .needConsent:
             return "図面の写真をAIに送る前に、同意の確認が必要です。もう一度「読み取る」を押してください。"
         case .needPlan:
-            return "無料の分を使い切りました。続けて読み取るには、設定の「プラン」から月額または年額のプランに申し込んでください。"
+            return "無料の\(PlanConfig.freeDrawings)件を使い切りました。続けて使うには、月額\(PlanConfig.monthlyPriceText)か年額\(PlanConfig.yearlyPriceText)のプランに申し込んでください。"
         case .needOwnKey:
             return "自動読み取りには、ご自分の Claude の APIキーが必要です。設定の「Claude APIキー」に入れてください(作り方は設定の「プラン」に書いてあります)。"
         case .trialUnavailable:
@@ -211,6 +228,9 @@ enum AIAccess {
             if !own.isEmpty { return own }
             if plan.isSubscribed { throw AIAccessError.needOwnKey }
             // テスト版でキーが無いときは、無料体験の受付で読む
+        } else if plan.isTestBuild && !own.isEmpty {
+            // v5.0.11: テスト版で「販売版と同じ動き」を試すときの無料体験は、作者のキー(設定に入れたキー)で読む
+            return own
         }
         return AIEndpoint.trialPrefix + (try await TrialRelay.session())
     }
