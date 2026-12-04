@@ -952,14 +952,12 @@ struct TemplateBar: View {
         VStack(alignment: .leading, spacing: 8) {
             // v5.0.4: 図面の種類ごとの見本(20個)から、いくつでも選んで入れる
             if let samples = set.samples {
+                // v5.0.12: 「読み取る」「指示文をコピー」と同じ金色の横長ボタン
                 Button { showSamples = true } label: {
-                    Label("見本から選ぶ(\(samples.reduce(0) { $0 + $1.texts.count }))", systemImage: "list.bullet.rectangle.portrait")
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                    GoldWideButtonLabel(title: "見本から選ぶ(\(samples.reduce(0) { $0 + $1.texts.count }))",
+                                        systemImage: "list.bullet.rectangle.portrait")
                 }
-                .buttonStyle(.borderedProminent)
-                .foregroundStyle(Theme.red)
+                .buttonStyle(.plain)
                 Text("選んで入れたあと、「○」の所を数字などに直してください").font(.caption2).foregroundStyle(.secondary)
             } else {
                 Text("タップで入る(○の所は数字などを入れる)").font(.caption2).foregroundStyle(.secondary)

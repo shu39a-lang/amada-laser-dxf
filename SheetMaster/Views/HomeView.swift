@@ -152,26 +152,18 @@ struct HomeView: View {
                 } label: {
                     HStack(spacing: 10) {
                         if running {
-                            SpinningGear(size: 24, color: Theme.red)
+                            SpinningGear(size: 22, color: Theme.red)
                         } else {
                             Image(systemName: "viewfinder").font(.system(size: 20, weight: .semibold))
                         }
                         Text(running ? progressText : "読み取る")
-                            .font(.system(size: 19, weight: .heavy))
                             .lineLimit(2)
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.6)
                     }
-                    .foregroundStyle(Theme.red)
-                    .frame(maxWidth: .infinity, minHeight: 58)
-                    .padding(.horizontal, 12)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.goldLight.opacity(0.7), lineWidth: 1))
-                    .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-                    .contentShape(RoundedRectangle(cornerRadius: 16))
+                    .goldWideButton()
                 }
                 .buttonStyle(.plain)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .padding(.vertical, 6)   // v5.0.12: ほかの2つのボタンと同じ幅・高さ(カードの中)
                 // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
                 Toggle(isOn: $chimeOn) {
                     Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
@@ -192,6 +184,10 @@ struct HomeView: View {
 
             // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
             Section {
+                // v5.0.12: このボタンの使い道の説明
+                Text("組立品など複雑な図面で正確に読めなかったときは、図面の種類を変えて読み直すか、下のボタンで指示文をコピーし、図面の写真と一緒にClaudeのチャットに送ってください。それでも合わないときは、チャットで図面の説明を足しながらやり取りしてください。")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.goldText)
                 // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
                 // v5.0.7: ①を金色の大きなボタンにして目立たせた
                 Button {
@@ -201,7 +197,7 @@ struct HomeView: View {
                     GoldWideButtonLabel(title: "① Claudeに送る指示文をコピー", systemImage: "doc.on.doc.fill")
                 }
                 .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 14))
+                .padding(.vertical, 6)
                 HStack {
                     Text("② Claudeの答えをコピーしたら")
                         .font(.subheadline)
@@ -530,6 +526,11 @@ struct HomeView: View {
         if chimeOn { DoneChime.shared.requestPermission() }
         // v5.0.0: Gemini はプラン中(またはテスト版)で、自分のキーがあるときだけ使う
         let useGemini = store.settings.provider == .gemini && PlanStore.shared.ownKeysAllowed
+        // v5.0.12: テスト版では「図面の写真をAIに送ります」の確認を出さずに、すぐ読む
+        //  (販売版は App Store の決まり(5.1.2)で、最初の1回だけ確認を出す)
+        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
+            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+        }
         // v5.0.0: 自分のキー、または無料体験の受付(作者の中継サーバー)
         let claudeKey: String
         if useGemini {
@@ -1080,22 +1081,25 @@ struct GoldWideButtonLabel: View {
             Image(systemName: systemImage)
                 .font(.system(size: 20, weight: .semibold))
             Text(title)
-                .font(.system(size: 17, weight: .heavy))
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
-        .foregroundStyle(Theme.red)
-        .frame(maxWidth: .infinity, minHeight: 56)
-        .padding(.horizontal, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Theme.goldLight.opacity(0.7), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
-        .contentShape(RoundedRectangle(cornerRadius: 16))
+        .goldWideButton()
+    }
+}
+
+extension View {
+    /// v5.0.12: 金色の横長ボタンの見た目(見本から選ぶ・読み取る・指示文をコピー で同じ形・同じ大きさ)
+    func goldWideButton() -> some View {
+        self
+            .font(.system(size: 18, weight: .heavy))
+            .foregroundStyle(Theme.red)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .padding(.horizontal, 12)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.goldGradient))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.goldLight.opacity(0.7), lineWidth: 1))
+            .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+            .contentShape(RoundedRectangle(cornerRadius: 16))
     }
 }
 
