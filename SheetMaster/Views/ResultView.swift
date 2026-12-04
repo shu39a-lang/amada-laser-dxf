@@ -19,6 +19,9 @@ struct ResultView: View {
     /// v3.6
     @State private var makingShape = false
     @State private var deleting: PartRef?
+    /// v5.0.24: 画面を開いたときに、確認の手順を別枠で1回だけ案内する(OKで閉じる)
+    @State private var showCheckGuide = false
+    @State private var guideShown = false
 
     private var drawing: DrawingRecord? { store.drawings.first { $0.id == drawingID } }
 
@@ -135,6 +138,16 @@ struct ResultView: View {
             }
             .smScreen() // v3.9: アマダの赤の背景
             .navigationTitle("読み取り結果")
+            .onAppear {
+                guard !guideShown else { return }
+                guideShown = true
+                if d.processed != true && laser.contains(where: { $0.needsCheck }) { showCheckGuide = true }
+            }
+            .alert("DXFを作る前に確認してください", isPresented: $showCheckGuide) {
+                Button("OK") {}
+            } message: {
+                Text("読み取った数値には、推定した所や確かめてほしい所があります。\n\n各部品のオレンジの「確認・変更」を押し、図面と見比べながら1行ずつ右の丸を押してください。\n\n最後に「すべて確認しました」を押すと、DXFファイルを作れるようになります。")
+            }
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
                 // v5.0.2: 全部の部品を図面と見比べて「確認しました」を押すまで、DXFを作れない
@@ -344,7 +357,8 @@ struct PartCard: View {
                 .buttonStyle(.smRaisedProminent)
                 .foregroundStyle(Theme.red)
                 if part.importedDXF == nil {
-                    Label(part.isConfirmed ? "確認済み" : "未確認(「確認・変更」で1行ずつ確かめ、最後に「すべて確認しました」を押すと、DXFを作れます)",
+                    // v5.0.24: 長い説明は、画面を開いたときの案内(OKで閉じる)に移した
+                    Label(part.isConfirmed ? "確認済み" : "未確認",
                           systemImage: part.isConfirmed ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
                         .font(.footnote.bold())
                         .foregroundStyle(part.isConfirmed ? Color.green : Color.orange)
@@ -413,18 +427,8 @@ struct PartCard: View {
             }
             .font(.subheadline)
 
-            // v3.0: 推定した所(図のオレンジの丸・穴)
-            if !built.checkMarks.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("要確認(図のオレンジの所は推定です。違っていれば「確認・変更」で直してください)")
-                        .font(.caption.bold()).foregroundStyle(.orange)
-                    ForEach(built.checkMarks.map(\.note).uniqued(), id: \.self) { Text("・" + $0).font(.caption) }
-                }
-                .padding(4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .attention(.check)   // v4.0: オレンジの背景
-            }
-
+            // v5.0.24: オレンジの注意書き(要確認・確かめてほしいこと)は、ここには出さず
+            //  「確認・変更」の画面に1行ずつ出して、そこで確認する(結果の画面をすっきり見せるため)
             // v4.0: DXFを作れない理由は赤、確かめてほしいことはオレンジの背景
             if !built.blocking.isEmpty && !built.outline.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -437,21 +441,11 @@ struct PartCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .attention(.required)
             }
-            if !built.warnings.isEmpty && !built.outline.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        AttentionTag(level: .check)
-                        Text("確かめてほしいこと").font(.caption.bold())
-                    }
-                    ForEach(built.warnings, id: \.self) { Text("・" + $0).font(.caption) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .attention(.check)
-            }
-
             // v5.0.3: 要のボタン「確認・変更」(オレンジで大きく)。確認済みなら緑
+            let noteCount = part.importedDXF == nil ? CheckRows.notes(built).count : 0
             Button(action: onEdit) {
-                Label(part.isConfirmed || part.importedDXF != nil ? "確認・変更(確認済み)" : "確認・変更",
+                Label(part.isConfirmed || part.importedDXF != nil ? "確認・変更(確認済み)"
+                      : (noteCount > 0 ? "確認・変更(要確認\(noteCount)件)" : "確認・変更"),
                       systemImage: part.isConfirmed ? "checkmark.seal.fill" : "checklist")
                     .font(.title3.bold())
                     .frame(maxWidth: .infinity)
@@ -1053,7 +1047,7 @@ extension ResultView {
     /// v5.0.2: DXFのボタンの上の「あと何個」
     func waitingText(_ waiting: [Part], in laser: [Part]) -> String {
         let numbers = waiting.compactMap { w in laser.firstIndex(where: { $0.id == w.id }).map { "部品\($0 + 1)" } }
-        return "DXFを作る前に、\(numbers.joined(separator: "・"))の「確認・変更」を開き、1行ずつ確かめて「すべて確認しました」を押してください"
+        return "確認待ち: \(numbers.joined(separator: "・"))(オレンジの「確認・変更」から)"
     }
 
     /// v4.0: 確認済みの印を付ける/外す

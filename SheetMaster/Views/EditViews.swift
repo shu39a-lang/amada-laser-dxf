@@ -26,7 +26,9 @@ struct PartEditSheet: View {
                     get: { binding.wrappedValue.rowChecks ?? [:] },
                     set: { binding.wrappedValue.rowChecks = $0 }
                 )
-                let required = CheckRows.required(for: part)
+                // v5.0.24: 結果の画面のオレンジの注意書きは、ここで1行ずつ確認する
+                let notes = part.importedDXF == nil ? CheckRows.notes(built) : []
+                let required = CheckRows.required(for: part, notes: notes)
                 let remaining = required.filter { checks.wrappedValue[$0.key] != $0.value }.count
                 Form {
                     Section {
@@ -37,6 +39,27 @@ struct PartEditSheet: View {
                         }
                         Text("位置は左下の角を(0, 0)として、右がX、上がYです(mm)。")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    // v5.0.24: 確かめてほしいこと(推定した所・寸法の不一致・AIの確認事項)を1行ずつ。右の丸で確認
+                    if !notes.isEmpty {
+                        Section {
+                            ForEach(notes, id: \.self) { n in
+                                let on = checks.wrappedValue[CheckRows.noteKey(n)] == CheckRows.notePrint(n)
+                                HStack(alignment: .center, spacing: 8) {
+                                    Text(n)
+                                        .font(.footnote)
+                                        .foregroundStyle(on ? Color.white.opacity(0.7) : Color.orange)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                    RowCheckButton(key: CheckRows.noteKey(n), print: CheckRows.notePrint(n), checks: checks)
+                                }
+                                .attention(on ? .ok : .check)
+                            }
+                        } header: {
+                            Text("確かめてほしいこと(\(notes.count)件)")
+                        } footer: {
+                            Text("図面と見比べて、合っていれば右の丸を押します。違っていれば下の欄で値を直してから丸を押してください。")
+                        }
                     }
                     Section("板") {
                         TextField("名前", text: binding.name)
@@ -1205,9 +1228,19 @@ enum CheckRows {
         print([p.name, p.material, p.thickness.map { String($0) } ?? "", String(p.quantity), String(p.mirrorPair)])
     }
 
+    /// v5.0.24: 確かめてほしいこと(結果の画面で出していたオレンジの注意書き)を1行ずつ
+    static func notes(_ built: BuiltPart) -> [String] {
+        guard !built.outline.isEmpty else { return [] }
+        let marks = built.checkMarks.map { "推定: " + $0.note }
+        return (marks + built.warnings).uniqued()
+    }
+    static func noteKey(_ text: String) -> String { "note:" + print(text) }
+    static func notePrint(_ text: String) -> String { print(["note", text]) }
+
     /// 確認が必要な行(行の名前 → いまの値の指紋)。画面に出ている確認の丸と同じものを並べる
-    static func required(for p: Part) -> [String: String] {
+    static func required(for p: Part, notes: [String] = []) -> [String: String] {
         var r: [String: String] = [plateKey: platePrint(p)]
+        for n in notes { r[noteKey(n)] = notePrint(n) }
         guard p.importedDXF == nil, let f = p.flat else { return r }
         if f.developedBy == .faces, let faces = f.faces {
             r[baseKey] = print([faces.width, faces.height])

@@ -239,6 +239,10 @@ struct HomeView: View {
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
+            }
+
+            // v5.0.24: パソコンからDXFの取り込みは、Claudeの枠から切り離して別の枠にした
+            Section {
                 // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
                 // v5.0.14: 取り込みの簡単な説明
                 // v5.0.15: メールの添付からも取り込める
