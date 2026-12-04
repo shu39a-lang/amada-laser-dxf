@@ -115,7 +115,7 @@ struct ResultView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
                     }
 
-                    // v4.1: 図面の種類を変えて読み直す(平板 → 曲げ板 → 組立品)
+                    // v4.1: 図面の種類を変えて読み直す(平板 → 曲げ板 → 組立品)。v5.0.16: 上の段階だけ
                     ReadKindSwitchSection(drawingID: drawingID)
 
                     Button {
@@ -1232,11 +1232,14 @@ struct ReadKindSwitchSection: View {
     @State private var asking: ReadKind?
 
     var body: some View {
-        if let d = store.drawings.first(where: { $0.id == drawingID }), d.kind != .assembly {
+        // v5.0.16: 組立品(いちばん上の段階)で読んだときは、この枠ごと出さない
+        if let d = store.drawings.first(where: { $0.id == drawingID }), d.kind != .assembly,
+           ReadKind.allCases.contains(where: { $0.rank > d.kind.rank }) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("今の読み方: \(d.kind.label)(\(d.kind.detail))")
                     .font(.subheadline.bold()).foregroundStyle(.white)
-                ForEach(ReadKind.allCases.filter { $0 != d.kind }) { k in
+                // v5.0.16: 今より下の段階(曲げ板 → 平板など)では読み直さないので、上の段階だけを出す
+                ForEach(ReadKind.allCases.filter { $0.rank > d.kind.rank }) { k in
                     Button {
                         asking = k
                     } label: {
@@ -1326,7 +1329,8 @@ struct KindSuggestionBanner: View {
 
     var body: some View {
         if let d = store.drawings.first(where: { $0.id == drawingID }),
-           let raw = d.kindSuggestion, let k = ReadKind(rawValue: raw), k != d.kind {
+           let raw = d.kindSuggestion, let k = ReadKind(rawValue: raw), k.rank > d.kind.rank {
+            // v5.0.16: 下の段階(平板など)を勧める注意は出さない
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")

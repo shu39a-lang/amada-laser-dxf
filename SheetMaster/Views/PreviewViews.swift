@@ -259,6 +259,9 @@ struct PhotoAlignment {
     ///  第三角法では同じ縮尺・同じ向きで並ぶので、図ごとの平行移動だけで合わせ直して比べる
     var otherView: [Int: CGPoint] = [:]
     var manual: Bool = false
+    /// v5.0.16: 図が裏側から描かれている(データと左右または上下が逆)とき。
+    ///  写真の点 w = a·z + b の z を x + i·y にする(ふだんは x − i·y)
+    var flip: Bool = false
 
     /// 写真のピクセル → mm
     func toMM(_ w: CGPoint) -> P2 {
@@ -266,16 +269,18 @@ struct PhotoAlignment {
         let den = ar * ar + ai * ai
         let zr = (dx * ar + dy * ai) / den
         let zi = (dy * ar - dx * ai) / den
-        return P2(x: zr, y: -zi)
+        return P2(x: zr, y: flip ? zi : -zi)
     }
 
     /// 写真を画面に描くための変換(写真のピクセル → 画面)
     func screenTransform(_ m: PaneMap) -> CGAffineTransform {
         let den = ar * ar + ai * ai
         let cr = Double(m.s) * ar / den, ci = -Double(m.s) * ai / den
+        // v5.0.16: 裏から描かれた図(flip)は上下を返す
+        let sg: Double = flip ? -1 : 1
         let tr = Double(m.ox) - (cr * br - ci * bi)
-        let ti = Double(m.oy) - (cr * bi + ci * br)
-        return CGAffineTransform(a: cr, b: ci, c: -ci, d: cr, tx: tr, ty: ti)
+        let ti = Double(m.oy) - sg * (cr * bi + ci * br)
+        return CGAffineTransform(a: cr, b: sg * ci, c: -ci, d: sg * cr, tx: tr, ty: ti)
     }
 
     func photoPixel(_ l: HoleLabel) -> CGPoint? {
@@ -290,17 +295,18 @@ struct PhotoAlignment {
         return CGPoint(x: p.x - o.x, y: p.y - o.y)
     }
 
-    /// 保存用: [写真番号, ar, ai, br, bi, 写真の幅(ピクセル)]
-    var saved: [Double] { [Double(photoNo), ar, ai, br, bi, Double(image.size.width)] }
+    /// 保存用: [写真番号, ar, ai, br, bi, 写真の幅(ピクセル), 裏返し(v5.0.16)]
+    var saved: [Double] { [Double(photoNo), ar, ai, br, bi, Double(image.size.width), flip ? 1 : 0] }
 
     static func fromSaved(_ v: [Double]?, images: [UIImage]) -> PhotoAlignment? {
-        guard let v, v.count == 6, v[5] > 0 else { return nil }
+        guard let v, v.count == 6 || v.count == 7, v[5] > 0 else { return nil }
         let no = Int(v[0])
         guard no >= 1, no <= images.count else { return nil }
         let img = images[no - 1]
         let f = Double(img.size.width) / v[5]
         guard hypot(v[1], v[2]) > 1e-9 else { return nil }
-        return PhotoAlignment(image: img, photoNo: no, ar: v[1] * f, ai: v[2] * f, br: v[3] * f, bi: v[4] * f, manual: true)
+        return PhotoAlignment(image: img, photoNo: no, ar: v[1] * f, ai: v[2] * f, br: v[3] * f, bi: v[4] * f, manual: true,
+                              flip: v.count == 7 && v[6] > 0.5)
     }
 
     /// 点の組(z = mm を x − i·y にしたもの、w = 写真のピクセル)から a, b を求める
@@ -488,6 +494,10 @@ struct ComparePane: View {
     /// v3.4: 合わせる間の写真の拡大・移動(2本指で拡大、1本指で移動)。boxMode のときは1本指で四角を描く
     var boxMode: Bool = false
     var onViewChange: ((CGPoint, CGFloat) -> Void)? = nil
+    /// v5.0.16: 写真の上に穴の四角を出すか(面ごとに合わせる見比べ画面では出さない)
+    var showPhotoBoxes: Bool = true
+    /// v5.0.16: データの上で色を付ける面(面の形の画像・その範囲(mm)・色)
+    var highlight: (image: CGImage, rect: CGRect, color: Color)? = nil
     @State private var panStart: CGPoint?
     @State private var zoomStart: CGFloat?
 
@@ -527,6 +537,15 @@ struct ComparePane: View {
 
                 // データ
                 if kind != .photo {
+                    // v5.0.16: 今合わせている面に色を付ける
+                    if let hl = highlight {
+                        let tl = m.pt(P2(x: Double(hl.rect.minX), y: Double(hl.rect.maxY)))
+                        let r = CGRect(x: tl.x, y: tl.y, width: hl.rect.width * m.s, height: hl.rect.height * m.s)
+                        var g = ctx
+                        g.opacity = 0.32
+                        g.addFilter(.colorMultiply(hl.color))
+                        g.draw(Image(decorative: hl.image, scale: 1), in: r)
+                    }
                     ctx.stroke(PartPreview.segPath(built.bendLines, m), with: .color(.cyan),
                                style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                     ctx.stroke(PartPreview.segPath(built.outline, m), with: .color(.white), lineWidth: 1.6)
@@ -554,7 +573,7 @@ struct ComparePane: View {
                         ctx.draw(Text("\(i + 1)").font(.caption2.bold()).foregroundStyle(color),
                                  at: CGPoint(x: r.minX + 1, y: r.minY - 7), anchor: .leading)
                     }
-                    if kind != .data, let al = align {
+                    if kind != .data, showPhotoBoxes, let al = align {
                         // 自動合わせは写真上の位置、手動合わせはデータと同じ位置に四角を出す
                         let c: CGPoint
                         if let px = al.photoPixel(l, index: i) { c = m.pt(al.toMM(px)) } else if al.manual { c = m.pt(l.pos) } else { continue }
@@ -621,7 +640,10 @@ struct ComparePane: View {
     }
 }
 
-/// 図面の写真と出したデータを、同じ縮尺で左右に並べて(または重ねて)見比べる
+/// 図面の写真と出したデータを、同じ縮尺・同じ向きで重ねて(または左右に並べて)見比べる
+///  v5.0.16: 手で合わせる操作(四角で囲む・A・Bの2点・AIで探す)と、下の穴の一覧を外した。
+///   曲げ線で区切った面ごとに、図面の写真の中からその面が描かれた図を自動で探し、
+///   向き(0・90・180・270°・裏返し)と大きさをそろえて重ねる。AIは使わず端末の中だけで行う(無料)
 struct CompareView: View {
     let title: String
     let built: BuiltPart
@@ -629,104 +651,85 @@ struct CompareView: View {
     var savedAlign: [Double]? = nil
     var onSaveAlign: (([Double]?) -> Void)? = nil
 
-    /// 合わせる手順
-    ///  choose = タップ(AIが探す)か、なぞって囲む / fineArea〜pointB = A・Bの2点で細かく合わせる
-    enum Step { case none, choose, fineArea, pointA, pointB }
-    @Environment(AppStore.self) private var store
-
     @State private var images: [UIImage] = []
     @State private var loaded = false
-    @State private var align: PhotoAlignment?
-    @State private var overlay = false
+    @State private var split: FaceSplit?
+    @State private var matches: [FaceMatch] = []
+    @State private var working = false
+    @State private var faceIndex = 0
+    @State private var overlay = true
     @State private var photoOpacity = 0.55
-    @State private var selected: Int?
+    /// 「図をタップして選び直す」の最中
+    @State private var picking = false
+    @State private var photoIndex = 0
+    @State private var pickNote: String?
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
-    // v3.1
-    @State private var step: Step = .none
-    @State private var photoIndex = 0
-    @State private var focus: CGPoint?
-    @State private var focusZoom: CGFloat = 1
-    @State private var tapped: [CGPoint] = []
-    @State private var locating = false
-    @State private var boxMode = true
-    @State private var locateError: String?
-    /// v4.2: AIで探す所(タップした位置)。タップだけではAIを呼ばず、「AIで探す(約3円)」を押したときだけ呼ぶ
-    @State private var aiTap: CGPoint?
 
-    /// これ以上ずれていたら知らせる(mm)
-    private var limit: Double { max(5, max(built.width, built.height) * 0.02) }
+    private var faces: [DataFace] { split?.faces ?? [] }
 
-    /// 写真の上で合わせる2点(データの外形の、いちばん離れた2つの角)
-    private var pickPoints: [P2] {
-        var pts: [P2] = []
-        for sg in built.outline {
-            switch sg {
-            case .line(let a, let b): pts += [a, b]
-            case .arc(let c, let r, let s0, let e0):
-                for a in [s0, e0] {
-                    let t = a * .pi / 180
-                    pts.append(P2(x: c.x + r * cos(t), y: c.y + r * sin(t)))
-                }
-            case .circle: break
-            }
-        }
-        guard pts.count >= 2 else { return [] }
-        var best = (pts[0], pts[1]), bd = -1.0
-        for i in 0..<pts.count {
-            for j in (i + 1)..<pts.count {
-                let d = Geometry.dist(pts[i], pts[j])
-                if d > bd { bd = d; best = (pts[i], pts[j]) }
-            }
-        }
-        // 左側を A にする
-        return best.0.x <= best.1.x ? [best.0, best.1] : [best.1, best.0]
+    private var current: FaceMatch? {
+        matches.indices.contains(faceIndex) ? matches[faceIndex] : nil
     }
 
-    private var currentImage: UIImage? {
+    private var align: PhotoAlignment? { picking ? nil : current?.align }
+
+    private var shownImage: UIImage? {
         if let al = align { return al.image }
         return images.indices.contains(photoIndex) ? images[photoIndex] : images.first
     }
 
+    private var faceName: String {
+        faces.count > 1 && faces.indices.contains(faceIndex) ? faces[faceIndex].name : "この部品"
+    }
+
+    private var highlight: (image: CGImage, rect: CGRect, color: Color)? {
+        guard faces.count > 1, let sp = split, faces.indices.contains(faceIndex),
+              let t = faces[faceIndex].tint else { return nil }
+        return (image: t, rect: sp.maskRect, color: levelColor(current?.level))
+    }
+
+    private var canPick: Bool {
+        split != nil && faces.indices.contains(faceIndex) && !faces[faceIndex].small && !images.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 8) {
+            if faces.count > 1 && loaded && !working { faceChips }
+
             if align != nil {
                 Picker("表示", selection: $overlay) {
-                    Text("左右に並べる").tag(false)
                     Text("重ねる").tag(true)
+                    Text("左右に並べる").tag(false)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-            } else if images.count > 1 && step != .none {
+            } else if picking && images.count > 1 {
                 Picker("写真", selection: $photoIndex) {
                     ForEach(images.indices, id: \.self) { Text("写真\($0 + 1)").tag($0) }
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-                .onChange(of: photoIndex) { _, _ in startAlign() }
             }
 
             Group {
-                if !loaded {
-                    ProgressView("写真を準備中…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                if !loaded || working {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text(loaded ? "図面の中から、データと同じ形の図を探しています…" : "写真を準備中…")
+                            .font(.caption.bold())
+                        Text("AIは使いません(無料)").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if images.isEmpty {
                     Text("元の図面の写真がありません").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if overlay && align != nil {
+                } else if picking {
+                    pane(.photo).padding(.horizontal, 4)
+                } else if align != nil && overlay {
                     pane(.overlay)
-                } else if step != .none {
-                    // v3.4: 合わせる間は写真を大きく。データは右上に小さく(A・Bの位置の確認用)
-                    ZStack(alignment: .topTrailing) {
-                        pane(.photo)
-                        pane(.data)
-                            .frame(width: 130, height: 130)
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange, lineWidth: 1))
-                            .padding(8)
-                            .allowsHitTesting(false)
-                    }
-                    .padding(.horizontal, 4)
                 } else {
                     HStack(spacing: 4) {
                         VStack(spacing: 2) {
@@ -742,16 +745,6 @@ struct CompareView: View {
                 }
             }
             .frame(maxHeight: .infinity)
-            .overlay {
-                if locating {
-                    VStack(spacing: 8) {
-                        ProgressView()
-                        Text("AIが写真の中の部品を探しています…(10〜30秒)").font(.caption.bold())
-                    }
-                    .padding(16)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial))
-                }
-            }
             .gesture(
                 MagnifyGesture()
                     .onChanged { v in scale = max(1, min(8, lastScale * v.magnification)) }
@@ -761,11 +754,10 @@ struct CompareView: View {
                             offset = CGSize(width: lastOffset.width + v.translation.width,
                                             height: lastOffset.height + v.translation.height)
                         }
-                        .onEnded { _ in lastOffset = offset }),
-                including: step == .none ? .all : .subviews
+                        .onEnded { _ in lastOffset = offset })
             )
 
-            if overlay && align != nil {
+            if align != nil && overlay {
                 HStack {
                     Text("写真の濃さ").font(.caption)
                     Slider(value: $photoOpacity, in: 0.1...1)
@@ -773,11 +765,9 @@ struct CompareView: View {
                 .padding(.horizontal)
             }
 
-            if loaded && !images.isEmpty {
+            if loaded && !working && !images.isEmpty {
                 guide
             }
-
-            if !built.holeLabels.isEmpty { holeList }
 
             Button("拡大を戻す") { resetZoom() }
                 .font(.footnote)
@@ -785,278 +775,779 @@ struct CompareView: View {
         .padding(.vertical, 8)
         .navigationTitle("見比べる")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            guard !loaded else { return }
-            // 大きな写真は描画が重いので縮める(向きもここで正す)
-            images = loadImages().map { ImagePreprocessor.resized(ImagePreprocessor.normalized($0), maxEdge: 2400) }
-            align = PhotoAlignment.fromSaved(savedAlign, images: images) ?? PhotoAlignment.make(built: built, images: images)
-            loaded = true
-            // 写真の位置が分からないときは、すぐ手で合わせる手順に入る
-            if align == nil && !images.isEmpty && pickPoints.count == 2 { startAlign() }
+        .task { await start() }
+    }
+
+    // MARK: 面ごとに自動で合わせる
+
+    @MainActor private func start() async {
+        guard !loaded else { return }
+        // 大きな写真は描画が重いので縮める(向きもここで正す)
+        let imgs = loadImages().map { ImagePreprocessor.resized(ImagePreprocessor.normalized($0), maxEdge: 2400) }
+        images = imgs
+        loaded = true
+        guard !imgs.isEmpty else { return }
+        working = true
+        let b = built
+        let result: (FaceSplit?, [FaceMatch]) = await Task.detached(priority: .userInitiated) { () -> (FaceSplit?, [FaceMatch]) in
+            guard let sp = FaceMatcher.split(b) else { return (nil, []) }
+            return (sp, FaceMatcher.matchAll(sp, images: imgs))
+        }.value
+        split = result.0
+        var ms = result.1
+        // 1枚の板で形から見つからなかったときは、AIが答えた穴の位置での合わせ方(今まで通り)を使う
+        if ms.count <= 1, ms.first?.align == nil, let al = PhotoAlignment.make(built: built, images: imgs) {
+            ms = [FaceMatch(level: .unsure, align: al)]
         }
+        matches = ms
+        working = false
+        // 最初は自動で合った面から見せる
+        if let i = ms.firstIndex(where: { $0.level == .good }) { faceIndex = i }
+        if let al = current?.align, let i = images.firstIndex(of: al.image) { photoIndex = i }
     }
 
-    // MARK: 手で合わせる
-
-    private func startAlign() {
-        align = nil
-        overlay = false
-        focus = nil
-        focusZoom = 1
-        tapped = []
-        locateError = nil
-        aiTap = nil
-        // v4.2: 初めは無料の「四角で囲む」にする(タップでいつの間にかAIの費用がかかるのを防ぐ)
-        boxMode = true
-        step = .choose
-        resetZoom()
-    }
-
-    private var photoNo: Int {
-        guard let img = currentImage else { return 1 }
-        return (images.firstIndex(of: img) ?? photoIndex) + 1
-    }
-
-    private func finish(_ al: PhotoAlignment) {
-        align = al
-        step = .none
-        overlay = true          // 合ったかどうかが一目で分かるよう、重ねて見せる
-        resetZoom()
-        onSaveAlign?(al.saved)
-    }
-
-    /// v3.2: なぞって囲んだ四角に、データの外形がぴったり入るように合わせる(すぐ・AIなし)
-    private func alignToBox(_ r: CGRect) {
-        guard let img = currentImage else { return }
-        let W = max(built.width, 1), H = max(built.height, 1)
-        let kw = Double(r.width) / W, kh = Double(r.height) / H
-        // 細長い部品は長い方の辺で縮尺を決める(短い方は囲み方のずれが大きく出るため)
-        let k: Double
-        if W / H > 3 || r.height < 10 { k = kw }
-        else if H / W > 3 || r.width < 10 { k = kh }
-        else { k = (kw + kh) / 2 }
-        guard k > 0 else { return }
-        // 中心を合わせる。z = x − i·y(mm)、w = k·z + b
-        let br = Double(r.midX) - k * (W / 2)
-        let bi = Double(r.midY) - k * (-H / 2)
-        finish(PhotoAlignment(image: img, photoNo: photoNo, ar: k, ai: 0, br: br, bi: bi, manual: true))
-    }
-
-    /// v3.2: タップした所の部品をAIに探してもらって合わせる
-    private func locateByTap(_ px: CGPoint) {
-        guard let img = currentImage, !locating else { return }
-        locating = true
-        locateError = nil
-        let model = store.settings.model, no = photoNo
+    /// 「図をタップして選び直す」: タップした所の近くで、この面と同じ形を探し直す(AIなし)
+    private func rematch(at px: CGPoint) {
+        guard let sp = split, faces.indices.contains(faceIndex), let img = shownImage, !working else { return }
+        let no = (images.firstIndex(of: img) ?? photoIndex) + 1
+        let fi = faceIndex
+        working = true
+        pickNote = nil
         Task { @MainActor in
-            defer { locating = false }
-            do {
-                // v5.0.0: 自分のキー、または無料体験の受付
-                let key = try await AIAccess.claudeKey(store)
-                if let al = try await PartLocator.locate(apiKey: key, model: model, image: img, photoNo: no,
-                                                         tap: px, partName: title, built: built) {
-                    finish(al)
-                } else {
-                    locateError = "写真の中でこの部品を見つけられませんでした。部品の形を指でなぞって四角で囲んでください"
-                }
-            } catch {
-                locateError = "AIに聞けませんでした(\(error.localizedDescription))。部品の形を指でなぞって四角で囲んでください"
+            let m = await Task.detached(priority: .userInitiated) {
+                FaceMatcher.rematch(sp, face: fi, image: img, photoNo: no, tap: px)
+            }.value
+            working = false
+            if let m, m.align != nil {
+                while matches.count < faces.count { matches.append(FaceMatch(level: .notFound, align: nil)) }
+                matches[fi] = m
+                picking = false
+                overlay = true
+                resetZoom()
+            } else {
+                pickNote = "タップした所の近くで、この面と同じ形が見つかりませんでした。図の真ん中あたりをタップし直してください"
             }
         }
     }
 
     private func resetZoom() { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }
 
-    private func handleTap(_ px: CGPoint) {
-        switch step {
-        case .choose:
-            // v4.2: タップは場所を覚えるだけ。AIは「AIで探す(約3円)」を押したときだけ使う
-            if !boxMode { aiTap = px; locateError = nil }
-        case .fineArea, .pointA:
-            tapped = [px]
-            step = .pointB
-        case .pointB:
-            tapped.append(px)
-            guard let img = currentImage,
-                  let al = PhotoAlignment.manual(image: img, photoNo: (images.firstIndex(of: img) ?? photoIndex) + 1,
-                                                 data: pickPoints, photo: tapped) else {
-                tapped = []
-                step = .pointA
-                return
+    private func levelColor(_ l: FaceMatch.Level?) -> Color {
+        switch l {
+        case .good: return .green
+        case .unsure: return .yellow
+        case .notFound: return .red
+        case .small, nil: return .gray
+        }
+    }
+
+    private var faceChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(faces) { f in
+                    let lv: FaceMatch.Level? = matches.indices.contains(f.id) ? matches[f.id].level : nil
+                    Button {
+                        faceIndex = f.id
+                        picking = false
+                        pickNote = nil
+                        if let al = matches.indices.contains(f.id) ? matches[f.id].align : nil,
+                           let i = images.firstIndex(of: al.image) { photoIndex = i }
+                        resetZoom()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Circle().fill(levelColor(lv)).frame(width: 9, height: 9)
+                            Text(f.name).font(.subheadline.bold())
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(Capsule().fill(faceIndex == f.id ? Color.white.opacity(0.18) : Color.white.opacity(0.06)))
+                        .overlay(Capsule().stroke(faceIndex == f.id ? levelColor(lv) : Color.clear, lineWidth: 1.5))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.white)
+                }
             }
-            finish(al)
-        case .none:
-            break
+            .padding(.horizontal)
+        }
+    }
+
+    private var statusText: String {
+        let photo = images.count > 1 ? "写真\(current?.align?.photoNo ?? 1)の" : ""
+        switch current?.level {
+        case .good:
+            return "\(faceName)を、\(photo)図面の中の同じ形の図に自動で合わせました(色の付いた所)。白い線・赤い穴と図面の線を見比べてください"
+        case .unsure:
+            return "\(faceName)を合わせた図に自信がありません(黄色)。違う図に重なっていたら「図をタップして選び直す」を押してください"
+        case .small:
+            return "\(faceName)は小さい面(ツバなど)なので、図面との重ね合わせは省いています。ほかの面で確かめてください"
+        case .notFound, nil:
+            if split == nil { return "データの形を読み取れなかったので、左右に並べています" }
+            return "\(faceName)と同じ形の図が見つかりませんでした。「図をタップして選び直す」で、この面が描かれている図をタップしてください"
         }
     }
 
     @ViewBuilder
     private var guide: some View {
         VStack(spacing: 6) {
-            switch step {
-            case .choose:
-                guideText(boxMode
-                          ? "部品の形を指でなぞって四角で囲んでください(無料・すぐ合います)"
-                          : (aiTap == nil
-                             ? "写真の中の部品の所をタップしてから、「AIで探す(約3円)」を押してください"
-                             : "この場所でよければ「AIで探す(約3円)」を押してください。別の所をタップし直してもかまいません"))
-                if let e = locateError {
-                    Text(e).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center).padding(.horizontal)
-                }
-                if !boxMode, let p = aiTap {
-                    Button {
-                        aiTap = nil
-                        locateByTap(p)
-                    } label: {
-                        Label("AIで探す(約3円)", systemImage: "sparkle.magnifyingglass")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(locating)
-                }
-                zoomBar
-                HStack {
-                    Toggle("四角で囲む(無料)", isOn: $boxMode).toggleStyle(.button)
-                        .onChange(of: boxMode) { _, _ in aiTap = nil }
-                    Button("A・Bの2点で合わせる(無料)") { tapped = []; aiTap = nil; boxMode = false; step = .pointA }
-                }
-                .font(.caption).buttonStyle(.bordered)
-                if boxMode {
-                    Button("うまく囲めないときはAIで探す(タップして選ぶ)") { boxMode = false }
-                        .font(.caption2)
-                }
-            case .fineArea, .pointA:
-                guideText("右上のデータの「A」の角と同じ所を、写真を拡大してタップしてください")
-                zoomBar
-                Button("簡単な合わせ方に戻る") { startAlign() }.font(.caption).buttonStyle(.bordered)
-            case .pointB:
-                guideText("次に「B」の角と同じ所をタップしてください")
-                zoomBar
-                Button("Aからやり直す") { tapped = []; step = .pointA }.font(.caption).buttonStyle(.bordered)
-            case .none:
-                if let al = align {
-                    Text(statusText(al)).font(.caption).foregroundStyle(.secondary)
+            if picking {
+                Text("\(faceName)が描かれている図を、写真の中でタップしてください(無料)")
+                    .font(.subheadline.bold()).foregroundStyle(.orange)
+                    .multilineTextAlignment(.center).padding(.horizontal)
+                if let n = pickNote {
+                    Text(n).font(.caption).foregroundStyle(.red)
                         .multilineTextAlignment(.center).padding(.horizontal)
+                }
+                Button("やめる") { picking = false; pickNote = nil; resetZoom() }
+                    .font(.caption).buttonStyle(.bordered)
+            } else {
+                Text(statusText).font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal)
+                    .fixedSize(horizontal: false, vertical: true)
+                if canPick {
                     Button {
-                        startAlign()
+                        if let al = current?.align, let i = images.firstIndex(of: al.image) { photoIndex = i }
+                        pickNote = nil
+                        picking = true
+                        resetZoom()
                     } label: {
-                        Label(al.manual ? "写真を合わせ直す" : "写真を手で合わせ直す", systemImage: "hand.tap")
+                        Label("図をタップして選び直す", systemImage: "hand.tap")
                     }
                     .font(.caption).buttonStyle(.bordered)
-                } else if pickPoints.count == 2 {
-                    Button {
-                        startAlign()
-                    } label: {
-                        Label("写真をタップして合わせる", systemImage: "hand.tap").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent).foregroundStyle(Theme.red).padding(.horizontal)
                 }
             }
         }
     }
 
-    /// v3.4: 写真の拡大・縮小(2本指でも拡大、1本指で移動できる)
-    private var zoomBar: some View {
-        HStack(spacing: 10) {
-            Text("2本指で拡大・1本指で移動").font(.caption2).foregroundStyle(.secondary)
-            Button { focusZoom = max(focusZoom / 1.6, 1) } label: { Image(systemName: "minus.magnifyingglass") }
-            Button { focusZoom = min(focusZoom * 1.6, 25) } label: { Image(systemName: "plus.magnifyingglass") }
-            Button("全体") { focus = nil; focusZoom = 1 }
-            Text("×\(Fmt.num((Double(focusZoom) * 10).rounded() / 10))").font(.caption2.monospacedDigit())
-        }
-        .font(.caption)
-        .buttonStyle(.bordered)
-    }
-
-    private func guideText(_ t: String) -> some View {
-        Text(t).font(.subheadline.bold()).foregroundStyle(.orange)
-            .multilineTextAlignment(.center).padding(.horizontal)
-    }
-
     private func pane(_ k: ComparePane.Kind) -> some View {
-        let aligning = step != .none && !locating
-        let fine = step == .fineArea || step == .pointA || step == .pointB
-        return ComparePane(kind: k, built: built, image: currentImage, align: align,
-                           selected: selected, photoOpacity: k == .overlay ? photoOpacity : 1,
-                           focus: focus, focusZoom: focusZoom,
-                           pickPoints: fine ? pickPoints : [],
-                           activePick: step == .pointA ? 0 : (step == .pointB ? 1 : nil),
-                           tapped: tapped,
-                           onTapPhoto: aligning ? { handleTap($0) } : nil,
-                           onDragBox: (aligning && step == .choose) ? { alignToBox($0) } : nil,
-                           boxMode: boxMode && step == .choose,
-                           onViewChange: aligning ? { f, z in focus = f; focusZoom = z } : nil)
+        ComparePane(kind: k, built: built, image: shownImage, align: align,
+                    selected: nil, photoOpacity: k == .overlay ? photoOpacity : 1,
+                    onTapPhoto: picking ? { rematch(at: $0) } : nil,
+                    showPhotoBoxes: false,
+                    highlight: highlight)
             .scaleEffect(scale)
             .offset(offset)
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 8))
     }
+}
 
-    private func statusText(_ al: PhotoAlignment) -> String {
-        if al.manual {
-            return "写真をデータと同じ大きさ・向きに合わせて重ねています(写真\(al.photoNo))。白い線と図面の線がずれていたら「写真を合わせ直す」を押してください"
+// MARK: - v5.0.16 面ごとに図面の写真の中の図を探す(AIなし・端末の中だけ・無料)
+//
+//  1) データ側: 展開した形を小さな画像に描き、曲げ線で切り分けて「面」にする。
+//     面ごとに 外形の線・穴の線・内側(線が無いはずの所)の点を作る。曲げ線の辺は
+//     図面(曲げた状態の外寸)と展開(曲げの分だけ短い)で長さが違うので、比べる点に入れない
+//  2) 写真側: 白黒にして線(暗い所)を取り出し、各点から「いちばん近い線までの距離」の表を作る
+//  3) 小さく縮めた写真で、向き(0・90・180・270°・裏返し)×大きさ×位置を総当たりし、
+//     面の点が線の上に乗り、内側に線が少ない所を候補にする。大きな写真で少しずつ動かして詰める
+//  4) 2番目に良い別の場所と比べて差がはっきりしていれば「自動で合った(緑)」、
+//     はっきりしなければ「自信なし(黄)」。合う所が無ければ「見つからない」
+
+/// 展開データの1つの面(曲げ線で区切った範囲)
+struct DataFace: Identifiable {
+    let id: Int
+    var name: String { "面\(id + 1)" }
+    /// 面の外接四角の中心(mm)と大きさ(mm)
+    let center: P2
+    let size: CGSize
+    /// 面の中心からの位置(mm)。外形の線(曲げ線の辺を除く)・穴の線・内側
+    let edge: [SIMD2<Float>]
+    let holeEdge: [SIMD2<Float>]
+    let inner: [SIMD2<Float>]
+    /// 小さい面(ツバなど)は図面と合わせない
+    let small: Bool
+    /// データの上で面に色を付けるための画像(白=面)
+    let tint: CGImage?
+}
+
+struct FaceSplit {
+    let faces: [DataFace]
+    /// tint の画像が描く範囲(mm)
+    let maskRect: CGRect
+}
+
+struct FaceMatch {
+    enum Level { case good, unsure, notFound, small }
+    var level: Level
+    var align: PhotoAlignment?
+    /// 写真の1mmあたりの大きさ(写真のポイント)。面どうしで縮尺がそろっているかを見る
+    var scale: Double = 0
+}
+
+/// 白黒にした写真と「いちばん近い線までの距離」
+struct PhotoField {
+    let w: Int
+    let h: Int
+    /// 写真(UIImage のポイント)1つあたりのこの画像のピクセル数
+    let k: Double
+    let dist: [Float]
+    let dark: [UInt8]
+
+    init?(image: UIImage, maxEdge: CGFloat, window: Int, c: Int) {
+        let sz = image.size
+        guard sz.width >= 4, sz.height >= 4, let cg = FaceMatcher.cgImage(image) else { return nil }
+        let kk = maxEdge / max(sz.width, sz.height)
+        let w = max(16, Int((sz.width * kk).rounded()))
+        let h = max(16, Int((sz.height * kk).rounded()))
+        var g = [UInt8](repeating: 255, count: w * h)
+        let ok: Bool = g.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.setFillColor(gray: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
         }
-        let bad = al.residual.values.filter { $0 > limit }.count
-        var t = "穴\(al.used)か所の位置で、写真の縮尺・傾きをデータに合わせています(写真\(al.photoNo))"
-        // v4.0: フランジの穴など、側面図・平面図に描かれた穴は、その図の位置で比べている
-        if !al.otherView.isEmpty {
-            t += "。フランジの穴など別の図に描かれた\(al.otherView.count)か所は、その図の位置で比べています"
+        guard ok else { return nil }
+
+        // まわりより暗い所を線とする(影・紙の色むらに強い)
+        let W1 = w + 1
+        var integ = [Int](repeating: 0, count: W1 * (h + 1))
+        for y in 0..<h {
+            var row = 0
+            for x in 0..<w {
+                row += Int(g[y * w + x])
+                integ[(y + 1) * W1 + x + 1] = integ[y * W1 + x + 1] + row
+            }
         }
-        if al.used >= 3 && bad > 0 { t += "。ずれの大きい穴が\(bad)か所あります" }
-        return t
+        let r = window / 2
+        var dark = [UInt8](repeating: 0, count: w * h)
+        var zero = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            let y0 = max(0, y - r), y1 = min(h, y + r + 1)
+            for x in 0..<w {
+                let x0 = max(0, x - r), x1 = min(w, x + r + 1)
+                let area = (x1 - x0) * (y1 - y0)
+                let sum = integ[y1 * W1 + x1] - integ[y0 * W1 + x1] - integ[y1 * W1 + x0] + integ[y0 * W1 + x0]
+                if Int(g[y * w + x]) * area < sum - c * area {
+                    dark[y * w + x] = 1
+                    zero[y * w + x] = true
+                }
+            }
+        }
+        self.w = w
+        self.h = h
+        self.k = Double(kk)
+        self.dark = dark
+        self.dist = FaceMatcher.chamfer(zero, w, h)
+    }
+}
+
+enum FaceMatcher {
+
+    /// 候補(位置・向き・大きさ)。cx, cy は面の中心が来る写真の位置(この画像のピクセル)
+    struct Cand {
+        var score: Float
+        var s: Float
+        var th: Float
+        var flip: Bool
+        var cx: Float
+        var cy: Float
     }
 
-    private var holeList: some View {
-        ScrollView {
-            VStack(spacing: 4) {
-                ForEach(Array(built.holeLabels.enumerated()), id: \.offset) { pair in
-                    let i = pair.offset, l = pair.element
-                    Button {
-                        selected = selected == i ? nil : i
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("\(i + 1)").font(.caption.bold()).foregroundStyle(.black)
-                                .frame(width: 20, height: 20)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(CompareColors.color(i)))
-                            Text(l.text).font(.caption.bold())
-                            Text(l.position).font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            judge(i, l).font(.caption)
-                        }
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 6)
-                            .fill(selected == i ? Color.white.opacity(0.12) : Color.clear))
+    static func cgImage(_ img: UIImage) -> CGImage? {
+        if let c = img.cgImage { return c }
+        let r = UIGraphicsImageRenderer(size: img.size)
+        return r.image { _ in img.draw(in: CGRect(origin: .zero, size: img.size)) }.cgImage
+    }
+
+    // MARK: データを面に分ける
+
+    static func split(_ b: BuiltPart) -> FaceSplit? {
+        guard !b.outline.isEmpty else { return nil }
+        let W0 = max(b.width, 1), H0 = max(b.height, 1)
+        let step = max(W0, H0) / 300          // 1ピクセル = step mm
+        let pad = 4
+        let w = Int(ceil(W0 / step)) + pad * 2
+        let h = Int(ceil(H0 / step)) + pad * 2
+        let n = w * h
+        func toPx(_ p: P2) -> CGPoint {
+            CGPoint(x: p.x / step + Double(pad), y: p.y / step + Double(pad))
+        }
+        let outline = raster(w, h) { ctx in
+            addSegs(b.outline, ctx, map: toPx, step: step)
+            ctx.setLineWidth(2.5)
+            ctx.strokePath()
+        }
+        let holeLines = raster(w, h) { ctx in
+            addSegs(b.holes, ctx, map: toPx, step: step)
+            ctx.setLineWidth(1.5)
+            ctx.strokePath()
+        }
+        let bends = extended(b.bendLines, by: 3)
+        let bendCut = raster(w, h) { ctx in
+            addSegs(bends, ctx, map: toPx, step: step)
+            ctx.setLineWidth(3)
+            ctx.strokePath()
+        }
+        let bendNear = raster(w, h) { ctx in
+            addSegs(bends, ctx, map: toPx, step: step)
+            ctx.setLineWidth(7)
+            ctx.strokePath()
+        }
+        let outside = floodOutside(outline, w, h)
+        let notHole = floodOutside(holeLines, w, h)
+
+        var material = [Bool](repeating: false, count: n)
+        var total = 0
+        for i in 0..<n where !outside[i] && notHole[i] && bendCut[i] < 128 {
+            material[i] = true
+            total += 1
+        }
+        guard total > 50 else { return nil }
+
+        // つながった所ごとに番号を付ける
+        var label = [Int32](repeating: -1, count: n)
+        var comps: [[Int]] = []
+        for start in 0..<n where material[start] && label[start] < 0 {
+            let id = Int32(comps.count)
+            var pix: [Int] = []
+            var stack = [start]
+            label[start] = id
+            while let i = stack.popLast() {
+                pix.append(i)
+                let x = i % w, y = i / w
+                if x > 0, material[i - 1], label[i - 1] < 0 { label[i - 1] = id; stack.append(i - 1) }
+                if x < w - 1, material[i + 1], label[i + 1] < 0 { label[i + 1] = id; stack.append(i + 1) }
+                if y > 0, material[i - w], label[i - w] < 0 { label[i - w] = id; stack.append(i - w) }
+                if y < h - 1, material[i + w], label[i + w] < 0 { label[i + w] = id; stack.append(i + w) }
+            }
+            comps.append(pix)
+        }
+        // 線のすき間などの小さなかけらは面にしない
+        let minPix = max(20, total / 100)
+        let kept = comps.enumerated().filter { $0.element.count >= minPix }
+        guard !kept.isEmpty else { return nil }
+
+        func mm(_ i: Int) -> (Double, Double) {
+            let x = i % w, y = i / w
+            return ((Double(x) + 0.5 - Double(pad)) * step, (Double(h - y) - 0.5 - Double(pad)) * step)
+        }
+
+        struct Raw {
+            let label: Int32
+            let pix: [Int]
+            let minX: Double, maxX: Double, minY: Double, maxY: Double
+        }
+        var raws: [Raw] = []
+        for (li, pix) in kept {
+            var a = Double.infinity, bx = -Double.infinity, c = Double.infinity, d = -Double.infinity
+            for i in pix {
+                let p = mm(i)
+                a = min(a, p.0); bx = max(bx, p.0); c = min(c, p.1); d = max(d, p.1)
+            }
+            raws.append(Raw(label: Int32(li), pix: pix, minX: a, maxX: bx, minY: c, maxY: d))
+        }
+        // 上の面から順に(同じ高さなら左から)
+        raws.sort {
+            let ay = ($0.minY + $0.maxY) / 2, by = ($1.minY + $1.maxY) / 2
+            if abs(ay - by) > step * 3 { return ay > by }
+            return ($0.minX + $0.maxX) / 2 < ($1.minX + $1.maxX) / 2
+        }
+        let totalArea = Double(raws.map { $0.pix.count }.reduce(0, +))
+
+        var faces: [DataFace] = []
+        for (fi, r) in raws.enumerated() {
+            let cx = (r.minX + r.maxX) / 2, cy = (r.minY + r.maxY) / 2
+            var edge: [SIMD2<Float>] = []
+            var holeEdge: [SIMD2<Float>] = []
+            var zero = [Bool](repeating: true, count: n)
+            for i in r.pix { zero[i] = false }
+            func rel(_ i: Int) -> SIMD2<Float> {
+                let p = mm(i)
+                return SIMD2<Float>(Float(p.0 - cx), Float(p.1 - cy))
+            }
+            for i in r.pix {
+                let x = i % w, y = i / w
+                let boundary = x == 0 || y == 0 || x == w - 1 || y == h - 1
+                    || label[i - 1] != r.label || label[i + 1] != r.label
+                    || label[i - w] != r.label || label[i + w] != r.label
+                guard boundary else { continue }
+                if bendNear[i] >= 128 { continue }          // 曲げ線の辺は比べない
+                var nearHole = false
+                for dy in -2...2 where !nearHole {
+                    for dx in -2...2 {
+                        let xx = x + dx, yy = y + dy
+                        if xx >= 0, yy >= 0, xx < w, yy < h, !notHole[yy * w + xx] { nearHole = true; break }
                     }
-                    .buttonStyle(.plain)
                 }
+                if nearHole { holeEdge.append(rel(i)) } else { edge.append(rel(i)) }
             }
-            .padding(.horizontal)
+            // 内側: 面のふちから少し離れた所(線が無いはずの所)
+            let dIn = chamfer(zero, w, h)
+            let bw = (r.maxX - r.minX) / step, bh = (r.maxY - r.minY) / step
+            let inset = Float(max(2, 0.15 * min(bw, bh)))
+            var inner: [SIMD2<Float>] = []
+            for i in r.pix where dIn[i] > inset { inner.append(rel(i)) }
+
+            let sizeMM = CGSize(width: r.maxX - r.minX + step, height: r.maxY - r.minY + step)
+            let area = Double(r.pix.count)
+            let small = raws.count > 1
+                && (min(sizeMM.width, sizeMM.height) < 6 || area < totalArea * 0.04 || edge.count + holeEdge.count < 12)
+            faces.append(DataFace(id: fi, center: P2(x: cx, y: cy), size: sizeMM,
+                                  edge: pick(edge, 600), holeEdge: pick(holeEdge, 400), inner: pick(inner, 400),
+                                  small: small, tint: tintImage(r.pix, w, h)))
         }
-        .frame(maxHeight: 150)
+        let rect = CGRect(x: -Double(pad) * step, y: -Double(pad) * step, width: Double(w) * step, height: Double(h) * step)
+        return FaceSplit(faces: faces, maskRect: rect)
     }
 
-    @ViewBuilder
-    private func judge(_ i: Int, _ l: HoleLabel) -> some View {
-        if let al = align, al.manual {
-            Text("写真の穴と比べてください").foregroundStyle(.secondary)
-        } else if let al = align, let r = al.residual[i] {
-            if al.used < 3 {
-                Text("位置合わせに使用").foregroundStyle(.secondary)
-            } else if al.otherView[i] != nil {
-                // v4.0: 側面図など別の図に描かれた穴
-                if r > limit {
-                    Text("⚠︎ 別の図とずれ約\(Fmt.num((r * 10).rounded() / 10))mm").foregroundStyle(.orange)
-                } else {
-                    Text("別の図と一致").foregroundStyle(.green)
-                }
-            } else if r > limit {
-                Text("⚠︎ ずれ約\(Fmt.num((r * 10).rounded() / 10))mm").foregroundStyle(.orange)
-            } else {
-                Text("写真と一致").foregroundStyle(.green)
-            }
-        } else if l.photo != nil {
-            Text("別の写真").foregroundStyle(.secondary)
-        } else {
-            Text("写真の位置なし").foregroundStyle(.secondary)
+    /// 曲げ線を両はしで少し伸ばす(外形の線にきちんと届かせて、面を確実に切り分ける)
+    static func extended(_ segs: [Seg], by e: Double) -> [Seg] {
+        segs.map { sg in
+            guard case .line(let a, let b) = sg else { return sg }
+            let l = Geometry.dist(a, b)
+            guard l > 1e-6 else { return sg }
+            let ux = (b.x - a.x) / l, uy = (b.y - a.y) / l
+            return .line(P2(x: a.x - ux * e, y: a.y - uy * e), P2(x: b.x + ux * e, y: b.y + uy * e))
         }
+    }
+
+    static func raster(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> [UInt8] {
+        var px = [UInt8](repeating: 0, count: w * h)
+        px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(),
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            ctx.setShouldAntialias(false)
+            ctx.setStrokeColor(gray: 1, alpha: 1)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            draw(ctx)
+        }
+        return px
+    }
+
+    static func addSegs(_ segs: [Seg], _ ctx: CGContext, map: (P2) -> CGPoint, step: Double) {
+        for sg in segs {
+            switch sg {
+            case .line(let a, let b):
+                ctx.move(to: map(a))
+                ctx.addLine(to: map(b))
+            case .arc(let c, let r, let s0, let e0):
+                let cc = map(c)
+                let rr = CGFloat(r / step)
+                let st = CGFloat(s0 * .pi / 180)
+                var en = CGFloat(e0 * .pi / 180)
+                while en <= st { en += 2 * .pi }
+                ctx.move(to: CGPoint(x: cc.x + rr * cos(st), y: cc.y + rr * sin(st)))
+                ctx.addArc(center: cc, radius: rr, startAngle: st, endAngle: en, clockwise: false)
+            case .circle(let c, let r):
+                let cc = map(c)
+                let rr = CGFloat(r / step)
+                ctx.addEllipse(in: CGRect(x: cc.x - rr, y: cc.y - rr, width: rr * 2, height: rr * 2))
+            }
+        }
+    }
+
+    /// 線(壁)の外側から塗っていき、届いた所を true にする
+    static func floodOutside(_ wall: [UInt8], _ w: Int, _ h: Int) -> [Bool] {
+        var out = [Bool](repeating: false, count: w * h)
+        var stack: [Int] = []
+        func push(_ i: Int) {
+            if !out[i] && wall[i] < 128 {
+                out[i] = true
+                stack.append(i)
+            }
+        }
+        for x in 0..<w { push(x); push((h - 1) * w + x) }
+        for y in 0..<h { push(y * w); push(y * w + w - 1) }
+        while let i = stack.popLast() {
+            let x = i % w, y = i / w
+            if x > 0 { push(i - 1) }
+            if x < w - 1 { push(i + 1) }
+            if y > 0 { push(i - w) }
+            if y < h - 1 { push(i + w) }
+        }
+        return out
+    }
+
+    /// zero が true の所からの距離(ピクセル、3-4 の近似)
+    static func chamfer(_ zero: [Bool], _ w: Int, _ h: Int) -> [Float] {
+        let big: Float = 1e7
+        var d = zero.map { $0 ? Float(0) : big }
+        d.withUnsafeMutableBufferPointer { p in
+            for y in 0..<h {
+                for x in 0..<w {
+                    let i = y * w + x
+                    var v = p[i]
+                    if v == 0 { continue }
+                    if x > 0 { v = min(v, p[i - 1] + 3) }
+                    if y > 0 {
+                        v = min(v, p[i - w] + 3)
+                        if x > 0 { v = min(v, p[i - w - 1] + 4) }
+                        if x < w - 1 { v = min(v, p[i - w + 1] + 4) }
+                    }
+                    p[i] = v
+                }
+            }
+            for y in stride(from: h - 1, through: 0, by: -1) {
+                for x in stride(from: w - 1, through: 0, by: -1) {
+                    let i = y * w + x
+                    var v = p[i]
+                    if v == 0 { continue }
+                    if x < w - 1 { v = min(v, p[i + 1] + 3) }
+                    if y < h - 1 {
+                        v = min(v, p[i + w] + 3)
+                        if x < w - 1 { v = min(v, p[i + w + 1] + 4) }
+                        if x > 0 { v = min(v, p[i + w - 1] + 4) }
+                    }
+                    p[i] = v
+                }
+            }
+        }
+        return d.map { $0 / 3 }
+    }
+
+    static func tintImage(_ pix: [Int], _ w: Int, _ h: Int) -> CGImage? {
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        for i in pix {
+            rgba[i * 4] = 255; rgba[i * 4 + 1] = 255; rgba[i * 4 + 2] = 255; rgba[i * 4 + 3] = 255
+        }
+        return rgba.withUnsafeMutableBytes { buf -> CGImage? in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            return ctx.makeImage()
+        }
+    }
+
+    static func pick(_ a: [SIMD2<Float>], _ n: Int) -> [SIMD2<Float>] {
+        guard a.count > n, n > 0 else { return a }
+        let st = Double(a.count) / Double(n)
+        return (0..<n).map { a[min(a.count - 1, Int(Double($0) * st))] }
+    }
+
+    /// 比べる線の点(穴があれば半分を穴に。穴は形の見分けに効く)
+    static func edgeSample(_ f: DataFace, _ n: Int) -> [SIMD2<Float>] {
+        if f.holeEdge.isEmpty { return pick(f.edge, n) }
+        if f.edge.isEmpty { return pick(f.holeEdge, n) }
+        return pick(f.edge, n / 2) + pick(f.holeEdge, n / 2)
+    }
+
+    // MARK: 写真の中を探す
+
+    static func coarseSearch(_ f: DataFace, _ fd: PhotoField, near: SIMD3<Float>?) -> [Cand] {
+        let edge = edgeSample(f, 80)
+        let inner = pick(f.inner, 40)
+        guard edge.count >= 8 else { return [] }
+        let dims = Float(max(f.size.width, f.size.height))
+        guard dims > 0 else { return [] }
+        let W = fd.w, H = fd.h
+        let sMin = 0.12 * Float(max(W, H)) / dims
+        let sMax = 0.8 * Float(min(W, H)) / dims
+        guard sMax > sMin else { return [] }
+        let cap: Float = 4
+        var all: [Cand] = []
+        var s = sMin
+        fd.dist.withUnsafeBufferPointer { D in
+            fd.dark.withUnsafeBufferPointer { K in
+                while s <= sMax {
+                    for rot in 0..<4 {
+                        for flip in [false, true] {
+                            let th = Float(rot) * Float.pi / 2
+                            let cs = Float(cos(Double(th))), sn = Float(sin(Double(th)))
+                            func place(_ p: SIMD2<Float>) -> (Int, Int) {
+                                let zr = p.x, zi = flip ? p.y : -p.y
+                                return (Int((s * (cs * zr - sn * zi)).rounded()), Int((s * (sn * zr + cs * zi)).rounded()))
+                            }
+                            let eo = edge.map(place)
+                            let io = inner.map(place)
+                            let xs = eo.map { $0.0 } + io.map { $0.0 }
+                            let ys = eo.map { $0.1 } + io.map { $0.1 }
+                            guard let mnX = xs.min(), let mxX = xs.max(), let mnY = ys.min(), let mxY = ys.max() else { continue }
+                            let tx0 = -mnX, tx1 = W - 1 - mxX, ty0 = -mnY, ty1 = H - 1 - mxY
+                            if tx1 < tx0 || ty1 < ty0 { continue }
+                            let eoff = eo.map { $0.1 * W + $0.0 }
+                            let ioff = io.map { $0.1 * W + $0.0 }
+                            let eDen = Float(eoff.count) * cap
+                            let iDen = Float(max(ioff.count, 1))
+                            var top: [Cand] = []
+                            eoff.withUnsafeBufferPointer { E in
+                                ioff.withUnsafeBufferPointer { I in
+                                    var ty = ty0
+                                    while ty <= ty1 {
+                                        var tx = tx0
+                                        while tx <= tx1 {
+                                            var ok = true
+                                            if let nr = near {
+                                                let dx = Float(tx) - nr.x, dy = Float(ty) - nr.y
+                                                if dx * dx + dy * dy > nr.z * nr.z { ok = false }
+                                            }
+                                            if ok {
+                                                let base = ty * W + tx
+                                                var e: Float = 0
+                                                for o in E { e += min(D[base + o], cap) }
+                                                var kk = 0
+                                                for o in I { kk += Int(K[base + o]) }
+                                                let sc = e / eDen + (I.isEmpty ? 0 : Float(kk) / iDen)
+                                                keep(&top, Cand(score: sc, s: s, th: th, flip: flip, cx: Float(tx), cy: Float(ty)), 3, sep: 6)
+                                            }
+                                            tx += 2
+                                        }
+                                        ty += 2
+                                    }
+                                }
+                            }
+                            all += top
+                        }
+                    }
+                    s *= 1.08
+                }
+            }
+        }
+        all.sort { $0.score < $1.score }
+        return Array(all.prefix(25))
+    }
+
+    /// 良い候補を n 個まで残す(近すぎる所は良い方だけ)
+    static func keep(_ top: inout [Cand], _ c: Cand, _ n: Int, sep: Float) {
+        var worst = -1
+        var worstScore: Float = -1
+        for j in top.indices {
+            if abs(top[j].cx - c.cx) <= sep && abs(top[j].cy - c.cy) <= sep {
+                if c.score < top[j].score { top[j] = c }
+                return
+            }
+            if top[j].score > worstScore { worstScore = top[j].score; worst = j }
+        }
+        if top.count < n { top.append(c); return }
+        if worst >= 0 && c.score < worstScore { top[worst] = c }
+    }
+
+    static func fullScore(_ c: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField) -> Float {
+        let cap: Float = 6
+        let cs = Float(cos(Double(c.th))), sn = Float(sin(Double(c.th)))
+        let W = fd.w, H = fd.h
+        var e: Float = 0
+        for p in edge {
+            let zr = p.x, zi = c.flip ? p.y : -p.y
+            let x = Int((c.cx + c.s * (cs * zr - sn * zi)).rounded())
+            let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
+            if x < 0 || y < 0 || x >= W || y >= H { e += cap } else { e += min(fd.dist[y * W + x], cap) }
+        }
+        var k = 0
+        for p in inner {
+            let zr = p.x, zi = c.flip ? p.y : -p.y
+            let x = Int((c.cx + c.s * (cs * zr - sn * zi)).rounded())
+            let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
+            if x >= 0, y >= 0, x < W, y < H { k += Int(fd.dark[y * W + x]) }
+        }
+        return e / (Float(max(edge.count, 1)) * cap) + (inner.isEmpty ? 0 : Float(k) / Float(inner.count))
+    }
+
+    /// 大きな写真で、大きさ・傾き・位置を少しずつ動かして詰める
+    static func refine(_ c0: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField, ratio: Float) -> Cand {
+        var b = Cand(score: 0, s: c0.s * ratio, th: c0.th, flip: c0.flip, cx: c0.cx * ratio, cy: c0.cy * ratio)
+        b.score = fullScore(b, edge, inner, fd)
+        let steps: [(Float, Float, Float)] = [(0.03, 0.035, 3), (0.03, 0.035, 3), (0.03, 0.035, 3), (0.01, 0.012, 1), (0.01, 0.012, 1)]
+        for (ds, dt, dp) in steps {
+            let cur = b
+            for a in -1...1 {
+                for t in -1...1 {
+                    for x in -1...1 {
+                        for y in -1...1 {
+                            if a == 0 && t == 0 && x == 0 && y == 0 { continue }
+                            var c = cur
+                            c.s *= 1 + Float(a) * ds
+                            c.th += Float(t) * dt
+                            c.cx += Float(x) * dp
+                            c.cy += Float(y) * dp
+                            c.score = fullScore(c, edge, inner, fd)
+                            if c.score < b.score { b = c }
+                        }
+                    }
+                }
+            }
+        }
+        return b
+    }
+
+    /// 候補 → 写真の位置合わせ(写真の点 w = a·z + b)
+    static func alignment(_ c: Cand, face f: DataFace, image: UIImage, photoNo: Int, k: Double) -> PhotoAlignment {
+        let s = Double(c.s) / k, th = Double(c.th)
+        let ar = s * cos(th), ai = s * sin(th)
+        let tx = Double(c.cx) / k, ty = Double(c.cy) / k
+        let zcr = f.center.x, zci = c.flip ? f.center.y : -f.center.y
+        let br = tx - (ar * zcr - ai * zci)
+        let bi = ty - (ar * zci + ai * zcr)
+        return PhotoAlignment(image: image, photoNo: photoNo, ar: ar, ai: ai, br: br, bi: bi, manual: true, flip: c.flip)
+    }
+
+    private static func fields(_ img: UIImage) -> (full: PhotoField, coarse: PhotoField)? {
+        guard let a = PhotoField(image: img, maxEdge: 960, window: 31, c: 12),
+              let b = PhotoField(image: img, maxEdge: 320, window: 11, c: 10) else { return nil }
+        return (full: a, coarse: b)
+    }
+
+    /// すべての面を、写真(最大3枚)の中から探す
+    static func matchAll(_ sp: FaceSplit, images: [UIImage]) -> [FaceMatch] {
+        let imgs = Array(images.prefix(3))
+        let fs = imgs.map { fields($0) }
+        var out: [FaceMatch] = []
+        for f in sp.faces {
+            if f.small { out.append(FaceMatch(level: .small, align: nil)); continue }
+            let edge = edgeSample(f, 200), inner = pick(f.inner, 120)
+            var best: Cand?
+            var bestImg = 0
+            var second = Float.infinity
+            for (i, pair) in fs.enumerated() {
+                guard let pair else { continue }
+                let ratio = Float(pair.full.k / pair.coarse.k)
+                let ref = coarseSearch(f, pair.coarse, near: nil)
+                    .map { refine($0, edge, inner, pair.full, ratio: ratio) }
+                    .sorted { $0.score < $1.score }
+                guard let b = ref.first else { continue }
+                if best == nil || b.score < (best?.score ?? .infinity) {
+                    best = b
+                    bestImg = i
+                    // 2番目に良い「別の場所」(同じ所の向き違いは数えない)
+                    let sep = 0.35 * b.s * Float(max(f.size.width, f.size.height))
+                    second = ref.first(where: {
+                        let dx = $0.cx - b.cx, dy = $0.cy - b.cy
+                        return (dx * dx + dy * dy).squareRoot() > sep
+                    })?.score ?? Float.infinity
+                }
+            }
+            guard let b = best, let pair = fs[bestImg] else {
+                out.append(FaceMatch(level: .notFound, align: nil))
+                continue
+            }
+            if b.score > 0.3 {
+                out.append(FaceMatch(level: .notFound, align: nil))
+                continue
+            }
+            let level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
+            out.append(FaceMatch(level: level,
+                                 align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
+                                 scale: Double(b.s) / pair.full.k))
+        }
+        // 同じ図面の図は同じ縮尺。縮尺が大きく違う面は「自信なし」にする
+        let goods = out.filter { $0.level == .good }.map { $0.scale }.sorted()
+        if !goods.isEmpty {
+            let med = goods[goods.count / 2]
+            for i in out.indices where out[i].level == .good && med > 0 && abs(out[i].scale / med - 1) > 0.15 {
+                out[i].level = .unsure
+            }
+        }
+        return out
+    }
+
+    /// タップした所の近くで、1つの面を探し直す
+    static func rematch(_ sp: FaceSplit, face fi: Int, image: UIImage, photoNo: Int, tap: CGPoint) -> FaceMatch? {
+        guard sp.faces.indices.contains(fi), let pair = fields(image) else { return nil }
+        let f = sp.faces[fi]
+        let co = pair.coarse
+        let near = SIMD3<Float>(Float(Double(tap.x) * co.k), Float(Double(tap.y) * co.k), 0.2 * Float(max(co.w, co.h)))
+        let ratio = Float(pair.full.k / co.k)
+        let edge = edgeSample(f, 200), inner = pick(f.inner, 120)
+        let ref = coarseSearch(f, co, near: near)
+            .map { refine($0, edge, inner, pair.full, ratio: ratio) }
+            .sorted { $0.score < $1.score }
+        guard let b = ref.first, b.score < 0.32 else { return nil }
+        return FaceMatch(level: b.score < 0.2 ? .good : .unsure,
+                         align: alignment(b, face: f, image: image, photoNo: photoNo, k: pair.full.k),
+                         scale: Double(b.s) / pair.full.k)
     }
 }

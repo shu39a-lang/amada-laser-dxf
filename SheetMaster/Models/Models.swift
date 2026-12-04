@@ -375,6 +375,14 @@ enum ReadKind: String, CaseIterable, Identifiable, Codable {
         case .assembly: return "組立品"
         }
     }
+    /// v5.0.16: 読み方の段階(平板 < 曲げ板 < 組立品)。読み直しは今より上の段階だけを出す
+    var rank: Int {
+        switch self {
+        case .flat: return 0
+        case .bent: return 1
+        case .assembly: return 2
+        }
+    }
     var detail: String {
         switch self {
         case .flat: return "曲げなし・1枚"
@@ -420,7 +428,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.15"
+    static let version = "5.0.16"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)
