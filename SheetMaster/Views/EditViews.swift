@@ -184,10 +184,8 @@ struct PartEditSheet: View {
                             .font(.footnote.bold())
                             .foregroundStyle(remaining > 0 ? Color.orange : Color.green)
                     }
+                    // v5.0.16: 「区分」は外した(対象外の板は結果の画面の「板として読む」、不要な部品は削除で扱う)
                     Section {
-                        Picker("区分", selection: binding.process) {
-                            ForEach(PartProcess.allCases) { Text($0.label).tag($0) }
-                        }
                         NavigationLink("AIの返答(生データ)") {
                             RawTextView(title: "AIの返答", text: part.flat?.rawJSON ?? (part.readError ?? "まだ返答がありません"))
                         }

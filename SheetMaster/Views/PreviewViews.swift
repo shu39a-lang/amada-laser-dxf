@@ -240,6 +240,14 @@ struct PaneMap {
         oy = (size.height + hh * s) / 2
     }
 
+    /// v5.0.16: 決めた範囲(mm)を枠に収める(図面全体を見るとき)
+    init(size: CGSize, rect r: CGRect, pad: CGFloat) {
+        let ww = max(r.width, 1), hh = max(r.height, 1)
+        s = max(0.0001, min((size.width - pad * 2) / ww, (size.height - pad * 2) / hh))
+        ox = (size.width - ww * s) / 2 - r.minX * s
+        oy = (size.height + hh * s) / 2 + r.minY * s
+    }
+
     func pt(_ p: P2) -> CGPoint { CGPoint(x: ox + p.x * s, y: oy - p.y * s) }
 }
 
@@ -498,13 +506,16 @@ struct ComparePane: View {
     var showPhotoBoxes: Bool = true
     /// v5.0.16: データの上で色を付ける面(面の形の画像・その範囲(mm)・色)
     var highlight: (image: CGImage, rect: CGRect, color: Color)? = nil
+    /// v5.0.16: 表示する範囲(mm)。nil ならデータの大きさに合わせる
+    var viewRect: CGRect? = nil
     @State private var panStart: CGPoint?
     @State private var zoomStart: CGFloat?
 
     var body: some View {
         GeometryReader { geo in
             Canvas { ctx, size in
-                let m = PaneMap(size: size, w: built.width, h: built.height, pad: 16)
+                let m = viewRect.map { PaneMap(size: size, rect: $0, pad: 16) }
+                    ?? PaneMap(size: size, w: built.width, h: built.height, pad: 16)
 
                 // 写真
                 if kind != .data, let img = image {
@@ -663,6 +674,8 @@ struct CompareView: View {
     @State private var picking = false
     @State private var photoIndex = 0
     @State private var pickNote: String?
+    /// v5.0.16: 重ねたまま図面全体を見る
+    @State private var wholeView = false
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -689,6 +702,19 @@ struct CompareView: View {
         guard faces.count > 1, let sp = split, faces.indices.contains(faceIndex),
               let t = faces[faceIndex].tint else { return nil }
         return (image: t, rect: sp.maskRect, color: levelColor(current?.level))
+    }
+
+    /// 図面全体を見るときの範囲(mm): 写真の四すみとデータを含む範囲
+    private var viewRect: CGRect? {
+        guard wholeView, let al = align else { return nil }
+        let w = Double(al.image.size.width), h = Double(al.image.size.height)
+        var xs = [0.0, built.width], ys = [0.0, built.height]
+        for c in [CGPoint(x: 0, y: 0), CGPoint(x: w, y: 0), CGPoint(x: 0, y: h), CGPoint(x: w, y: h)] {
+            let p = al.toMM(c)
+            xs.append(p.x); ys.append(p.y)
+        }
+        guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { return nil }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
     }
 
     private var canPick: Bool {
@@ -769,8 +795,19 @@ struct CompareView: View {
                 guide
             }
 
-            Button("拡大を戻す") { resetZoom() }
-                .font(.footnote)
+            // v5.0.16: 重ねたまま図面全体を見る ⇔ 面に合わせて見る。指で広げたときは「拡大を戻す」
+            HStack(spacing: 18) {
+                if align != nil && !picking {
+                    Button(wholeView ? "面に合わせて見る" : "図面全体を見る") {
+                        wholeView.toggle()
+                        resetZoom()
+                    }
+                }
+                if scale != 1 || offset != .zero {
+                    Button("拡大を戻す") { resetZoom() }
+                }
+            }
+            .font(.footnote.bold())
         }
         .padding(.vertical, 8)
         .navigationTitle("見比べる")
@@ -923,7 +960,8 @@ struct CompareView: View {
                     selected: nil, photoOpacity: k == .overlay ? photoOpacity : 1,
                     onTapPhoto: picking ? { rematch(at: $0) } : nil,
                     showPhotoBoxes: false,
-                    highlight: highlight)
+                    highlight: highlight,
+                    viewRect: k == .photo && !picking && align == nil ? nil : viewRect)
             .scaleEffect(scale)
             .offset(offset)
             .clipped()
@@ -952,6 +990,10 @@ struct DataFace: Identifiable {
     /// 面の中心からの位置(mm)。外形の線(曲げ線の辺を除く)・穴の線・内側
     let edge: [SIMD2<Float>]
     let holeEdge: [SIMD2<Float>]
+    /// v5.0.16: 曲げ線の辺(x, y, 外向きの向き nx, ny)。図面は外寸なので、外へずらしながら比べる
+    let bendEdge: [SIMD4<Float>]
+    /// v5.0.16: 外形の角の丸み(R)の真ん中あたりの点。丸い角と四角い角の見分け(向きの決め手)に使う
+    let arcPts: [SIMD2<Float>]
     let inner: [SIMD2<Float>]
     /// 小さい面(ツバなど)は図面と合わせない
     let small: Bool
@@ -1147,11 +1189,34 @@ enum FaceMatcher {
         }
         let totalArea = Double(raws.map { $0.pix.count }.reduce(0, +))
 
+        // v5.0.16: 外形の円弧(角のR)の真ん中あたりの点と、それがどの面のものか
+        var arcSamples: [(Int32, Double, Double)] = []
+        for sg in b.outline {
+            guard case .arc(let c, let r, let s0, let e0) = sg, r >= 1, r <= 40 else { continue }
+            var sweep = e0 - s0
+            while sweep <= 0 { sweep += 360 }
+            guard sweep >= 30, sweep <= 180 else { continue }
+            for t in [0.2, 0.35, 0.5, 0.65, 0.8] {
+                let a = (s0 + sweep * t) * .pi / 180
+                let x = c.x + r * cos(a), y = c.y + r * sin(a)
+                let px = Int(x / step + Double(pad)), py = h - 1 - Int(y / step + Double(pad))
+                var lab: Int32 = -1
+                for dy in -1...1 where lab < 0 {
+                    for dx in -1...1 {
+                        let xx = px + dx, yy = py + dy
+                        if xx >= 0, yy >= 0, xx < w, yy < h, label[yy * w + xx] >= 0 { lab = label[yy * w + xx]; break }
+                    }
+                }
+                if lab >= 0 { arcSamples.append((lab, x, y)) }
+            }
+        }
+
         var faces: [DataFace] = []
         for (fi, r) in raws.enumerated() {
             let cx = (r.minX + r.maxX) / 2, cy = (r.minY + r.maxY) / 2
             var edge: [SIMD2<Float>] = []
             var holeEdge: [SIMD2<Float>] = []
+            var bendEdge: [SIMD4<Float>] = []
             var zero = [Bool](repeating: true, count: n)
             for i in r.pix { zero[i] = false }
             func rel(_ i: Int) -> SIMD2<Float> {
@@ -1164,7 +1229,33 @@ enum FaceMatcher {
                     || label[i - 1] != r.label || label[i + 1] != r.label
                     || label[i - w] != r.label || label[i + w] != r.label
                 guard boundary else { continue }
-                if bendNear[i] >= 128 { continue }          // 曲げ線の辺は比べない
+                if bendNear[i] >= 128 {
+                    // v5.0.16: 曲げ線の辺も比べる(片側が丸く反対が四角い面の向きを決めるのに効く)。
+                    //  図面の図は外寸、展開は曲げの分だけ短いので、外向きの向きを覚えておき、ずらして比べる
+                    let p = mm(i)
+                    var bestD = Double.infinity
+                    var nrm = (0.0, 0.0)
+                    for sg in bends {
+                        guard case .line(let a, let b) = sg else { continue }
+                        let vx = b.x - a.x, vy = b.y - a.y
+                        let l2 = vx * vx + vy * vy
+                        guard l2 > 1e-9 else { continue }
+                        let t = max(0, min(1, ((p.0 - a.x) * vx + (p.1 - a.y) * vy) / l2))
+                        let qx = a.x + vx * t, qy = a.y + vy * t
+                        let d = hypot(p.0 - qx, p.1 - qy)
+                        if d < bestD {
+                            bestD = d
+                            let l = l2.squareRoot()
+                            var nx = -vy / l, ny = vx / l
+                            if nx * (qx - cx) + ny * (qy - cy) < 0 { nx = -nx; ny = -ny }
+                            nrm = (nx, ny)
+                        }
+                    }
+                    if bestD.isFinite {
+                        bendEdge.append(SIMD4<Float>(Float(p.0 - cx), Float(p.1 - cy), Float(nrm.0), Float(nrm.1)))
+                    }
+                    continue
+                }
                 var nearHole = false
                 for dy in -2...2 where !nearHole {
                     for dx in -2...2 {
@@ -1184,9 +1275,13 @@ enum FaceMatcher {
             let sizeMM = CGSize(width: r.maxX - r.minX + step, height: r.maxY - r.minY + step)
             let area = Double(r.pix.count)
             let small = raws.count > 1
-                && (min(sizeMM.width, sizeMM.height) < 6 || area < totalArea * 0.04 || edge.count + holeEdge.count < 12)
+                && (min(sizeMM.width, sizeMM.height) < 6 || area < totalArea * 0.04 || edge.count + holeEdge.count + bendEdge.count < 12)
             faces.append(DataFace(id: fi, center: P2(x: cx, y: cy), size: sizeMM,
-                                  edge: pick(edge, 600), holeEdge: pick(holeEdge, 400), inner: pick(inner, 400),
+                                  edge: pick(edge, 600), holeEdge: pick(holeEdge, 400),
+                                  bendEdge: pick(bendEdge, 200),
+                                  arcPts: arcSamples.filter { $0.0 == r.label }
+                                      .map { SIMD2<Float>(Float($0.1 - cx), Float($0.2 - cy)) },
+                                  inner: pick(inner, 400),
                                   small: small, tint: tintImage(r.pix, w, h)))
         }
         let rect = CGRect(x: -Double(pad) * step, y: -Double(pad) * step, width: Double(w) * step, height: Double(h) * step)
@@ -1313,7 +1408,7 @@ enum FaceMatcher {
         }
     }
 
-    static func pick(_ a: [SIMD2<Float>], _ n: Int) -> [SIMD2<Float>] {
+    static func pick<T>(_ a: [T], _ n: Int) -> [T] {
         guard a.count > n, n > 0 else { return a }
         let st = Double(a.count) / Double(n)
         return (0..<n).map { a[min(a.count - 1, Int(Double($0) * st))] }
@@ -1416,7 +1511,8 @@ enum FaceMatcher {
         if worst >= 0 && c.score < worstScore { top[worst] = c }
     }
 
-    static func fullScore(_ c: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField) -> Float {
+    static func fullScore(_ c: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField,
+                          bend: [SIMD4<Float>] = [], arcs: [SIMD2<Float>] = []) -> Float {
         let cap: Float = 6
         let cs = Float(cos(Double(c.th))), sn = Float(sin(Double(c.th)))
         let W = fd.w, H = fd.h
@@ -1427,6 +1523,36 @@ enum FaceMatcher {
             let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
             if x < 0 || y < 0 || x >= W || y >= H { e += cap } else { e += min(fd.dist[y * W + x], cap) }
         }
+        // v5.0.16: 曲げ線の辺は 0〜8mm 外へずらして、いちばん合う所で数える(図面は外寸のため)
+        if !bend.isEmpty {
+            var bestB = Float.infinity
+            for di in 0...8 {
+                let d = Float(di)
+                var sum: Float = 0
+                for q in bend {
+                    let zr = q.x + q.z * d
+                    let yy = q.y + q.w * d
+                    let zi = c.flip ? yy : -yy
+                    let x = Int((c.cx + c.s * (cs * zr - sn * zi)).rounded())
+                    let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
+                    if x < 0 || y < 0 || x >= W || y >= H { sum += cap } else { sum += min(fd.dist[y * W + x], cap) }
+                }
+                bestB = min(bestB, sum)
+            }
+            e += bestB
+        }
+        // v5.0.16: 角の丸みの点が図の線に乗っているか(丸い角を四角い角に重ねると離れる)。向きの決め手なので重く見る
+        var arcPenalty: Float = 0
+        if !arcs.isEmpty {
+            var a: Float = 0
+            for p in arcs {
+                let zr = p.x, zi = c.flip ? p.y : -p.y
+                let x = Int((c.cx + c.s * (cs * zr - sn * zi)).rounded())
+                let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
+                if x < 0 || y < 0 || x >= W || y >= H { a += cap } else { a += min(fd.dist[y * W + x], cap) }
+            }
+            arcPenalty = 0.3 * a / (Float(arcs.count) * cap)
+        }
         var k = 0
         for p in inner {
             let zr = p.x, zi = c.flip ? p.y : -p.y
@@ -1434,13 +1560,14 @@ enum FaceMatcher {
             let y = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
             if x >= 0, y >= 0, x < W, y < H { k += Int(fd.dark[y * W + x]) }
         }
-        return e / (Float(max(edge.count, 1)) * cap) + (inner.isEmpty ? 0 : Float(k) / Float(inner.count))
+        return e / (Float(max(edge.count + bend.count, 1)) * cap) + (inner.isEmpty ? 0 : Float(k) / Float(inner.count)) + arcPenalty
     }
 
     /// 大きな写真で、大きさ・傾き・位置を少しずつ動かして詰める
-    static func refine(_ c0: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField, ratio: Float) -> Cand {
+    static func refine(_ c0: Cand, _ edge: [SIMD2<Float>], _ inner: [SIMD2<Float>], _ fd: PhotoField, ratio: Float,
+                       bend: [SIMD4<Float>] = [], arcs: [SIMD2<Float>] = []) -> Cand {
         var b = Cand(score: 0, s: c0.s * ratio, th: c0.th, flip: c0.flip, cx: c0.cx * ratio, cy: c0.cy * ratio)
-        b.score = fullScore(b, edge, inner, fd)
+        b.score = fullScore(b, edge, inner, fd, bend: bend, arcs: arcs)
         let steps: [(Float, Float, Float)] = [(0.03, 0.035, 3), (0.03, 0.035, 3), (0.03, 0.035, 3), (0.01, 0.012, 1), (0.01, 0.012, 1)]
         for (ds, dt, dp) in steps {
             let cur = b
@@ -1454,7 +1581,7 @@ enum FaceMatcher {
                             c.th += Float(t) * dt
                             c.cx += Float(x) * dp
                             c.cy += Float(y) * dp
-                            c.score = fullScore(c, edge, inner, fd)
+                            c.score = fullScore(c, edge, inner, fd, bend: bend, arcs: arcs)
                             if c.score < b.score { b = c }
                         }
                     }
@@ -1488,19 +1615,21 @@ enum FaceMatcher {
         var out: [FaceMatch] = []
         for f in sp.faces {
             if f.small { out.append(FaceMatch(level: .small, align: nil)); continue }
-            let edge = edgeSample(f, 200), inner = pick(f.inner, 120)
+            let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
             var best: Cand?
+            var bestRef: [Cand] = []
             var bestImg = 0
             var second = Float.infinity
             for (i, pair) in fs.enumerated() {
                 guard let pair else { continue }
                 let ratio = Float(pair.full.k / pair.coarse.k)
                 let ref = coarseSearch(f, pair.coarse, near: nil)
-                    .map { refine($0, edge, inner, pair.full, ratio: ratio) }
+                    .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
                     .sorted { $0.score < $1.score }
                 guard let b = ref.first else { continue }
                 if best == nil || b.score < (best?.score ?? .infinity) {
                     best = b
+                    bestRef = ref
                     bestImg = i
                     // 2番目に良い「別の場所」(同じ所の向き違いは数えない)
                     let sep = 0.35 * b.s * Float(max(f.size.width, f.size.height))
@@ -1518,7 +1647,8 @@ enum FaceMatcher {
                 out.append(FaceMatch(level: .notFound, align: nil))
                 continue
             }
-            let level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
+            var level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
+            if level == .good && sameSpotOtherTurn(b, bestRef, f) { level = .unsure }
             out.append(FaceMatch(level: level,
                                  align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
                                  scale: Double(b.s) / pair.full.k))
@@ -1534,6 +1664,20 @@ enum FaceMatcher {
         return out
     }
 
+    /// v5.0.16: 同じ場所で向き(回転・裏返し)だけ違う候補が、ほとんど同じ点数なら true(向きに自信がない)
+    static func sameSpotOtherTurn(_ b: Cand, _ ref: [Cand], _ f: DataFace) -> Bool {
+        let sep = 0.2 * b.s * Float(max(f.size.width, f.size.height))
+        for c in ref {
+            let dx = c.cx - b.cx, dy = c.cy - b.cy
+            guard (dx * dx + dy * dy).squareRoot() <= sep else { continue }
+            var dth = abs(c.th - b.th).truncatingRemainder(dividingBy: 2 * Float.pi)
+            if dth > Float.pi { dth = 2 * Float.pi - dth }
+            let turned = dth > 0.5 || c.flip != b.flip
+            if turned && c.score - b.score < 0.012 { return true }
+        }
+        return false
+    }
+
     /// タップした所の近くで、1つの面を探し直す
     static func rematch(_ sp: FaceSplit, face fi: Int, image: UIImage, photoNo: Int, tap: CGPoint) -> FaceMatch? {
         guard sp.faces.indices.contains(fi), let pair = fields(image) else { return nil }
@@ -1541,12 +1685,12 @@ enum FaceMatcher {
         let co = pair.coarse
         let near = SIMD3<Float>(Float(Double(tap.x) * co.k), Float(Double(tap.y) * co.k), 0.2 * Float(max(co.w, co.h)))
         let ratio = Float(pair.full.k / co.k)
-        let edge = edgeSample(f, 200), inner = pick(f.inner, 120)
+        let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
         let ref = coarseSearch(f, co, near: near)
-            .map { refine($0, edge, inner, pair.full, ratio: ratio) }
+            .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
             .sorted { $0.score < $1.score }
         guard let b = ref.first, b.score < 0.32 else { return nil }
-        return FaceMatch(level: b.score < 0.2 ? .good : .unsure,
+        return FaceMatch(level: b.score < 0.2 && !sameSpotOtherTurn(b, ref, f) ? .good : .unsure,
                          align: alignment(b, face: f, image: image, photoNo: photoNo, k: pair.full.k),
                          scale: Double(b.s) / pair.full.k)
     }
