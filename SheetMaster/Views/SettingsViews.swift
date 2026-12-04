@@ -93,8 +93,8 @@ struct SettingsView: View {
                 Text("容量の大半は図面の写真です(1件あたり数MB)。いらない図面は、最初の画面の一覧で行を左へスワイプすると削除できます(写真も一緒に消えます)。")
             }
             Section {
-                NavigationLink("会社のパソコンへの送り方") { TransferGuideView() }
-                LabeledContent("バージョン", value: AppInfo.label)   // v4.0: ビルド番号も出す
+                // v5.0.19: 「会社のパソコンへの送り方」は外した(使い方の画面にまとめた)。バージョンはここだけ
+                LabeledContent("バージョン", value: AppInfo.label)
             }
         }
         .smScreen() // v3.9: アマダの赤の背景

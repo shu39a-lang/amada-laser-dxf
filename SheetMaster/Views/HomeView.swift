@@ -798,7 +798,9 @@ struct HelpView: View {
         Topic(title: "データを送るときの注意", icon: "paperplane", items: [
             "DXFを作る画面の「まとめて送る・保存する」から、OneDrive・Googleドライブ・メールなどを選べます",
             "iPhoneの「メール」アプリなら DXF のまま添付できます。Gmailアプリでは添付できないことがあるので、「ファイル」アプリでファイルかフォルダを長押し →「圧縮」→ できた ZIP を添付します",
+            "会社のパソコンでは、送った先(OneDrive・Googleドライブ・メールなど)から DXF を取り出します。USBメモリで運んでもかまいません",
             "会社のパソコンでは、ZIPを右クリック →「すべて展開」してから使います",
+            "アマダのソフトで DXF を読み込み、割付と加工条件を設定します",
             "ファイル名は「材質_板厚_図番_部品_x枚数.dxf」。_x2 は2枚必要という意味。_MIRROR 付きは勝手違い(左右反転)",
             "DXFは古いソフトでも読める形式(R12)・単位mm・原点は左下・切る線は CUT レイヤーです。曲げ線は、歯車 →「DXF」でオンにしたときだけ BEND レイヤーに入ります",
             "歯車 →「DXF」→「読み込むソフト」は、ふだんは「国内大手」のままにします(アマダ・三菱・トルンプ・マザックなど)。読み込めない・線がつながらないと言われたときだけ「海外製・その他」に切り替えます",
@@ -827,10 +829,7 @@ struct HelpView: View {
                     Label(t.title, systemImage: t.icon).font(.headline).foregroundStyle(.white)
                 }
             }
-            Section {
-                NavigationLink("会社のパソコンへの送り方") { TransferGuideView() }
-                LabeledContent("バージョン", value: AppInfo.version + "(ビルド " + AppInfo.build + ")")
-            }
+            // v5.0.19: 「会社のパソコンへの送り方」は上の「データを送るときの注意」にまとめ、バージョンは設定の画面だけにした
         }
         .smScreen()
         .navigationTitle("使い方")
