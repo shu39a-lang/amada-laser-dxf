@@ -34,7 +34,8 @@ struct AppSettings: Codable {
     var readMode: String? = nil
     ///  v4.4.6: "auto" 自動(まず速いで読み、読めない形なら正確で読み直す)を追加。空なら自動
     var readModeID: String { readMode ?? (quickRead == false ? "legacy" : "auto") }
-    var provider: AIProvider { AIProvider(rawValue: aiProvider ?? "") ?? .claude }
+    /// v5.0.9: Gemini の欄を外したので、前に Gemini を選んでいても Claude で読む
+    var provider: AIProvider { .claude }
     var geminiModelID: String {
         let m = (geminiModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return m.isEmpty ? "gemini-3-flash-preview" : m

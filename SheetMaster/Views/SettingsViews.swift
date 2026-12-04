@@ -9,10 +9,6 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var keyText = ""
     @State private var saved = false
-    /// v4.3.0: Gemini のキー
-    @State private var geminiText = ""
-    @State private var geminiSaved = false
-    @AppStorage("doneChimeOn") private var chimeOn = true
 
     var body: some View {
         @Bindable var store = store
@@ -41,39 +37,7 @@ struct SettingsView: View {
             } footer: {
                 Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。\n自動読み取りでは、図面の写真を Anthropic社の Claude に送ります(初めて読み取るときに確認します)。")
             }
-            // v4.3.0: 読み取りに使うAI(Claude / Google Gemini)
-            Section {
-                Picker("読み取りに使うAI", selection: Binding(
-                    get: { store.settings.provider },
-                    set: { store.settings.aiProvider = $0.rawValue })) {
-                    ForEach(AIProvider.allCases) { p in Text(p.label).tag(p) }
-                }
-                SecureField("Gemini APIキー(AIza…)", text: $geminiText)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button(geminiSaved ? "保存しました" : "Gemini のキーを保存") {
-                    store.geminiKey = geminiText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    geminiSaved = true
-                }
-                Text(store.geminiKey.isEmpty ? "Gemini のキー: 未設定" : "Gemini のキー: 設定済み")
-                    .font(.caption).foregroundStyle(.secondary)
-                // v4.3.1: Gemini の丁寧さ
-                Picker("Gemini の丁寧さ", selection: Binding(
-                    get: { store.settings.geminiEffortID },
-                    set: { store.settings.geminiEffort = $0 })) {
-                    Text("速い(約5秒・約1円)").tag("low")
-                    Text("標準(20〜40秒・数円)").tag("medium")
-                    Text("丁寧(〜1分・5〜10円)").tag("high")
-                }
-                TextField("Gemini のモデル", text: Binding(
-                    get: { store.settings.geminiModel ?? "" },
-                    set: { store.settings.geminiModel = $0 }),
-                          prompt: Text("gemini-3-flash-preview"))
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-            } header: {
-                Text("読み取りに使うAI")
-            } footer: {
-                Text("Google Gemini を選ぶと、平板・曲げ板・組立品のどれも Gemini に1回だけ送って読みます(1図面数円の見込み)。キーは Google AI Studio(aistudio.google.com)で作れます。モデル名は空なら gemini-3-flash-preview。もっと正確にしたいときは gemini-3.1-pro-preview(少し高い)。丁寧さを上げるほど正確になりやすいが、時間と費用が増える。")
-            }
+            // v5.0.9: Google Gemini の欄は外した(読み取りは Claude だけ)
             // v4.4.0: 数字だけ速く読む
             Section {
                 Picker("平板・曲げ板の読み方", selection: Binding(
@@ -85,7 +49,7 @@ struct SettingsView: View {
                     Text("今までの読み方").tag("legacy")
                 }
             } footer: {
-                Text("自動: まず「速い」で読み、AIが「長方形でない」「円弧」「斜辺」などで読めないと答えたときだけ、自動で「正確」で読み直します。\n速い: AIには寸法・穴・材質などの数字だけを読ませ、展開の形はアプリが組み立てます(30秒〜1分の見込み)。斜めの辺・円弧の端・円弧長穴などは苦手です。\n正確: Claudeのチャットで読ませるときと同じ指示文で、考える量を決めて読みます(2〜3分の見込み)。AIモデルは上の「読み取り」の設定を使います。\n前提の欄には「曲げは2回」のような短い一言だけを入れてください(指示文を丸ごと入れないでください)。")
+                Text("自動: まず「速い」で読み、AIが「長方形でない」「円弧」「斜辺」などで読めないと答えたときだけ、自動で「正確」で読み直します。\n速い: AIには寸法・穴・材質などの数字だけを読ませ、展開の形はアプリが組み立てます(30秒〜1分の見込み)。斜めの辺・円弧の端・円弧長穴などは苦手です。\n正確: Claudeのチャットで読ませるときと同じ指示文で、考える量を決めて読みます(2〜3分の見込み)。AIモデルは下の「読み取り」の設定を使います。\n前提の欄には「曲げは2回」のような短い一言だけを入れてください(指示文を丸ごと入れないでください)。")
             }
             Section("読み取り") {
                 Picker("AIモデル", selection: $store.settings.model) {
@@ -97,18 +61,7 @@ struct SettingsView: View {
                     ForEach(TileMode.allCases) { Text($0.label).tag($0) }
                 }
             }
-            // v4.2
-            Section {
-                Toggle("読み取りが終わったら音で知らせる", isOn: $chimeOn)
-                    .onChange(of: chimeOn) { _, on in
-                        if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
-                    }
-                if chimeOn {
-                    Button("音を試す") { DoneChime.shared.preview() }
-                }
-            } footer: {
-                Text("控えめなチャイム(約0.5秒)と軽い振動で知らせます。マナーモードでも鳴ります(大きさは本体の音量で調整)。別のアプリを見ているときは通知で知らせます。")
-            }
+            // v5.0.9: 「終わったら音で知らせる」は最初の画面にあるので、ここからは外した
             Section {
                 NavigationLink("曲げ控除表") { DeductionTableView() }
                 NavigationLink("タップ下穴表") { TapTableView() }
@@ -160,7 +113,7 @@ struct SettingsView: View {
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
-        .onAppear { keyText = store.apiKey; geminiText = store.geminiKey }
+        .onAppear { keyText = store.apiKey }
     }
 }
 
