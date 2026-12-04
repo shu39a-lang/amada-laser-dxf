@@ -18,6 +18,9 @@ struct HomeView: View {
     @State private var hints = ""
     /// v3.9: 使い方の画面
     @State private var showHelp = false
+    /// v5.0.15: 複数のDXFを選んだとき、まとめるか分けるかを聞く
+    @State private var pendingDXF: [URL] = []
+    @State private var askDXFGrouping = false
     /// v5.0.12: Claudeのチャットで読む、くわしい手順
     @State private var showChatGuide = false
     /// v4.2: Claudeの答えを貼り付けて作る
@@ -229,7 +232,8 @@ struct HomeView: View {
                 }
                 // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
                 // v5.0.14: 取り込みの簡単な説明
-                Text("パソコンで作ったDXFを使うとき: 下のボタンを押し、「ファイル」アプリ・iCloud・OneDrive・Googleドライブから DXF を選びます(いくつでも選べて、1件の図面になります)。AIの費用はかかりません。")
+                // v5.0.15: メールの添付からも取り込める
+                Text("DXFの取り込み(AIの費用なし)\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)")
                     .font(.footnote)
                     .foregroundStyle(Theme.goldText)
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
@@ -339,6 +343,25 @@ struct HomeView: View {
         .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
                       allowsMultipleSelection: true) { result in
             importDXF(result)
+        }
+        // v5.0.15: 2つ以上選んだときは、まとめるか分けるかを聞く
+        .confirmationDialog("取り込み方を選んでください", isPresented: $askDXFGrouping, titleVisibility: .visible) {
+            Button("1つの図面にまとめる(同じ製品の部品)") {
+                let urls = pendingDXF; pendingDXF = []
+                importDXFFiles(urls, separate: false)
+            }
+            Button("1つずつ別の図面にする(違う製品)") {
+                let urls = pendingDXF; pendingDXF = []
+                importDXFFiles(urls, separate: true)
+            }
+            Button("やめる", role: .cancel) { pendingDXF = [] }
+        } message: {
+            Text("DXFを\(pendingDXF.count)個選びました。")
+        }
+        // v5.0.15: メールの添付などから「共有 → SHEET MASTER」で開かれたDXFを取り込む
+        .onOpenURL { url in
+            guard url.pathExtension.lowercased() == "dxf" else { return }
+            importDXFFiles([url], separate: false)
         }
         // v5.0.7: ペーストしたあと、図面の写真を付けるか聞く(付けなければそのまま結果へ)
         .confirmationDialog("図面の写真を付けますか?", isPresented: $askPastePhoto, titleVisibility: .visible) {
@@ -486,8 +509,53 @@ struct HomeView: View {
             dxfMessage = "ファイルを選べませんでした"
             return
         }
-        var rec = DrawingRecord()
+        // v5.0.15: 2つ以上なら、まとめるか分けるかを聞いてから取り込む
+        if urls.count > 1 {
+            pendingDXF = urls
+            askDXFGrouping = true
+            return
+        }
+        importDXFFiles(urls, separate: false)
+    }
+
+    /// v5.0.15: DXFを取り込む。separate なら1つずつ別の図面に、そうでなければ1つの図面の部品にまとめる
+    @MainActor private func importDXFFiles(_ urls: [URL], separate: Bool) {
+        dxfMessage = nil
+        if separate {
+            var made: [UUID] = []
+            var failed: [String] = []
+            for u in urls {
+                guard PlanStore.shared.canCreateDrawing else {
+                    dxfMessage = AIAccessError.needPlan.localizedDescription
+                    showPlan = true
+                    break
+                }
+                if let id = makeDXFDrawing([u], failed: &failed) { made.append(id) }
+            }
+            var msg: [String] = []
+            if !made.isEmpty { msg.append("\(made.count)件の図面を取り込みました(下の一覧にあります)") }
+            if !failed.isEmpty { msg.append("読み込めなかったファイル: " + failed.joined(separator: "、")) }
+            if !msg.isEmpty { dxfMessage = msg.joined(separator: "\n") }
+            if made.count == 1 { openID = made[0] }
+            return
+        }
+        guard PlanStore.shared.canCreateDrawing else {
+            dxfMessage = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
         var failed: [String] = []
+        if let id = makeDXFDrawing(urls, failed: &failed) {
+            if !failed.isEmpty { dxfMessage = "読み込めなかったファイル: " + failed.joined(separator: "、") }
+            openID = id
+        } else {
+            dxfMessage = "読み込めませんでした: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
+        }
+    }
+
+    /// v5.0.15: 選んだDXFを部品にして、1件の図面を作る(作れなかったら nil)
+    @MainActor private func makeDXFDrawing(_ urls: [URL], failed: inout [String]) -> UUID? {
+        var rec = DrawingRecord()
         for u in urls {
             guard let saved = ImportedDXF.copyIn(u) else { failed.append(u.lastPathComponent); continue }
             guard DXFReader.load(ImportedDXF.url(saved)) != nil else {
@@ -511,10 +579,7 @@ struct HomeView: View {
             p.importedName = u.lastPathComponent
             rec.parts.append(p)
         }
-        guard !rec.parts.isEmpty else {
-            dxfMessage = "読み込めませんでした: " + failed.joined(separator: "、") + "(線・円弧・円・ポリラインのDXFに対応しています)"
-            return
-        }
+        guard !rec.parts.isEmpty else { return nil }
         rec.title = rec.parts.count == 1 ? rec.parts[0].name : "取り込んだDXF(\(rec.parts.count)件)"
         // 写真が無いので、AIで読み直す種類の切り替えは出さない(組立品と同じ扱い)
         rec.readKind = ReadKind.assembly.rawValue
@@ -522,10 +587,7 @@ struct HomeView: View {
         rec.appVersion = AppInfo.version
         store.upsert(rec)
         PlanStore.shared.countNewDrawing()
-        if !failed.isEmpty {
-            dxfMessage = "読み込めなかったファイル: " + failed.joined(separator: "、")
-        }
-        openID = rec.id
+        return rec.id
     }
 
     @MainActor private func run() async {
@@ -704,7 +766,8 @@ struct HelpView: View {
         ]),
         Topic(title: "C. パソコンで作ったDXFを取り込む", icon: "square.and.arrow.down", items: [
             "最初の画面の「パソコンで作ったDXFを取り込む」を押します",
-            "「ファイル」アプリ・iCloud・OneDrive・Googleドライブから DXF を選びます。いくつでも選べて、選んだ分が1件の図面の部品になります",
+            "「ファイル」アプリ・iCloud・OneDrive・Googleドライブから DXF を選びます。2つ以上選ぶと「1つの図面にまとめる(同じ製品の部品)」か「1つずつ別の図面にする(違う製品)」かを聞かれます",
+            "メールで届いたDXFは、添付をタップ → 共有ボタン →「SHEET MASTER」を選ぶと、そのまま1件の図面として取り込まれます",
             "取り込んだDXFは、形も中身も変えずにそのまま送られます",
         ]),
         Topic(title: "結果を確かめてDXFを作る", icon: "checkmark.seal", items: [
