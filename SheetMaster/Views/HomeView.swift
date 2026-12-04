@@ -248,7 +248,12 @@ struct HomeView: View {
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
                 Button { importingDXF = true } label: {
                     Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity)
                 }
+                // v5.0.22: 立体のボタンに
+                .buttonStyle(.smRaised)
+                .padding(.vertical, 4)
                 if let m = dxfMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
@@ -1220,7 +1225,9 @@ struct HomeBrandHeader: View {
             .accessibilityLabel("SHEET MASTER")
             Rectangle()
                 .fill(LinearGradient(colors: [Theme.gold, Theme.gold.opacity(0)], startPoint: .leading, endPoint: .trailing))
-                .frame(width: 64, height: 2)
+                // v5.0.22: 線を画面の半分くらいまで伸ばした
+                .containerRelativeFrame(.horizontal) { w, _ in w * 0.5 }
+                .frame(height: 2)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
             Text("図面を、確かなデータに")

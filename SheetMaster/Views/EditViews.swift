@@ -978,8 +978,9 @@ struct TemplateBar: View {
                             Button { append(p) } label: {
                                 Label(p, systemImage: "star.fill").lineLimit(1).frame(maxWidth: 220)
                             }
-                            .buttonStyle(.smRaised)
-                            .tint(.yellow)
+                            // v5.0.22: 登録した文は立体にせず、普通の文字で(押すと入る)
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(Color.yellow)
                             .font(.caption)
                             .contextMenu {
                                 Button("よく使う文から消す", role: .destructive) {
@@ -1000,7 +1001,8 @@ struct TemplateBar: View {
                 } label: {
                     Label("今の文をよく使う文に登録", systemImage: "star")
                 }
-                .buttonStyle(.borderless)
+                // v5.0.22: 立体のボタンに
+                .buttonStyle(.smRaised)
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .font(.caption)
