@@ -1316,14 +1316,17 @@ enum FaceMatcher {
             ctx.strokePath()
         }
         let bends = extended(b.bendLines, by: 3)
+        // v5.0.52: 曲げ線で面を切る幅を、少なくとも 3ピクセル、最大 4mm(部品の大きさの2%まで)にした。
+        //  ツバの曲げ線が、ツバの付け根の外形の段から 1.5mm ほどずれたデータで、ツバと本体が切れずに1つの面になり、合わなかった
+        let cutW = max(3, min(4, 0.02 * max(W0, H0)) / step)
         let bendCut = raster(w, h) { ctx in
             addSegs(bends, ctx, map: toPx, step: step)
-            ctx.setLineWidth(3)
+            ctx.setLineWidth(cutW)
             ctx.strokePath()
         }
         let bendNear = raster(w, h) { ctx in
             addSegs(bends, ctx, map: toPx, step: step)
-            ctx.setLineWidth(7)
+            ctx.setLineWidth(cutW + 4)
             ctx.strokePath()
         }
         let outside = floodOutside(outline, w, h)
