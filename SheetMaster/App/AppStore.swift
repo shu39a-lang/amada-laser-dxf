@@ -37,7 +37,12 @@ struct AppSettings: Codable {
     /// v5.0.48: バーリング下穴表(古い設定ファイルにも無いので Optional。空なら初期値 M4→φ2.5)
     var burringDrills: [TapDrillRow]? = nil
     var burringDrillsValue: [TapDrillRow] { burringDrills ?? AppSettings.defaultBurring }
-    static let defaultBurring: [TapDrillRow] = [TapDrillRow(size: "M4", drill: 2.5)]
+    /// v5.0.54: 一般的なタップバーリング金型の下穴径(M4 は 2.5 → 2.0 に訂正)
+    static let defaultBurring: [TapDrillRow] = [
+        TapDrillRow(size: "M2.5", drill: 1.2), TapDrillRow(size: "M3", drill: 1.5),
+        TapDrillRow(size: "M4", drill: 2.0), TapDrillRow(size: "M5", drill: 2.4),
+        TapDrillRow(size: "M6", drill: 2.8)
+    ]
     /// v5.0.37 の「組立品のAI回数」の設定は v5.0.38 で外した(板の枚数で自動。古い設定ファイルに値が残っていても無視される)
     /// v5.0.9: Gemini の欄を外したので、前に Gemini を選んでいても Claude で読む
     var provider: AIProvider { .claude }
@@ -51,16 +56,38 @@ struct AppSettings: Codable {
         ("claude-sonnet-5-5", "Sonnet 5.5(速い・安い)")
     ]
 
-    /// ※すべて仮値。会社の曲げ控除表で必ず置き換えること
+    /// v5.0.54: アマダ公表の「伸び補正値表(90°曲げ・ボトミング)」の値に入れ替えた(参考値)。
+    ///  公表表は 1つの板厚に複数のV幅があるが、控除表は板厚1つにつき1行なので、標準的なV幅(板厚の約6〜8倍)の値を選んだ。
+    ///  公表表に無い板厚(SPCC 4.5/6.0、SUS 1.2/3.0/4.0、AL 3.0)は前の仮値のまま(「仮」マーク付き)
+    ///  出典: https://www.sheetmetal.amada.co.jp/column/course02/basis03/
     static let defaultDeductions: [DeductionRow] = {
+        // (板厚, V幅, 控除, 仮か)
+        let spcc: [(Double, Double, Double, Bool)] = [
+            (0.5, 4, 0.94, false), (0.6, 4, 1.08, false), (0.8, 6, 1.48, false), (1.0, 6, 1.74, false),
+            (1.2, 8, 2.16, false), (1.6, 10, 2.80, false), (2.0, 12, 3.44, false), (2.3, 14, 3.94, false),
+            (3.2, 20, 5.60, false), (4.5, 32, 7.5, true), (6.0, 40, 10.0, true)]
+        let sus: [(Double, Double, Double, Bool)] = [
+            (0.5, 4, 1.04, false), (0.6, 4, 1.16, false), (0.8, 6, 1.62, false), (1.0, 6, 1.88, false),
+            (1.2, 8, 2.3, true), (1.5, 10, 2.90, false), (2.0, 12, 3.70, false),
+            (3.0, 20, 5.5, true), (4.0, 25, 7.0, true)]
+        let al: [(Double, Double, Double, Bool)] = [
+            (0.5, 4, 0.80, false), (1.0, 6, 1.48, false), (1.5, 10, 2.28, false), (2.0, 12, 2.98, false),
+            (3.0, 20, 5.0, true)]
+        func rows(_ g: String, _ a: [(Double, Double, Double, Bool)]) -> [DeductionRow] {
+            a.map { DeductionRow(materialGroup: g, thickness: $0.0, vWidth: $0.1, value90: $0.2, provisional: $0.3) }
+        }
+        return rows("SPCC", spcc) + rows("SUS", sus) + rows("AL", al)
+    }()
+
+    /// v5.0.54 より前の初期値(仮値)。保存済みの表がこれと同じ(=誰も手で直していない)なら、新しい初期値に入れ替える
+    static let oldDefaultDeductionKeys: [String] = {
         let spcc: [(Double, Double, Double)] = [(1.0, 6, 1.8), (1.2, 8, 2.1), (1.6, 10, 2.8), (2.0, 12, 3.5),
                                                 (2.3, 16, 4.0), (3.2, 20, 5.5), (4.5, 32, 7.5), (6.0, 40, 10.0)]
         let sus: [(Double, Double, Double)] = [(1.0, 6, 2.0), (1.2, 8, 2.3), (1.5, 10, 2.8), (2.0, 12, 3.7),
                                                (3.0, 20, 5.5), (4.0, 25, 7.0)]
         let al: [(Double, Double, Double)] = [(1.0, 6, 1.7), (1.5, 10, 2.5), (2.0, 12, 3.3), (3.0, 20, 5.0)]
-        return spcc.map { DeductionRow(materialGroup: "SPCC", thickness: $0.0, vWidth: $0.1, value90: $0.2) }
-            + sus.map { DeductionRow(materialGroup: "SUS", thickness: $0.0, vWidth: $0.1, value90: $0.2) }
-            + al.map { DeductionRow(materialGroup: "AL", thickness: $0.0, vWidth: $0.1, value90: $0.2) }
+        return spcc.map { "SPCC|\($0.0)|\($0.1)|\($0.2)" } + sus.map { "SUS|\($0.0)|\($0.1)|\($0.2)" }
+            + al.map { "AL|\($0.0)|\($0.1)|\($0.2)" }
     }()
 
     static let defaultTaps: [TapDrillRow] = [
@@ -131,7 +158,18 @@ final class AppStore {
         if let d = try? Data(contentsOf: drawingsURL), let v = try? dec.decode([DrawingRecord].self, from: d) {
             drawings = v
         }
-        if let d = try? Data(contentsOf: settingsURL), let v = try? dec.decode(AppSettings.self, from: d) {
+        if let d = try? Data(contentsOf: settingsURL), var v = try? dec.decode(AppSettings.self, from: d) {
+            // v5.0.54: 設定画面から外した項目は固定(前に別の値を選んでいても戻す)
+            v.model = "claude-opus-5-5"
+            v.tileMode = .standard
+            v.includeBendLayer = false
+            // 控除表が前の仮値のまま(手で直していない)なら、アマダ公表の値に入れ替える
+            let keys = v.deductions.map { "\($0.materialGroup)|\($0.thickness)|\($0.vWidth)|\($0.value90)" }
+            if keys == AppSettings.oldDefaultDeductionKeys { v.deductions = AppSettings.defaultDeductions }
+            // バーリング表が前の「M4 2.5」だけなら、新しい初期値に入れ替える
+            if let b = v.burringDrills, b.count == 1, b[0].size == "M4", abs(b[0].drill - 2.5) < 0.001 {
+                v.burringDrills = nil
+            }
             settings = v
         }
     }

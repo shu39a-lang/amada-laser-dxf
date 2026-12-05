@@ -39,24 +39,14 @@ struct SettingsView: View {
             }
             // v5.0.9: Google Gemini の欄は外した(読み取りは Claude だけ)
             // v5.0.10: 「平板・曲げ板の読み方」(自動・速い・正確)は外した。どれも「正確」で読む
-            Section("読み取り") {
-                Picker("AIモデル", selection: $store.settings.model) {
-                    ForEach(AppSettings.models.indices, id: \.self) { i in
-                        Text(AppSettings.models[i].label).tag(AppSettings.models[i].id)
-                    }
-                }
-                Picker("拡大の細かさ", selection: $store.settings.tileMode) {
-                    ForEach(TileMode.allCases) { Text($0.label).tag($0) }
-                }
-                // v5.0.38: 「組立品のAI回数」の設定は外した(板の枚数で自動。試した中で1枚ずつ読むのが一番安かった)
-            }
+            // v5.0.54: 「読み取り」の欄(AIモデル・拡大の細かさ)は外した。AIは Opus 5.5、拡大は標準(全体+4分割)で固定
             // v5.0.9: 「終わったら音で知らせる」は最初の画面にあるので、ここからは外した
             Section {
                 NavigationLink("曲げ控除表") { DeductionTableView() }
                 NavigationLink("タップ下穴表") { TapTableView() }
                 NavigationLink("バーリング下穴表") { BurringTableView() }
             } footer: {
-                Text("控除表の初期値は仮の値です。現場の曲げ控除表の数値に入れ替えてください。")
+                Text("控除表の初期値は、アマダ公表の伸び補正値(90°曲げ・参考値)です。「仮」の付いた行は公表表に無い板厚の仮の値です。会社の曲げ控除表があれば、その数値に入れ替えてください。\nタップ下穴はJISの推奨値、バーリング下穴は一般的な金型の値です。")
             }
             Section {
                 // v5.0.6: 読み込むソフトに合わせたDXFの出し方
@@ -69,7 +59,7 @@ struct SettingsView: View {
                 .pickerStyle(.inline)
                 Text(store.settings.dxfStyleValue.detail)
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("曲げ線もDXFに入れる(BENDレイヤー)", isOn: $store.settings.includeBendLayer)
+                // v5.0.54: 「曲げ線もDXFに入れる」は外した(曲げ線を切断線と間違えて切られるのを防ぐため、常に入れない)
                 Toggle("ファイル名を英数字のみにする", isOn: $store.settings.asciiFileNames)
                 // v4.5.1: DXFをメールで送る(送り先の設定・オン/オフ)
                 NavigationLink {
