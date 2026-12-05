@@ -34,6 +34,10 @@ struct AppSettings: Codable {
     var readMode: String? = nil
     ///  v4.4.6: "auto" 自動(まず速いで読み、読めない形なら正確で読み直す)を追加。空なら自動
     var readModeID: String { readMode ?? (quickRead == false ? "legacy" : "auto") }
+    /// v5.0.48: バーリング下穴表(古い設定ファイルにも無いので Optional。空なら初期値 M4→φ2.5)
+    var burringDrills: [TapDrillRow]? = nil
+    var burringDrillsValue: [TapDrillRow] { burringDrills ?? AppSettings.defaultBurring }
+    static let defaultBurring: [TapDrillRow] = [TapDrillRow(size: "M4", drill: 2.5)]
     /// v5.0.37 の「組立品のAI回数」の設定は v5.0.38 で外した(板の枚数で自動。古い設定ファイルに値が残っていても無視される)
     /// v5.0.9: Gemini の欄を外したので、前に Gemini を選んでいても Claude で読む
     var provider: AIProvider { .claude }

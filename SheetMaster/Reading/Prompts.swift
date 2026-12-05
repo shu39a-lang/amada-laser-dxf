@@ -633,8 +633,9 @@ extension Prompts {
     /// 最初の画面の「Claudeに送る指示文をコピー」で使う。答えの形は「sheetmaster-1」(DrawingReader.importPasted で読む)
     static let chatPromptMarker = "【SHEET MASTER 読み取り依頼(sheetmaster-1)】"
 
-    static func chatPrompt(tapTable: [TapDrillRow]) -> String {
+    static func chatPrompt(tapTable: [TapDrillRow], burring: [TapDrillRow] = AppSettings.defaultBurring) -> String {
         let taps = tapTable.map { "\($0.size)→φ\(Fmt.num($0.drill))" }.joined(separator: "、")
+        let burr = burring.map { "\($0.size)→φ\(Fmt.num($0.drill))" }.joined(separator: "、")
         return chatPromptMarker + """
 
 添付の図面写真(板金の製作図・第三角法)を読み、レーザーで抜く展開板のデータを、最後に JSON で1つだけ返してください。
@@ -686,6 +687,7 @@ extension Prompts {
 - C面取り: 頂点に corner_type="chamfer"、corner_size。R: corner_type="radius"、corner_size=半径。円弧の辺: arc_to_next = {"cx","cy","clockwise"}。
 - 「指示なき角はR1〜2」「糸面取り」などの一般注記は形に入れない。
 - 丸穴 {"type":"circle","cx","cy","d"}。タップ穴は下穴径にする(\(taps))。「φ7後M6ナット溶接」はφ7。
+- (v5.0.48)バーリング(「M4裏側凸バーリング」「バーリングタップ」など)の穴は、タップではなくバーリングの下穴径にする(\(burr))。表に無いサイズは、そのタップの下穴径より小さめに推定して check に書く。バーリングの穴も省かずに必ず穴として入れる。
 - 長穴 {"type":"slot","x1","y1","x2","y2","width"}(x1,y1/x2,y2 は両端の半円の中心)。角穴 {"type":"rect","cx","cy","w","h","corner_r"}。
 - 円弧長穴 {"type":"arc_slot","cx","cy","r","width","start_angle","end_angle"}(cx,cy=円弧の中心、r=長穴の中心線の半径、角度は度で0°=右・90°=上、start から反時計回りに end まで)。
 - 円弧・Rを細かい点の列で書かない。
@@ -810,8 +812,8 @@ extension Prompts {
     static let planMarker = "【段1: 部品の洗い出し】"
     static let partMarker = "【段2: 1枚の展開】"
 
-    static func assemblySystem(tapTable: [TapDrillRow]) -> String {
-        chatPrompt(tapTable: tapTable) + """
+    static func assemblySystem(tapTable: [TapDrillRow], burring: [TapDrillRow] = AppSettings.defaultBurring) -> String {
+        chatPrompt(tapTable: tapTable, burring: burring) + """
 
 
 ━━━━━━━━━━━━━━━━━━━━
@@ -823,9 +825,9 @@ extension Prompts {
     }
 
     /// v5.0.36: Claude(チャット)に送る指示文。組立品を選んでいるときは組立品の決まりも付ける
-    static func chatPrompt(tapTable: [TapDrillRow], kind: ReadKind) -> String {
-        guard kind == .assembly else { return chatPrompt(tapTable: tapTable) }
-        return chatPrompt(tapTable: tapTable) + """
+    static func chatPrompt(tapTable: [TapDrillRow], kind: ReadKind, burring: [TapDrillRow] = AppSettings.defaultBurring) -> String {
+        guard kind == .assembly else { return chatPrompt(tapTable: tapTable, burring: burring) }
+        return chatPrompt(tapTable: tapTable, burring: burring) + """
 
 
 ━━━━━━━━━━━━━━━━━━━━

@@ -54,6 +54,7 @@ struct SettingsView: View {
             Section {
                 NavigationLink("曲げ控除表") { DeductionTableView() }
                 NavigationLink("タップ下穴表") { TapTableView() }
+                NavigationLink("バーリング下穴表") { BurringTableView() }
             } footer: {
                 Text("控除表の初期値は仮の値です。現場の曲げ控除表の数値に入れ替えてください。")
             }
@@ -165,6 +166,35 @@ struct TapTableView: View {
         }
         .smScreen() // v3.9: アマダの赤の背景
         .navigationTitle("タップ下穴表")
+    }
+}
+
+/// v5.0.48: バーリングの下穴(「M4裏側凸バーリング」など)。読み取りの指示文に入る
+struct BurringTableView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        List {
+            ForEach(store.settings.burringDrillsValue.indices, id: \.self) { i in
+                HStack {
+                    TextField("M4", text: Binding(get: { (i < store.settings.burringDrillsValue.count ? store.settings.burringDrillsValue[i].size : "") },
+                                                  set: { v in var a = store.settings.burringDrillsValue
+                                                         if a.indices.contains(i) { a[i].size = v; store.settings.burringDrills = a } }))
+                        .frame(width: 70)
+                    NumField(label: "下穴φ", value: Binding(get: { (i < store.settings.burringDrillsValue.count ? store.settings.burringDrillsValue[i].drill : 0) },
+                                                            set: { v in var a = store.settings.burringDrillsValue
+                                                                   if a.indices.contains(i) { a[i].drill = v; store.settings.burringDrills = a } }))
+                }
+            }
+            .onDelete { off in var a = store.settings.burringDrillsValue; a.remove(atOffsets: off); store.settings.burringDrills = a }
+            Button("行を追加") {
+                var a = store.settings.burringDrillsValue
+                a.append(TapDrillRow(size: "M", drill: 0))
+                store.settings.burringDrills = a
+            }
+        }
+        .smScreen()
+        .navigationTitle("バーリング下穴表")
     }
 }
 

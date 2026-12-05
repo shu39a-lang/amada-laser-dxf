@@ -1768,7 +1768,7 @@ extension DrawingReader {
         var text = "添付の図面を読んでください。作業者が選んだ図面の種類: \(kind.label)(目安。図面に曲げがあれば【曲げの見つけ方】に従って曲げ板として読む)"
         if !h.isEmpty { text += "\n\n【作業者からの前提(最優先)】\n" + h }
         content.append(["type": "text", "text": text])
-        let system = Prompts.chatPrompt(tapTable: settings.tapDrills)
+        let system = Prompts.chatPrompt(tapTable: settings.tapDrills, burring: settings.burringDrillsValue)
         let main = ClaudeClient(apiKey: client.apiKey, model: settings.model)
         let out: [String: Any]
         var refusedFirst = false
@@ -1851,7 +1851,7 @@ extension DrawingReader {
         let prepared = ImagePreprocessor.prepareSimple(images)
         guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
         let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
-        let system = Prompts.assemblySystem(tapTable: settings.tapDrills)
+        let system = Prompts.assemblySystem(tapTable: settings.tapDrills, burring: settings.burringDrillsValue)
         let imgs = ClaudeClient.imageBlocks(prepared, cacheLast: true)
         // 段1・段2で考える量をそろえる(変えるとAIに覚えさせた画像が使えなくなる)
         let budget = 8000
