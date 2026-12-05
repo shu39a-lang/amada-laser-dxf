@@ -1072,7 +1072,11 @@ struct DataFace: Identifiable {
     let bendEdge: [SIMD4<Float>]
     /// v5.0.16: 外形の角の丸み(R)の真ん中あたりの点。丸い角と四角い角の見分け(向きの決め手)に使う
     let arcPts: [SIMD2<Float>]
+    /// 内側の点(ふちから15%以上離れた所。合わせの点数に使う)
     let inner: [SIMD2<Float>]
+    /// v5.0.47: ふちの近く(3%)まで広げた内側の点。粗く探すときだけ、inner と両方で候補を出す
+    ///  (文字の多い所に合うのを防ぐには近い方、先端の返しが内側に一回り描かれる箱の図には遠い方が強い)
+    var innerNear: [SIMD2<Float>] = []
     /// 小さい面(ツバなど)は図面と合わせない
     let small: Bool
     /// データの上で面に色を付けるための画像(白=面)
@@ -1460,10 +1464,15 @@ enum FaceMatcher {
             // v5.0.39: 外形のふちの近く(3%)まで「線が無いはずの所」に入れる。
             //  板の内側は外形の近くも白いが、文字や表の多い所(表題欄など)はふちの近くにも線があるので、間違った場所に合いにくくなる。
             //  曲げ線の近くは今まで通り離す(図面は外寸で、曲げ側の線が少し外に描かれるため)
+            //  v5.0.47: 合わせの点数は今まで通り15%(innerFar)。3%(innerNear)は粗く探す候補を増やすのに使う
             let inset = Float(max(2, 0.03 * min(bw, bh)))
             let bendInset = Float(max(2, 0.15 * min(bw, bh)))
             var inner: [SIMD2<Float>] = []
-            for i in r.pix where dIn[i] > inset && dBend[i] > bendInset { inner.append(rel(i)) }
+            var innerFar: [SIMD2<Float>] = []
+            for i in r.pix where dIn[i] > inset && dBend[i] > bendInset {
+                inner.append(rel(i))
+                if dIn[i] > bendInset { innerFar.append(rel(i)) }
+            }
 
             let sizeMM = CGSize(width: r.maxX - r.minX + step, height: r.maxY - r.minY + step)
             let area = Double(r.pix.count)
@@ -1474,7 +1483,8 @@ enum FaceMatcher {
                                   bendEdge: pick(bendEdge, 200),
                                   arcPts: arcSamples.filter { $0.0 == r.label }
                                       .map { SIMD2<Float>(Float($0.1 - cx), Float($0.2 - cy)) },
-                                  inner: pick(inner, 400),
+                                  inner: pick(innerFar.isEmpty ? inner : innerFar, 400),
+                                  innerNear: pick(inner, 400),
                                   small: small, tint: tintImage(r.pix, w, h)))
         }
         let rect = CGRect(x: -Double(pad) * step, y: -Double(pad) * step, width: Double(w) * step, height: Double(h) * step)
@@ -1620,6 +1630,8 @@ enum FaceMatcher {
                              scaleRange: ClosedRange<Float>? = nil) -> [Cand] {
         let edge = edgeSample(f, 80)
         let inner = pick(f.inner, 40)
+        // v5.0.47: ふちの近くまでの内側の点でも点数を出し、両方の良い候補を残す
+        let innerB = pick(f.innerNear.isEmpty ? f.inner : f.innerNear, 40)
         guard edge.count >= 8 else { return [] }
         let dims = Float(max(f.size.width, f.size.height))
         guard dims > 0 else { return [] }
@@ -1631,6 +1643,7 @@ enum FaceMatcher {
         guard sMax > sMin else { return [] }
         let cap: Float = 4
         var all: [Cand] = []
+        var allB: [Cand] = []
         // v5.0.39: 写真が傾いていれば、その傾きでも探す(今までは 0・90・180・270度だけ)
         let tilts: [Float] = abs(fd.tilt) < 1.5 * Float.pi / 180 ? [fd.tilt] : [fd.tilt, 0]
         var s = sMin
@@ -1648,18 +1661,23 @@ enum FaceMatcher {
                             }
                             let eo = edge.map(place)
                             let io = inner.map(place)
-                            let xs = eo.map { $0.0 } + io.map { $0.0 }
-                            let ys = eo.map { $0.1 } + io.map { $0.1 }
+                            let ioB = innerB.map(place)
+                            let xs = eo.map { $0.0 } + io.map { $0.0 } + ioB.map { $0.0 }
+                            let ys = eo.map { $0.1 } + io.map { $0.1 } + ioB.map { $0.1 }
                             guard let mnX = xs.min(), let mxX = xs.max(), let mnY = ys.min(), let mxY = ys.max() else { continue }
                             let tx0 = -mnX, tx1 = W - 1 - mxX, ty0 = -mnY, ty1 = H - 1 - mxY
                             if tx1 < tx0 || ty1 < ty0 { continue }
                             let eoff = eo.map { $0.1 * W + $0.0 }
                             let ioff = io.map { $0.1 * W + $0.0 }
+                            let ioffB = ioB.map { $0.1 * W + $0.0 }
                             let eDen = Float(eoff.count) * cap
                             let iDen = Float(max(ioff.count, 1))
+                            let iDenB = Float(max(ioffB.count, 1))
                             var top: [Cand] = []
+                            var topB: [Cand] = []
                             eoff.withUnsafeBufferPointer { E in
                                 ioff.withUnsafeBufferPointer { I in
+                                ioffB.withUnsafeBufferPointer { IB in
                                     var ty = ty0
                                     while ty <= ty1 {
                                         var tx = tx0
@@ -1677,14 +1695,20 @@ enum FaceMatcher {
                                                 for o in I { kk += Int(K[base + o]) }
                                                 let sc = e / eDen + (I.isEmpty ? 0 : Float(kk) / iDen)
                                                 keep(&top, Cand(score: sc, s: s, th: th, flip: flip, cx: Float(tx), cy: Float(ty)), 3, sep: 6)
+                                                var kb = 0
+                                                for o in IB { kb += Int(K[base + o]) }
+                                                let scB = e / eDen + (IB.isEmpty ? 0 : Float(kb) / iDenB)
+                                                keep(&topB, Cand(score: scB, s: s, th: th, flip: flip, cx: Float(tx), cy: Float(ty)), 3, sep: 6)
                                             }
                                             tx += 2
                                         }
                                         ty += 2
                                     }
                                 }
+                                }
                             }
                             all += top
+                            allB += topB
                         }
                         }
                     }
@@ -1694,8 +1718,14 @@ enum FaceMatcher {
             }
         }
         all.sort { $0.score < $1.score }
+        allB.sort { $0.score < $1.score }
         // v5.0.40: 詰める候補を 25 → 40 に(正しい場所を候補から落とさないように)
-        return Array(all.prefix(40))
+        // v5.0.47: 内側の点の取り方2通りの良い候補を合わせる(同じ候補は1つに)
+        var out = Array(all.prefix(40))
+        for c in allB.prefix(40) where !out.contains(where: {
+            $0.s == c.s && $0.th == c.th && $0.flip == c.flip && abs($0.cx - c.cx) <= 2 && abs($0.cy - c.cy) <= 2
+        }) { out.append(c) }
+        return out
     }
 
     /// 良い候補を n 個まで残す(近すぎる所は良い方だけ)
