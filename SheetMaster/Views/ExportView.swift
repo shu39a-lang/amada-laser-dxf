@@ -98,20 +98,13 @@ struct ExportView: View {
                 }
                 Section {
                     // v5.0.32: 保存したDXFを条件で探して、まとめて送る画面を開く(今作ったDXFは最初から選んでおく)
+                    // v5.0.33: 最初の画面と同じ立体の金のボタンに
                     Button {
                         showFinder = true
                     } label: {
-                        HStack {
-                            Spacer()
-                            Label("DXFを探してまとめて送る", systemImage: "magnifyingglass").font(.title3.bold())
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                            Spacer()
-                        }
-                        .padding(.vertical, 8)
+                        GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
                     }
-                    .buttonStyle(.smRaisedProminent)
-                    // v5.0.28: 元の色(金・赤い文字)に戻した
-                    .foregroundStyle(Theme.red)
+                    .buttonStyle(.smPress)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {

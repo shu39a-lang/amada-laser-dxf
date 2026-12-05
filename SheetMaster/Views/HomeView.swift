@@ -37,6 +37,8 @@ struct HomeView: View {
     @State private var importingDXF = false
     /// v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
     @State private var showDailyMail = false
+    /// v5.0.33: DXFを探してまとめて送る(金のボタン)
+    @State private var showFinder = false
     @State private var dxfMessage: String?
     /// v4.1: 図面の種類(平板・曲げ板・組立品)。前回選んだものを覚えておく
     @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
@@ -283,12 +285,13 @@ struct HomeView: View {
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
                 // v5.0.32: 保存したDXFを条件で探して、まとめて送る
-                NavigationLink {
-                    DXFFinderView()
-                } label: {
-                    Label("DXFを探してまとめて送る(会社・材質・板厚・日付)", systemImage: "magnifyingglass")
-                        .font(.subheadline.bold())
+                // v5.0.33: 立体の金のボタンにして、上の緑のボタンと少し離す
+                Button { showFinder = true } label: {
+                    GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
                 }
+                .buttonStyle(.smPress)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 6, trailing: 0))
                 NavigationLink {
                     MailSettingsView()
                 } label: {
@@ -454,6 +457,7 @@ struct HomeView: View {
             .ignoresSafeArea()
         }
         .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
+        .navigationDestination(isPresented: $showFinder) { DXFFinderView() }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
         }
