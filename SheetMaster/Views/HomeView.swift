@@ -216,7 +216,7 @@ struct HomeView: View {
                 // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
                 // v5.0.7: ①を金色の大きなボタンにして目立たせた
                 Button {
-                    UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills)
+                    UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind)  // v5.0.36: 組立品なら組立品の決まりも付ける
                     pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、下の「ペースト」を押します。"
                 } label: {
                     // v5.0.20: 別の方法は A・B。金の縁だけのボタン(本流の 1→2→3 と見分ける)

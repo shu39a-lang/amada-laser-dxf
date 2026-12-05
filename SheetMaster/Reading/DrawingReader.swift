@@ -1730,11 +1730,16 @@ extension DrawingReader {
                        fast: Bool = false,
                        progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         try await CostLedger.$drawingID.withValue(base.id) {
-            try await readChatStyleBody(kind: kind, images: images, into: base, hints: hints, fast: fast, progress: progress)
+            // v5.0.36: 組立品は「洗い出し → 1枚ずつ展開(同時に)」の2段で読む
+            if kind == .assembly {
+                return try await readAssemblySplitBody(images: images, into: base, hints: hints, progress: progress)
+            }
+            return try await readChatStyleSingle(kind: kind, images: images, into: base, hints: hints, fast: fast, progress: progress)
         }
     }
 
-    private func readChatStyleBody(kind: ReadKind,
+    /// 平板・曲げ板の1回読み(v5.0.35 までは組立品もこれで読んでいた)
+    func readChatStyleSingle(kind: ReadKind,
                                    images: [UIImage],
                                    into base: DrawingRecord,
                                    hints: String,
@@ -1819,5 +1824,214 @@ extension DrawingReader {
             for (k, label) in keys where t.contains(k) { return label }
         }
         return nil
+    }
+}
+
+// MARK: - v5.0.36 組立品: 洗い出し(段1) → 1枚ずつ展開(段2・同時に)
+//  1回の呼び出しで全部の板を描かせると、板の多い図面では手書きメモのある板だけを長方形で出し、
+//  残りを質問で返していた。段1で板の一覧と受け持ち(ビュー・穴・開口)を決め切り、段2で板ごとに描く。
+//  段1・段2は同じ指示文(assemblySystem)・同じ画像を送り、画像の最後に覚えさせる印(cache_control)を付ける。
+//  段1で覚えた分を段2のすべての呼び出しが使うので、画像の料金は2回目から約1/10。
+
+extension DrawingReader {
+    /// 段2を同時に送る板の上限(これより多い板は「読み取りませんでした」として残し、部品だけ読み直しで読む)
+    static let assemblyMaxPlates = 10
+
+    func readAssemblySplitBody(images: [UIImage],
+                               into base: DrawingRecord,
+                               hints: String,
+                               progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        await progress("写真を準備中…(全体+拡大)")
+        // 組立品は小さい数字が多いので、紙の部分を切り出した全体+2×2拡大で送る(写真が4枚以上なら全体だけ)
+        let prepared = ImagePreprocessor.prepareSimple(images)
+        guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        let system = Prompts.assemblySystem(tapTable: settings.tapDrills)
+        let imgs = ClaudeClient.imageBlocks(prepared, cacheLast: true)
+        // 段1・段2で考える量をそろえる(変えるとAIに覚えさせた画像が使えなくなる)
+        let budget = 8000
+        let maxTokens = 24000
+        var modelUsed = settings.model
+        var retries: [String] = []
+
+        // ── 段1: 部品の洗い出し
+        await progress("段1/2 部品を洗い出し中…(1分ほど)")
+        let c1 = ReceiveCounter()
+        var planContent = imgs
+        planContent.append(["type": "text", "text": Prompts.planRequest(kind: .assembly, hints: h)])
+        let plan: [String: Any]
+        do {
+            plan = try await ClaudeClient(apiKey: client.apiKey, model: modelUsed)
+                .callPlainJSON(system: system, content: planContent, maxTokens: maxTokens, thinkingBudget: budget) { n in
+                    if let t = c1.add(n) { Task { @MainActor in progress("段1/2 部品を洗い出し中…(受信 \(t)字)") } }
+                }
+        } catch ClaudeError.refused {
+            modelUsed = fallbackClient.model
+            retries.append("段1を最初のAIが控えたため \(modelUsed) で読み直し")
+            plan = try await fallbackClient.callPlainJSON(system: system, content: planContent,
+                                                          maxTokens: maxTokens, thinkingBudget: budget)
+        }
+        retries += RetryLog.shared.items
+
+        var plates = J.arr(plan["plates"])
+        guard !plates.isEmpty else {
+            // 一覧が作れなかったときだけ、今までの1回読みに戻す
+            var r = try await readChatStyleSingle(kind: .assembly, images: images, into: base, hints: hints, fast: false, progress: progress)
+            r.notes.insert("組立品の洗い出しで板の一覧が作れなかったため、1回読みで読みました", at: 0)
+            return r
+        }
+        var skipped: [[String: Any]] = []
+        if plates.count > Self.assemblyMaxPlates {
+            skipped = Array(plates[Self.assemblyMaxPlates...])
+            plates = Array(plates[..<Self.assemblyMaxPlates])
+        }
+        // 段2に渡す一覧(図面の情報だけ。長い文は送らない)
+        var planForPart = plan
+        planForPart["notes"] = nil
+        planForPart["questions"] = nil
+        let planText = J.pretty(planForPart)
+
+        // ── 段2: 板ごとに展開(同時に送る)
+        let total = plates.count
+        await progress("段2/2 \(total)枚の板を同時に展開中…(0/\(total) 完了)")
+        let c2 = ReceiveCounter()
+        let model2 = modelUsed
+        let fb = fallbackClient
+        let key = client.apiKey
+        // 答えは Data(JSON)で受け渡す([String: Any] は同時処理の間で受け渡せないため)
+        var results: [Int: Result<Data, Error>] = [:]
+        try await withThrowingTaskGroup(of: (Int, Result<Data, Error>).self) { group in
+            for (i, pl) in plates.enumerated() {
+                let id = J.str(pl["id"]).isEmpty ? "P\(i + 1)" : J.str(pl["id"])
+                let name = J.str(pl["name"])
+                let requestText = Prompts.partRequest(planJSON: planText, plateID: id, plateName: name, hints: h)
+                group.addTask {
+                    var content = imgs
+                    content.append(["type": "text", "text": requestText])
+                    let onP: (Int) -> Void = { n in
+                        if let t = c2.add(n, step: 1500) {
+                            Task { @MainActor in progress("段2/2 \(total)枚の板を同時に展開中…(受信 \(t)字)") }
+                        }
+                    }
+                    do {
+                        let o = try await ClaudeClient(apiKey: key, model: model2)
+                            .callPlainJSON(system: system, content: content, maxTokens: maxTokens,
+                                           thinkingBudget: budget, onProgress: onP)
+                        return (i, .success(try JSONSerialization.data(withJSONObject: o)))
+                    } catch ClaudeError.refused {
+                        do {
+                            let o = try await fb.callPlainJSON(system: system, content: content, maxTokens: maxTokens,
+                                                               thinkingBudget: budget, onProgress: onP)
+                            return (i, .success(try JSONSerialization.data(withJSONObject: o)))
+                        } catch { return (i, .failure(error)) }
+                    } catch {
+                        if error is CancellationError { throw error }
+                        return (i, .failure(error))
+                    }
+                }
+            }
+            var done = 0
+            for try await (i, r) in group {
+                results[i] = r
+                done += 1
+                await progress("段2/2 \(total)枚の板を同時に展開中…(\(done)/\(total) 完了)")
+            }
+        }
+
+        // ── まとめる(sheetmaster-1 の形にして、貼り付けと同じ読み込み・検算を通す)
+        let defMaterial = J.str(plan["material"])
+        let defThickness = J.num(plan["thickness_mm"])
+        var parts: [[String: Any]] = []
+        var failed: [String] = []
+        for (i, pl) in plates.enumerated() {
+            let name = J.str(pl["name"]).isEmpty ? "部品\(i + 1)" : J.str(pl["name"])
+            var p: [String: Any]
+            switch results[i] {
+            case .success(let d)?:
+                let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+                p = J.arr(o["parts"]).first ?? (o["outline"] != nil ? o : [:])
+                if p.isEmpty { failed.append(name + "(答えに板が入っていない)") }
+            case .failure(let e)?:
+                p = [:]
+                failed.append(name + "(" + e.localizedDescription + ")")
+            case nil:
+                p = [:]
+                failed.append(name)
+            }
+            if p.isEmpty {
+                // 読めなかった板も、一覧の情報だけで残す(作業者が「部品だけ読み直し」か手入力で直せる)
+                p = ["developed_by": "flat", "outline": [Any](), "holes": [Any](), "bends": [Any](),
+                     "uncertain": ["この板の展開を読み取れませんでした。「この部品を読み直す」か手入力で作ってください"]]
+            }
+            Self.fillFromPlan(&p, plate: pl, name: name, material: defMaterial, thickness: defThickness)
+            parts.append(p)
+        }
+        for pl in skipped {
+            var p: [String: Any] = ["developed_by": "flat", "outline": [Any](), "holes": [Any](), "bends": [Any](),
+                                    "uncertain": ["板が多いため、この板はまだ読んでいません。「この部品を読み直す」で読んでください"]]
+            Self.fillFromPlan(&p, plate: pl, name: J.str(pl["name"]), material: defMaterial, thickness: defThickness)
+            parts.append(p)
+        }
+
+        var notes = J.strs(plan["notes"])
+        let hand = J.strs(plan["handwritten"])
+        if !hand.isEmpty { notes.append("手書きのメモ: " + hand.joined(separator: " / ")) }
+        notes += Self.planCoverageProblems(plan)
+        if !failed.isEmpty { notes.insert("展開を読み取れなかった板: " + failed.joined(separator: "、"), at: 0) }
+        let merged: [String: Any] = [
+            "format": "sheetmaster-1",
+            "drawing_number": J.str(plan["drawing_number"]), "title": J.str(plan["title"]),
+            "company": J.str(plan["company"]), "product_number": J.str(plan["product_number"]),
+            "notes": notes,
+            // 作業者に判断を返す質問は段1の2件まで(段2の質問は捨てる)
+            "questions": Array(J.strs(plan["questions"]).prefix(2)),
+            "unused_dimensions": [String](),
+            "parts": parts
+        ]
+        let data = try JSONSerialization.data(withJSONObject: merged)
+        var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
+        r.id = base.id
+        r.createdAt = base.createdAt
+        r.imageFiles = base.imageFiles
+        r.hints = h.isEmpty ? nil : h
+        r.readKind = ReadKind.assembly.rawValue
+        r.analysis = "組立品: 段1 洗い出し → 段2 \(total)枚を同時に展開(\(modelUsed))"
+        if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
+        return r
+    }
+
+    /// 段1の一覧の情報(名前・数量・材質・板厚・推定の印)を、段2の答えに足す。
+    ///  名前と数量は一覧を正とする(板ごとの呼び出しで食い違うと、同じ板が2回数えられるため)
+    static func fillFromPlan(_ p: inout [String: Any], plate pl: [String: Any], name: String,
+                             material: String, thickness: Double?) {
+        p["part_name"] = name.isEmpty ? (J.str(p["part_name"]).isEmpty ? "部品" : J.str(p["part_name"])) : name
+        if let q = J.num(pl["quantity"]), q >= 1 { p["quantity"] = Int(q) }
+        if (pl["mirror_pair"] as? Bool) == true { p["mirror_pair"] = true }
+        if J.str(p["material"]).isEmpty {
+            let m = J.str(pl["material"]); p["material"] = m.isEmpty ? material : m
+        }
+        if (J.num(p["thickness_mm"]) ?? 0) <= 0 {
+            if let t = J.num(pl["thickness_mm"]), t > 0 { p["thickness_mm"] = t }
+            else if let t = thickness, t > 0 { p["thickness_mm"] = t }
+        }
+        var unc = J.strs(p["uncertain"])
+        let check = J.str(pl["check"])
+        if !check.isEmpty { unc.insert("部品の分け方(推定): " + check, at: 0) }
+        p["uncertain"] = unc
+    }
+
+    /// 段1の一覧の抜け(作る板の無い面・付く板の無い穴の指示)を、図面の注記に出す
+    static func planCoverageProblems(_ plan: [String: Any]) -> [String] {
+        let ids = Set(J.arr(plan["plates"]).map { J.str($0["id"]) }.filter { !$0.isEmpty })
+        var out: [String] = []
+        for f in J.arr(plan["box_faces"]) {
+            let pid = J.str(f["plate"])
+            if pid.isEmpty || !ids.contains(pid) { out.append("要確認: 「\(J.str(f["face"]))」の面を作る板が一覧にありません") }
+        }
+        for c in J.arr(plan["callouts"]) {
+            let pid = J.str(c["plate"])
+            if pid.isEmpty || !ids.contains(pid) { out.append("要確認: 「\(J.str(c["text"]))」の付く板が決まっていません") }
+        }
+        return out
     }
 }
