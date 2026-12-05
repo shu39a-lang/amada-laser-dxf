@@ -441,7 +441,8 @@ struct PartCard: View {
                 .attention(.required)
             }
             // v5.0.3: 要のボタン「確認・変更」(オレンジで大きく)。確認済みなら緑
-            let noteCount = CheckRows.checkNotes(part, built).count + CheckRows.holeCheckNotes(part).count
+            // v5.0.26: ボタンの件数はオレンジ(計算が合わない所・図面に書いてない所)だけ
+            let noteCount = CheckRows.checkNotes(part, built).filter { CheckRows.isAlert($0) }.count + CheckRows.holeCheckNotes(part).count
             Button(action: onEdit) {
                 Label(part.isConfirmed || part.importedDXF != nil ? "確認・変更(確認済み)"
                       : (noteCount > 0 ? "確認・変更(要確認\(noteCount)件)" : "確認・変更"),
@@ -1412,6 +1413,9 @@ struct CheckGuidePopup: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("読み取った数値には、推定した所や確かめてほしい所があります。")
                     Text("各部品のオレンジの「確認・変更」を押し、図面と見比べながら1行ずつ右の丸を押してください。")
+                    // v5.0.26: オレンジでない所も確認が必要なことをはっきり書く
+                    Text("オレンジの所は特に注意が必要な所です。オレンジでない所も読み取りの誤りがありえるので、すべての行を図面と見比べてください。")
+                        .foregroundStyle(Color.orange.opacity(0.95))
                     Text("最後に「すべて確認しました」を押すと、DXFファイルを作れるようになります。")
                 }
                 .font(.body)

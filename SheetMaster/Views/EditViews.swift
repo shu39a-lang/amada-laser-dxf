@@ -50,20 +50,32 @@ struct PartEditSheet: View {
                         Section {
                             ForEach(notes, id: \.self) { n in
                                 let on = checks.wrappedValue[CheckRows.noteKey(n)] == CheckRows.notePrint(n)
+                                // v5.0.26: オレンジは「計算が合わない所・図面に書いてない所」だけ。AIの読み方のメモは普通の色
+                                let alert = CheckRows.isAlert(n)
                                 HStack(alignment: .center, spacing: 8) {
-                                    Text(n)
-                                        .font(.footnote)
-                                        .foregroundStyle(on ? Color.white.opacity(0.7) : Color.orange)
-                                        .fixedSize(horizontal: false, vertical: true)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        if !alert {
+                                            Text("AIのメモ").font(.caption2.bold()).foregroundStyle(Theme.goldText)
+                                        }
+                                        Text(CheckRows.displayText(n))
+                                            .font(.footnote)
+                                            .foregroundStyle(on ? Color.white.opacity(0.6) : (alert ? Color.orange : Color.white))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        // v5.0.26: どこで直すか
+                                        Label("直す場所: " + CheckRows.fixPlace(n, part), systemImage: "arrow.turn.down.right")
+                                            .font(.caption2)
+                                            .foregroundStyle(Color.white.opacity(0.75))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
                                     Spacer(minLength: 4)
                                     RowCheckButton(key: CheckRows.noteKey(n), print: CheckRows.notePrint(n), checks: checks)
                                 }
-                                .attention(on ? .ok : .check)
+                                .attention(on || !alert ? .ok : .check)
                             }
                         } header: {
                             Text("確かめてほしいこと(\(notes.count)件)")
                         } footer: {
-                            Text("図面と見比べて、合っていれば右の丸を押します。違っていれば下の欄で値を直してから丸を押してください。")
+                            Text("オレンジは計算が合わない所・図面に書いてない所です。図面と見比べて、合っていれば右の丸を押します。違っていれば「直す場所」で値を直してから丸を押してください。")
                         }
                     }
                     Section("板") {
@@ -1196,7 +1208,8 @@ struct RelatedChecks: View {
                 }
                 ForEach(Array(texts.enumerated()), id: \.offset) { _, t in
                     HStack(alignment: .center, spacing: 8) {
-                        Text("・" + t).font(.footnote).foregroundStyle(.orange)
+                        Text((CheckRows.isAlertAI(t) ? "・" : "・AIのメモ: ") + t).font(.footnote)
+                            .foregroundStyle(CheckRows.isAlertAI(t) ? Color.orange : Color.white)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 4)
                         if let checks {
@@ -1206,7 +1219,7 @@ struct RelatedChecks: View {
                     }
                 }
             }
-            .attention(.check)
+            .attention(texts.contains(where: CheckRows.isAlertAI) ? .check : .ok)   // v5.0.26: メモだけなら普通の色
         }
     }
 }
@@ -1248,6 +1261,40 @@ enum CheckRows {
         return (marks + built.warnings).uniqued()
     }
     static func noteKey(_ text: String) -> String { "note:" + print(text) }
+
+    /// v5.0.26: オレンジにするか(確率ではなく根拠で分ける)
+    ///  ・アプリの計算で見つけた食い違い(AI確認事項以外の注意: 寸法の不一致・穴が外・重なり・仮値など)
+    ///  ・図面に寸法が無く、計算・推定で決めた所(推定: …)
+    ///  ・AI確認事項のうち「検算が合わない」「不一致」と書かれたもの
+    ///  それ以外のAI確認事項(「〜と読んだ」など読み方の説明)は「AIのメモ」として普通の色(確認の丸は残す)
+    static func isAlert(_ text: String) -> Bool {
+        guard text.hasPrefix(aiPrefix) else { return true }   // アプリの計算・推定した所はオレンジ
+        return isAlertAI(String(text.dropFirst(aiPrefix.count)))
+    }
+    /// AI確認事項(頭の文字なし)のうち、食い違い・読めない所を書いたもの
+    static func isAlertAI(_ body: String) -> Bool {
+        ["検算", "合いません", "合わない", "不一致", "矛盾", "読めない", "読み取れない"].contains { body.contains($0) }
+    }
+
+    /// 画面に出す文(AIのメモは頭の「AI確認事項: 」を外す)
+    static func displayText(_ text: String) -> String {
+        if text.hasPrefix(aiPrefix) && !isAlert(text) { return String(text.dropFirst(aiPrefix.count)) }
+        return text
+    }
+
+    /// v5.0.26: どこで直すか
+    static func fixPlace(_ text: String, _ p: Part) -> String {
+        let simple = p.flat.map { $0.developedBy != .faces && $0.developedBy != .plateWalls } ?? true
+        if text.contains("控除値が仮値") { return "設定の「曲げ控除表」" }
+        if text.contains("勝手違い") { return "下の「板」の欄" }
+        guard simple else { return "下の各欄で数値を直す。形が大きく違えば結果の画面の「指示して読み直す」" }
+        if text.hasPrefix("推定: ") { return "下の「外形」の欄 →「外形の頂点」" }
+        if text.contains("全体寸法") || text.contains("外形") { return "下の「外形」の欄。形が大きく違えば結果の画面の「指示して読み直す」" }
+        if text.contains("穴") { return "下の「穴」の欄" }
+        if text.contains("曲げ") { return "下の「曲げ線」の欄" }
+        if text.contains("板厚") || text.contains("材質") || text.contains("数量") { return "下の「板」の欄" }
+        return "合っていなければ、結果の画面の「指示して読み直す」"
+    }
 
     /// v5.0.25: Geometry が AI確認事項 に付ける頭の文字
     static let aiPrefix = "AI確認事項: "
