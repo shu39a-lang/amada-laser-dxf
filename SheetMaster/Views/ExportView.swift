@@ -22,6 +22,8 @@ struct ExportView: View {
     @State private var autoMailDone = false
     /// v4.5.2: DXFができたら「今送る/今は送らない」を聞く
     @State private var askMail = false
+    /// v5.0.28: 日付ごとにまとめてメールで送る
+    @State private var showDailyMail = false
 
     var body: some View {
         List {
@@ -104,9 +106,8 @@ struct ExportView: View {
                         .padding(.vertical, 8)
                     }
                     .buttonStyle(.smRaisedProminent)
-                    // v5.0.27: 濃い緑(下の「メールで送る」は薄い緑)
-                    .tint(MailColors.dark)
-                    .foregroundStyle(Color.white)
+                    // v5.0.28: 元の色(金・赤い文字)に戻した
+                    .foregroundStyle(Theme.red)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {
@@ -134,6 +135,7 @@ struct ExportView: View {
             make()
             openMailAutomatically()
         }
+        .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
         // v5.0.27: 見やすい自前の枠(緑系)。オレンジは使わない
         .overlay {
             if askMail {
@@ -202,6 +204,22 @@ struct ExportView: View {
             .disabled(recipients.isEmpty)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
+            // v5.0.28: 「メールで送る」の下に、日付ごとにまとめて送るボタン(濃い緑)
+            Button { showDailyMail = true } label: {
+                HStack {
+                    Spacer()
+                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
+                        .font(.headline)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer()
+                }
+                .padding(.vertical, 8)
+            }
+            .buttonStyle(.smRaisedProminent)
+            .tint(MailColors.dark)
+            .foregroundStyle(Color.white)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 10, leading: 0, bottom: 0, trailing: 0))
             if let mailNote {
                 Text(mailNote).font(.footnote.bold())
                     .foregroundStyle(mailNote.contains("送れません") || mailNote.contains("開けません") ? MailColors.warnText : MailColors.light)
@@ -1092,7 +1110,7 @@ struct DailyDXFMailView: View {
 
 /// v5.0.27: メール・保存のボタンの緑(オレンジは使わない)
 enum MailColors {
-    static let dark = Color(red: 0.10, green: 0.48, blue: 0.24)      // まとめて送る・保存する・今送る
+    static let dark = Color(red: 0.10, green: 0.48, blue: 0.24)      // 日付ごとにまとめてメールで送る・今送る
     static let light = Color(red: 0.55, green: 0.86, blue: 0.55)     // メールで送る
     static let darkText = Color(red: 0.03, green: 0.22, blue: 0.08)
     static let warnText = Color(red: 0.85, green: 0.95, blue: 0.55)  // 送れないときの注意(黄緑)
