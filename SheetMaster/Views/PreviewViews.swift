@@ -804,7 +804,7 @@ struct CompareView: View {
             )
 
             if align != nil, let ck = checks[faceIndex] {
-                verdictBadge(ck)
+                verdictBadge(ck, placeSure: current?.level == .good)
             }
 
             if align != nil && overlay {
@@ -914,11 +914,16 @@ struct CompareView: View {
         }
     }
 
-    private func verdictBadge(_ c: FaceCheck) -> some View {
+    private func verdictBadge(_ c: FaceCheck, placeSure: Bool) -> some View {
         let color: Color
         let word: String
         let note: String
         switch c.verdict {
+        case .ok where !placeSure:
+            // v5.0.49: 合わせた場所に自信が無いときは、線が重なっていても OK にしない
+            //  (表題欄・注記・寸法線のように線の多い所では、どこに置いても線が近くにあり 100% と出てしまう)
+            color = .yellow; word = "要確認"
+            note = "線は重なっていますが、合わせた場所が正しいか分かりません"
         case .ok:
             color = .green; word = "OK"
             note = "形が図面と重なっています"
@@ -1878,6 +1883,9 @@ enum FaceMatcher {
         if b.score > 0.3 { return FaceMatch(level: .notFound, align: nil) }
         var level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
         if level == .good && sameSpotOtherTurn(b, bestRef, f) { level = .unsure }
+        // v5.0.49: 穴も角の丸みも無い面(ただの長方形・L形)は、寸法線や表題欄の枠にも同じように合うので「自信あり」にしない。
+        //  プーリーブラケット(4D-40787-1)で、穴の無い面だけが寸法線の所に「自信あり」で合い、その縮尺でほかの面を探し直して全部ずれた
+        if level == .good && isPlain(f) { level = .unsure }
         return FaceMatch(level: level,
                          align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
                          scale: Double(b.s) / pair.full.k)
@@ -1910,6 +1918,9 @@ enum FaceMatcher {
         }
         return out
     }
+
+    /// v5.0.49: 穴も角の丸みも無い面(形だけでは場所を決めにくい)
+    static func isPlain(_ f: DataFace) -> Bool { f.holeEdge.isEmpty && f.arcPts.isEmpty }
 
     /// v5.0.16: 同じ場所で向き(回転・裏返し)だけ違う候補が、ほとんど同じ点数なら true(向きに自信がない)
     static func sameSpotOtherTurn(_ b: Cand, _ ref: [Cand], _ f: DataFace) -> Bool {
