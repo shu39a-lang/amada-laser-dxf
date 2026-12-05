@@ -867,17 +867,19 @@ extension Prompts {
         return s
     }
 
-    /// 段2でユーザーの文として送る(1枚ごと)
-    static func partRequest(planJSON: String, plateID: String, plateName: String, hints: String) -> String {
+    /// 段2でユーザーの文として送る(v5.0.37: 1回で何枚かまとめて読む)
+    static func partRequest(planJSON: String, plates: [(id: String, name: String)], hints: String) -> String {
+        let list = plates.map { "id=\($0.id)(\($0.name))" }.joined(separator: "、")
         var s = partMarker + """
 
-段1で決めた部品の一覧は次のとおり。このうち id=\(plateID)(\(plateName))の板だけを、上の【座標の決まり】で展開して、sheetmaster-1 の JSON(parts はこの1枚だけ)を1つ返してください。
+段1で決めた部品の一覧は次のとおり。このうち \(list) の板\(plates.count > 1 ? "(\(plates.count)枚)" : "")だけを、上の【座標の決まり】で展開して、sheetmaster-1 の JSON を1つ返してください。
+parts には、この板を上の順に1枚ずつ入れ、各部品に "plate_id"(段1の id)を書く。
 \(planJSON)
 
-- この板の features に書いた穴・開口・切り欠き・面取りを、1つ残らず outline / holes に入れる。hole_callouts には、この板に付く指示だけを書く。
+- それぞれの板の features に書いた穴・開口・切り欠き・面取りを、1つ残らず outline / holes に入れる。hole_callouts には、その板に付く指示だけを書く。
 - 外形は shape_view のビューの線どおり(斜辺・段・くびれ・切り欠き・C・R)。長方形に丸めない。曲げ板は section の外寸を積み上げ、各面の形は、その面が正面に見えるビューで読む。
 - 寸法の無い所は、ビューの他の寸法からの引き算・比例で決めて check に理由を書く。読めないからと省かない。
-- 一覧が間違っていると気づいたら、この板については正しいと思う形で描き、uncertain に「段1の一覧と違う: …」と書く。
+- 一覧が間違っていると気づいたら、その板については正しいと思う形で描き、uncertain に「段1の一覧と違う: …」と書く。
 - 作業者への質問は書かない(questions は空)。迷った所は uncertain / check に書く。
 - drawing_number などの表題欄は空でよい(アプリが段1の値を使う)。
 """

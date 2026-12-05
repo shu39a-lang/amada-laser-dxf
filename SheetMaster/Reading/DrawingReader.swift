@@ -1834,9 +1834,6 @@ extension DrawingReader {
 //  段1で覚えた分を段2のすべての呼び出しが使うので、画像の料金は2回目から約1/10。
 
 extension DrawingReader {
-    /// 段2を同時に送る板の上限(これより多い板は「読み取りませんでした」として残し、部品だけ読み直しで読む)
-    static let assemblyMaxPlates = 10
-
     func readAssemblySplitBody(images: [UIImage],
                                into base: DrawingRecord,
                                hints: String,
@@ -1873,17 +1870,12 @@ extension DrawingReader {
         }
         retries += RetryLog.shared.items
 
-        var plates = J.arr(plan["plates"])
+        let plates = J.arr(plan["plates"])
         guard !plates.isEmpty else {
             // 一覧が作れなかったときだけ、今までの1回読みに戻す
             var r = try await readChatStyleSingle(kind: .assembly, images: images, into: base, hints: hints, fast: false, progress: progress)
             r.notes.insert("組立品の洗い出しで板の一覧が作れなかったため、1回読みで読みました", at: 0)
             return r
-        }
-        var skipped: [[String: Any]] = []
-        if plates.count > Self.assemblyMaxPlates {
-            skipped = Array(plates[Self.assemblyMaxPlates...])
-            plates = Array(plates[..<Self.assemblyMaxPlates])
         }
         // 段2に渡す一覧(図面の情報だけ。長い文は送らない)
         var planForPart = plan
@@ -1891,9 +1883,17 @@ extension DrawingReader {
         planForPart["questions"] = nil
         let planText = J.pretty(planForPart)
 
-        // ── 段2: 板ごとに展開(同時に送る)
+        // ── 段2: 板を何枚かずつまとめて展開(まとまりごとに同時に送る)
+        //  v5.0.37: AIを呼ぶ回数 = 段1の1回 + まとまりの数(設定の「組立品のAI回数」まで)。板が多ければ1回に2枚以上
         let total = plates.count
-        await progress("段2/2 \(total)枚の板を同時に展開中…(0/\(total) 完了)")
+        let batchCount = max(1, min(total, settings.assemblyCallsValue - 1))
+        var batches: [[Int]] = Array(repeating: [], count: batchCount)
+        // 続きの板(一覧で隣どうし=近くの板)を同じまとまりに入れる
+        for i in 0..<total { batches[i * batchCount / total].append(i) }
+        let plateIDs: [String] = plates.enumerated().map { (i, pl) in
+            J.str(pl["id"]).isEmpty ? "P\(i + 1)" : J.str(pl["id"])
+        }
+        await progress("段2/2 \(total)枚の板を\(batchCount)回に分けて展開中…(0/\(batchCount) 完了)")
         let c2 = ReceiveCounter()
         let model2 = modelUsed
         let fb = fallbackClient
@@ -1901,75 +1901,82 @@ extension DrawingReader {
         // 答えは Data(JSON)で受け渡す([String: Any] は同時処理の間で受け渡せないため)
         var results: [Int: Result<Data, Error>] = [:]
         try await withThrowingTaskGroup(of: (Int, Result<Data, Error>).self) { group in
-            for (i, pl) in plates.enumerated() {
-                let id = J.str(pl["id"]).isEmpty ? "P\(i + 1)" : J.str(pl["id"])
-                let name = J.str(pl["name"])
-                let requestText = Prompts.partRequest(planJSON: planText, plateID: id, plateName: name, hints: h)
+            for (bi, idx) in batches.enumerated() {
+                let req = idx.map { (id: plateIDs[$0], name: J.str(plates[$0]["name"])) }
+                let requestText = Prompts.partRequest(planJSON: planText, plates: req, hints: h)
+                let tokens = min(48000, 16000 + 8000 * idx.count)
                 group.addTask {
                     var content = imgs
                     content.append(["type": "text", "text": requestText])
                     let onP: (Int) -> Void = { n in
                         if let t = c2.add(n, step: 1500) {
-                            Task { @MainActor in progress("段2/2 \(total)枚の板を同時に展開中…(受信 \(t)字)") }
+                            Task { @MainActor in progress("段2/2 \(total)枚の板を\(batchCount)回に分けて展開中…(受信 \(t)字)") }
                         }
                     }
                     do {
                         let o = try await ClaudeClient(apiKey: key, model: model2)
-                            .callPlainJSON(system: system, content: content, maxTokens: maxTokens,
+                            .callPlainJSON(system: system, content: content, maxTokens: tokens,
                                            thinkingBudget: budget, onProgress: onP)
-                        return (i, .success(try JSONSerialization.data(withJSONObject: o)))
+                        return (bi, .success(try JSONSerialization.data(withJSONObject: o)))
                     } catch ClaudeError.refused {
                         do {
-                            let o = try await fb.callPlainJSON(system: system, content: content, maxTokens: maxTokens,
+                            let o = try await fb.callPlainJSON(system: system, content: content, maxTokens: tokens,
                                                                thinkingBudget: budget, onProgress: onP)
-                            return (i, .success(try JSONSerialization.data(withJSONObject: o)))
-                        } catch { return (i, .failure(error)) }
+                            return (bi, .success(try JSONSerialization.data(withJSONObject: o)))
+                        } catch { return (bi, .failure(error)) }
                     } catch {
                         if error is CancellationError { throw error }
-                        return (i, .failure(error))
+                        return (bi, .failure(error))
                     }
                 }
             }
             var done = 0
-            for try await (i, r) in group {
-                results[i] = r
+            for try await (bi, r) in group {
+                results[bi] = r
                 done += 1
-                await progress("段2/2 \(total)枚の板を同時に展開中…(\(done)/\(total) 完了)")
+                await progress("段2/2 \(total)枚の板を\(batchCount)回に分けて展開中…(\(done)/\(batchCount) 完了)")
             }
         }
 
         // ── まとめる(sheetmaster-1 の形にして、貼り付けと同じ読み込み・検算を通す)
         let defMaterial = J.str(plan["material"])
         let defThickness = J.num(plan["thickness_mm"])
+        // 板ごとの答え(まとまりの答えから plate_id で取り出す。無ければ並び順)
+        var answer: [Int: [String: Any]] = [:]
+        var errorOf: [Int: String] = [:]
+        for (bi, idx) in batches.enumerated() {
+            switch results[bi] {
+            case .success(let d)?:
+                let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+                var got = J.arr(o["parts"])
+                if got.isEmpty, o["outline"] != nil { got = [o] }
+                var rest: [[String: Any]] = []
+                for g in got {
+                    let pid = J.str(g["plate_id"])
+                    if let i = idx.first(where: { plateIDs[$0] == pid }), answer[i] == nil { answer[i] = g } else { rest.append(g) }
+                }
+                for i in idx where answer[i] == nil {
+                    if !rest.isEmpty { answer[i] = rest.removeFirst() } else { errorOf[i] = "答えに板が入っていない" }
+                }
+            case .failure(let e)?:
+                for i in idx { errorOf[i] = e.localizedDescription }
+            case nil:
+                for i in idx { errorOf[i] = "答えが無い" }
+            }
+        }
         var parts: [[String: Any]] = []
         var failed: [String] = []
         for (i, pl) in plates.enumerated() {
             let name = J.str(pl["name"]).isEmpty ? "部品\(i + 1)" : J.str(pl["name"])
-            var p: [String: Any]
-            switch results[i] {
-            case .success(let d)?:
-                let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
-                p = J.arr(o["parts"]).first ?? (o["outline"] != nil ? o : [:])
-                if p.isEmpty { failed.append(name + "(答えに板が入っていない)") }
-            case .failure(let e)?:
-                p = [:]
-                failed.append(name + "(" + e.localizedDescription + ")")
-            case nil:
-                p = [:]
-                failed.append(name)
-            }
+            var p = answer[i] ?? [:]
             if p.isEmpty {
+                failed.append(name + "(" + (errorOf[i] ?? "不明") + ")")
                 // 読めなかった板も、一覧の情報だけで残す(作業者が「部品だけ読み直し」か手入力で直せる)
                 p = ["developed_by": "flat", "outline": [Any](), "holes": [Any](), "bends": [Any](),
                      "uncertain": ["この板の展開を読み取れませんでした。「この部品を読み直す」か手入力で作ってください"]]
             }
+            p["plate_id"] = nil
             Self.fillFromPlan(&p, plate: pl, name: name, material: defMaterial, thickness: defThickness)
-            parts.append(p)
-        }
-        for pl in skipped {
-            var p: [String: Any] = ["developed_by": "flat", "outline": [Any](), "holes": [Any](), "bends": [Any](),
-                                    "uncertain": ["板が多いため、この板はまだ読んでいません。「この部品を読み直す」で読んでください"]]
-            Self.fillFromPlan(&p, plate: pl, name: J.str(pl["name"]), material: defMaterial, thickness: defThickness)
             parts.append(p)
         }
 
@@ -1995,7 +2002,7 @@ extension DrawingReader {
         r.imageFiles = base.imageFiles
         r.hints = h.isEmpty ? nil : h
         r.readKind = ReadKind.assembly.rawValue
-        r.analysis = "組立品: 段1 洗い出し → 段2 \(total)枚を同時に展開(\(modelUsed))"
+        r.analysis = "組立品: 段1 洗い出し → 段2 \(total)枚を\(batchCount)回に分けて展開(AI \(batchCount + 1)回・\(modelUsed))"
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
         return r
     }
