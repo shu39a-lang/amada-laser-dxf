@@ -27,8 +27,13 @@ struct PartEditSheet: View {
                     set: { binding.wrappedValue.rowChecks = $0 }
                 )
                 // v5.0.24: 結果の画面のオレンジの注意書きは、ここで1行ずつ確認する
-                let notes = part.importedDXF == nil ? CheckRows.notes(built) : []
-                let required = CheckRows.required(for: part, notes: notes)
+                // v5.0.25: 下の欄に同じ注意が出ているものは、上の一覧には出さない(重複をなくす)
+                //  ・穴の「要確認」→ その穴の行(右の丸)で確認するので、一覧からも確認の数からも外す
+                //  ・欄に関係するAI確認事項 → その欄の中で1行ずつ右の丸で確認する(確認の数には入る)
+                let checkNotes = CheckRows.checkNotes(part, built)
+                let below = CheckRows.relatedNotes(part)
+                let notes = checkNotes.filter { !below.contains($0) }
+                let required = CheckRows.required(for: part, notes: checkNotes)
                 let remaining = required.filter { checks.wrappedValue[$0.key] != $0.value }.count
                 Form {
                     Section {
@@ -101,7 +106,7 @@ struct PartEditSheet: View {
                     } else {
                     Section("穴(\(flat.wrappedValue.holes.count)個)") {
                         // v4.4.9: 穴に関係する要確認(検算が合わない など)をこの欄にオレンジで出す
-                        RelatedChecks(texts: flat.wrappedValue.uncertain.filter { $0.contains("穴") })
+                        RelatedChecks(texts: CheckRows.related(flat.wrappedValue).holes, checks: checks)
                         ForEach(flat.holes) { $hole in
                             HoleEditor(index: (flat.wrappedValue.holes.firstIndex { $0.id == hole.id } ?? 0) + 1, hole: $hole, checks: checks)
                         }
@@ -111,7 +116,7 @@ struct PartEditSheet: View {
                     if flat.wrappedValue.developedBy == .outerDims || !flat.wrappedValue.bends.isEmpty {
                         Section {
                             // v4.4.9: 曲げに関係する要確認をこの欄に。位置の数字が書かれている曲げ線は、その行をオレンジに
-                            RelatedChecks(texts: flat.wrappedValue.uncertain.filter { $0.contains("曲げ") })
+                            RelatedChecks(texts: CheckRows.related(flat.wrappedValue).bends, checks: checks)
                             ForEach(flat.bends) { $bend in
                                 HStack {
                                     Text(bend.axis == .x ? "縦線 X" : "横線 Y").font(.caption)
@@ -132,9 +137,7 @@ struct PartEditSheet: View {
                     if flat.wrappedValue.developedBy != .faces && flat.wrappedValue.developedBy != .plateWalls {
                     Section {
                         // v4.4.9: 寸法・外形に関係する要確認
-                        RelatedChecks(texts: flat.wrappedValue.uncertain.filter {
-                            ($0.contains("寸法") || $0.contains("外形")) && !$0.contains("穴") && !$0.contains("曲げ")
-                        })
+                        RelatedChecks(texts: CheckRows.related(flat.wrappedValue).dims, checks: checks)
                         // v5.0.3: 外形はまとめて1行で確認する
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -1181,6 +1184,8 @@ struct InstructionExamplesView: View {
 /// 「確かめてほしいこと」のうち、この欄に関係するものをオレンジの枠で出す(無ければ何も出さない)
 struct RelatedChecks: View {
     let texts: [String]
+    /// v5.0.25: 1行ずつ右の丸で確認する(上の「確かめてほしいこと」には出さない)
+    var checks: Binding<[String: String]>? = nil
 
     var body: some View {
         if !texts.isEmpty {
@@ -1190,7 +1195,15 @@ struct RelatedChecks: View {
                     Text("この欄に関係する確認").font(.caption.bold())
                 }
                 ForEach(Array(texts.enumerated()), id: \.offset) { _, t in
-                    Text("・" + t).font(.caption2).foregroundStyle(.orange)
+                    HStack(alignment: .center, spacing: 8) {
+                        Text("・" + t).font(.footnote).foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if let checks {
+                            let n = CheckRows.aiPrefix + t
+                            RowCheckButton(key: CheckRows.noteKey(n), print: CheckRows.notePrint(n), checks: checks)
+                        }
+                    }
                 }
             }
             .attention(.check)
@@ -1235,6 +1248,41 @@ enum CheckRows {
         return (marks + built.warnings).uniqued()
     }
     static func noteKey(_ text: String) -> String { "note:" + print(text) }
+
+    /// v5.0.25: Geometry が AI確認事項 に付ける頭の文字
+    static let aiPrefix = "AI確認事項: "
+
+    /// v5.0.25: 確認が必要な注意(穴の「要確認」は、その穴の行の丸で確認するので外す)
+    static func checkNotes(_ p: Part, _ built: BuiltPart) -> [String] {
+        guard p.importedDXF == nil else { return [] }
+        let holeNotes = holeCheckNotes(p)
+        return notes(built).filter { !holeNotes.contains($0) }
+    }
+
+    /// 穴の行に「要確認」として出ている注意(推定: …)
+    static func holeCheckNotes(_ p: Part) -> Set<String> {
+        guard let f = p.flat else { return [] }
+        var hs = f.holes
+        if let pl = f.plate { hs += pl.holes + pl.wallHoles.map(\.hole) }
+        if let fc = f.faces { hs += fc.features.filter { $0.kind != "notch" }.map(\.hole) }
+        return Set(hs.compactMap { h in h.check.map { "推定: " + $0 } })
+    }
+
+    /// 確認・変更の画面で、欄(穴・曲げ線・外形)の中に出すAI確認事項
+    static func related(_ f: FlatPattern) -> (holes: [String], bends: [String], dims: [String]) {
+        guard f.developedBy != .faces && f.developedBy != .plateWalls else { return ([], [], []) }
+        let holes = f.uncertain.filter { $0.contains("穴") }
+        let bends = (f.developedBy == .outerDims || !f.bends.isEmpty) ? f.uncertain.filter { $0.contains("曲げ") } : []
+        let dims = f.uncertain.filter { ($0.contains("寸法") || $0.contains("外形")) && !$0.contains("穴") && !$0.contains("曲げ") }
+        return (holes, bends, dims)
+    }
+
+    /// 欄の中に出しているAI確認事項(上の一覧からは外す)
+    static func relatedNotes(_ p: Part) -> Set<String> {
+        guard p.importedDXF == nil, let f = p.flat else { return [] }
+        let r = related(f)
+        return Set((r.holes + r.bends + r.dims).map { aiPrefix + $0 })
+    }
     static func notePrint(_ text: String) -> String { print(["note", text]) }
 
     /// 確認が必要な行(行の名前 → いまの値の指紋)。画面に出ている確認の丸と同じものを並べる

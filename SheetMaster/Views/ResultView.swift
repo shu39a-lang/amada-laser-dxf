@@ -143,10 +143,9 @@ struct ResultView: View {
                 guideShown = true
                 if d.processed != true && laser.contains(where: { $0.needsCheck }) { showCheckGuide = true }
             }
-            .alert("DXFを作る前に確認してください", isPresented: $showCheckGuide) {
-                Button("OK") {}
-            } message: {
-                Text("読み取った数値には、推定した所や確かめてほしい所があります。\n\n各部品のオレンジの「確認・変更」を押し、図面と見比べながら1行ずつ右の丸を押してください。\n\n最後に「すべて確認しました」を押すと、DXFファイルを作れるようになります。")
+            // v5.0.25: 見出しをオレンジ・本文を白で読みやすく(普通のアラートは色を変えられないため、自前の枠)
+            .overlay {
+                if showCheckGuide { CheckGuidePopup { showCheckGuide = false } }
             }
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
@@ -442,7 +441,7 @@ struct PartCard: View {
                 .attention(.required)
             }
             // v5.0.3: 要のボタン「確認・変更」(オレンジで大きく)。確認済みなら緑
-            let noteCount = part.importedDXF == nil ? CheckRows.notes(built).count : 0
+            let noteCount = CheckRows.checkNotes(part, built).count + CheckRows.holeCheckNotes(part).count
             Button(action: onEdit) {
                 Label(part.isConfirmed || part.importedDXF != nil ? "確認・変更(確認済み)"
                       : (noteCount > 0 ? "確認・変更(要確認\(noteCount)件)" : "確認・変更"),
@@ -1390,5 +1389,53 @@ struct KindSuggestionBanner: View {
         d.kindSuggestion = nil
         d.kindSuggestionNote = nil
         store.upsert(d)
+    }
+}
+
+
+/// v5.0.25: 結果の画面を開いたときの案内(OKで閉じる)
+struct CheckGuidePopup: View {
+    var onOK: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                    Text("DXFを作る前に確認してください")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.title3.bold())
+                .foregroundStyle(Color.orange)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("読み取った数値には、推定した所や確かめてほしい所があります。")
+                    Text("各部品のオレンジの「確認・変更」を押し、図面と見比べながら1行ずつ右の丸を押してください。")
+                    Text("最後に「すべて確認しました」を押すと、DXFファイルを作れるようになります。")
+                }
+                .font(.body)
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: true)
+                Button(action: onOK) {
+                    Text("OK")
+                        .font(.title3.bold())
+                        .foregroundStyle(Color.black)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Color.orange))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+            }
+            .padding(22)
+            .background(
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(Color(red: 0.16, green: 0.07, blue: 0.08))
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.orange.opacity(0.8), lineWidth: 1.5))
+            )
+            .padding(.horizontal, 28)
+        }
+        .transition(.opacity)
     }
 }
