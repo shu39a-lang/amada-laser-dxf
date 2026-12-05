@@ -1110,18 +1110,27 @@ struct PhotoField {
         let kk = maxEdge / max(sz.width, sz.height)
         let w = max(16, Int((sz.width * kk).rounded()))
         let h = max(16, Int((sz.height * kk).rounded()))
-        var g = [UInt8](repeating: 255, count: w * h)
-        let ok: Bool = g.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(),
-                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            ctx.setFillColor(gray: 1, alpha: 1)
+        // v5.0.40: 色付きで読む(赤い印・蛍光ペン・青い手書きを図面の線から外すため)
+        var rgba = [UInt8](repeating: 255, count: w * h * 4)
+        let ok: Bool = rgba.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
             ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
             ctx.interpolationQuality = .high
             ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
             return true
         }
         guard ok else { return nil }
+        var g = [UInt8](repeating: 255, count: w * h)
+        // 色の濃さ(いちばん明るい色 − いちばん暗い色)。図面の線(黒)は小さく、赤い印・蛍光ペン・青ペンは大きい
+        var colored = [Bool](repeating: false, count: w * h)
+        for i in 0..<(w * h) {
+            let r = Int(rgba[i * 4]), gg = Int(rgba[i * 4 + 1]), b = Int(rgba[i * 4 + 2])
+            g[i] = UInt8((r * 299 + gg * 587 + b * 114) / 1000)
+            colored[i] = max(r, gg, b) - min(r, gg, b) >= 40
+        }
 
         // まわりより暗い所を線とする(影・紙の色むらに強い)
         let W1 = w + 1
@@ -1142,7 +1151,8 @@ struct PhotoField {
                 let x0 = max(0, x - r), x1 = min(w, x + r + 1)
                 let area = (x1 - x0) * (y1 - y0)
                 let sum = integ[y1 * W1 + x1] - integ[y0 * W1 + x1] - integ[y1 * W1 + x0] + integ[y0 * W1 + x0]
-                if Int(g[y * w + x]) * area < sum - c * area {
+                // v5.0.40: 色の付いた所(赤い印の枠・蛍光ペン・青い手書き)は図面の線にしない
+                if Int(g[y * w + x]) * area < sum - c * area && !colored[y * w + x] {
                     dark[y * w + x] = 1
                     zero[y * w + x] = true
                 }
@@ -1681,7 +1691,8 @@ enum FaceMatcher {
             }
         }
         all.sort { $0.score < $1.score }
-        return Array(all.prefix(25))
+        // v5.0.40: 詰める候補を 25 → 40 に(正しい場所を候補から落とさないように)
+        return Array(all.prefix(40))
     }
 
     /// 良い候補を n 個まで残す(近すぎる所は良い方だけ)
