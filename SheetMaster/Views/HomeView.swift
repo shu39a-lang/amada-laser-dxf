@@ -266,24 +266,8 @@ struct HomeView: View {
             }
             // v5.0.12: DXFの取り込みの下の長い説明は外した(使い方の画面にある)
 
-            // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
-            Section {
-                NavigationLink {
-                    BatchExportView()
-                } label: {
-                    Label("材質・板厚ごとにまとめて出す", systemImage: "square.stack.3d.up")
-                }
-                NavigationLink {
-                    SavedDXFListView()
-                } label: {
-                    Label("保存したDXFを見る", systemImage: "doc.viewfinder")
-                }
-            }
-
-            // v4.0: これまでの図面(検索・未加工/加工済み・10件ずつ)。別の小さな画面部品にした
-            DrawingListSections(searchText: $searchText, pendingLimit: $pendingLimit, doneLimit: $doneLimit)
-
-            // v4.5.2: ホーム画面の一番下に、メールで送る(日付ごとにまとめて)と送り先の設定
+            // v4.5.2: メールで送る(日付ごとにまとめて)と送り先の設定
+            // v5.0.31: 一番下から、パソコンで作ったDXFの取り込みのすぐ下に移した
             Section {
                 // v5.0.28: 緑のボタンに
                 Button { showDailyMail = true } label: {
@@ -308,6 +292,24 @@ struct HomeView: View {
             } footer: {
                 Text("DXFは作った日ごとのフォルダにも入ります。1日〜2日分をためて、日付を選んで1通のメールでまとめて送れます。")
             }
+
+            // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
+            Section {
+                NavigationLink {
+                    BatchExportView()
+                } label: {
+                    Label("材質・板厚ごとにまとめて出す", systemImage: "square.stack.3d.up")
+                }
+                NavigationLink {
+                    SavedDXFListView()
+                } label: {
+                    Label("保存したDXFを見る", systemImage: "doc.viewfinder")
+                }
+            }
+
+            // v4.0: これまでの図面(検索・未加工/加工済み・10件ずつ)。別の小さな画面部品にした
+            DrawingListSections(searchText: $searchText, pendingLimit: $pendingLimit, doneLimit: $doneLimit)
+
         }
         .onChange(of: searchText) { _, _ in
             pendingLimit = 10
@@ -813,7 +815,7 @@ struct HelpView: View {
         Topic(title: "まとめて出す・送る・探す", icon: "tray.full", items: [
             "最初の画面の「材質・板厚ごとにまとめて出す」: 材質・板厚を選び、部品を選んで DXF をまとめて作ります。合計枚数も出ます",
             "「保存したDXFを見る」: 作った DXF の形を見られます",
-            "最初の画面の一番下の「日付ごとにまとめてメールで送る」: 1〜2日分をためて、日付を選んで1通のメールで送れます",
+            "最初の画面の下の方の「日付ごとにまとめてメールで送る」(パソコンで作ったDXFの取り込みの下): 1〜2日分をためて、日付を選んで1通のメールで送れます",
             "前に読んだ図面は、検索欄に図番・製番・品名・会社名のどれか1つ(一部だけでもよい)を入れると探せます。一覧は10件ずつ出て、「さらに10件表示」で続きが出ます",
             "いらない図面は、一覧の行を左へスワイプすると削除できます(写真も一緒に消えます)",
         ]),

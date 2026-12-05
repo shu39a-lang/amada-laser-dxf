@@ -233,7 +233,7 @@ struct ExportView: View {
             Text("メール")
         } footer: {
             if recipients.isEmpty {
-                Text("送り先がまだ登録されていません。ホーム画面の一番下「メール送信の設定」で登録してください。")
+                Text("送り先がまだ登録されていません。ホーム画面の下方「メール送信の設定」で登録してください。")
             } else {
                 Text(mailFooterText(recipients))
             }
@@ -884,7 +884,7 @@ enum DailyDXF {
     static let sentKey = "dxfDailySentDays"
 
     // v5.0.30: いただいた文のとおりに
-    static let laterText = "今は送りませんでした。DXFは今日のフォルダにたまっています。ホーム画面の一番下「日付ごとにまとめてメールで送る」か、この上のボタンから送信してください。"
+    static let laterText = "今は送りませんでした。DXFは今日のフォルダにたまっています。ホーム画面の下方「日付ごとにまとめてメールで送る」か、この上のボタンから送信してください。"
 
     struct Day: Identifiable {
         let name: String
@@ -1147,7 +1147,7 @@ struct MailAskPopup: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 12).fill(MailColors.dark.opacity(0.35)))
 
-                Text("今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/\(dayFolder))に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。")
+                Text("今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/\(dayFolder))に入っています。あとでホーム画面の下方「日付ごとにまとめてメールで送る」から、まとめて送れます。")
                     .font(.callout)
                     .foregroundStyle(Color.white.opacity(0.9))
                     .fixedSize(horizontal: false, vertical: true)

@@ -522,7 +522,7 @@ struct MailSettingsView: View {
                     Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill").font(.headline)
                 }
             } footer: {
-                Text("この画面は送り先を登録するところです。送るときは、ここか、ホーム画面の一番下の「日付ごとにまとめてメールで送る」を押してください。")
+                Text("この画面は送り先を登録するところです。送るときは、ここか、ホーム画面の下方の「日付ごとにまとめてメールで送る」を押してください。")
             }
         }
         .smScreen()
