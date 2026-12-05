@@ -883,7 +883,8 @@ enum DailyDXF {
     /// 送信済みにした日付(改行区切り)
     static let sentKey = "dxfDailySentDays"
 
-    static let laterText = "今は送りませんでした。DXFは今日のフォルダにたまっています。ホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。"
+    // v5.0.29: すぐ上の「日付ごとにまとめてメールで送る」ボタンへ案内する
+    static let laterText = "今は送りませんでした。DXFは今日のフォルダにたまっています。上の「日付ごとにまとめてメールで送る」ボタンから送信してください。"
 
     struct Day: Identifiable {
         let name: String
