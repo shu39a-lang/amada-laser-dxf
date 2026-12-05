@@ -709,6 +709,8 @@ struct PlateEditor: View {
                 HStack {
                     Text(edgeLabel(w.edge)).font(.caption.bold())
                     NumField(label: "奥行", value: $w.depth)
+                    // v5.0.46: 先端の返し(0 なら無し)
+                    NumField(label: "返し", value: Binding(get: { w.lip ?? 0 }, set: { w.lip = $0 > 0 ? $0 : nil }))
                     if let checks {
                         RowCheckButton(key: "wall:\(w.edge)", print: CheckRows.print(w), checks: checks)
                     }

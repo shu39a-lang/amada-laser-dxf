@@ -1182,8 +1182,12 @@ enum PlateBuilder {
         var wallRects: [(Int, FaceBuilder.Rect)] = []
         for i in kept.keys.sorted() {
             guard let w = kept[i] else { continue }
-            let L = w.depth - ded(w) / 2
-            guard L > 0.1 else { warnings.append("辺\(i + 1)の側壁が短すぎるため省略"); continue }
+            // v5.0.46: 先端に返しがあれば、側壁の帯は「側壁 + 返し」の長さにし、間に曲げ線を入れる
+            let lip = (w.lip ?? 0) > 0.1 ? (w.lip ?? 0) : 0
+            let dedLip = lip > 0 ? Geometry.bendDeduction(d90: deduction90, angle: 90, t: t, d45: value45) : 0
+            let Lw = w.depth - ded(w) / 2 - dedLip / 2          // 側壁だけの長さ(前板の曲げ線〜返しの曲げ線)
+            let L = Lw + (lip > 0 ? lip - dedLip / 2 : 0)        // 帯の全長
+            guard Lw > 0.1, L > 0.1 else { warnings.append("辺\(i + 1)の側壁が短すぎるため省略"); continue }
             let u = dir(i), nn = inward(i)
             var s = q[i], e = q[(i + 1) % n]
             // 内角で、隣の辺に側壁が無い(外した)ときは逃げを空ける
@@ -1202,15 +1206,24 @@ enum PlateBuilder {
             bend.from = horizontal(i) ? min(s.x, e.x) : min(s.y, e.y)
             bend.to = horizontal(i) ? max(s.x, e.x) : max(s.y, e.y)
             res.bends.append(bend)
+            if lip > 0 {
+                // 返しの曲げ線(前板の曲げ線から外へ Lw の所)
+                var b2 = bend
+                b2.id = UUID()
+                b2.angleDeg = 90
+                b2.position = horizontal(i) ? line(i) - nn.y * Lw : line(i) - nn.x * Lw
+                b2.note = "先端の返し"
+                res.bends.append(b2)
+            }
             // 側壁の穴
             for wh in pm.wallHoles where wh.edge == i {
                 let base = horizontal(i) ? P2(x: wh.along, y: line(i)) : P2(x: line(i), y: wh.along)
-                let c = Geometry.sub(base, Geometry.mul(nn, L - wh.fromFree))
+                let c = Geometry.sub(base, Geometry.mul(nn, (lip > 0 ? w.depth - ded(w) / 2 : L) - wh.fromFree))
                 var h = wh.hole
                 h.type = .circle
                 h.cx = c.x
                 h.cy = c.y
-                if wh.fromFree > L - h.d / 2 - t {
+                if wh.fromFree > (lip > 0 ? Lw : L) - h.d / 2 - t {
                     warnings.append("辺\(i + 1)の側壁の穴が曲げ線に近すぎます(曲げで穴が変形するおそれ)")
                 }
                 res.holes.append(h)

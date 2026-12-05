@@ -211,6 +211,8 @@ struct PlateWall: Codable, Hashable {
     var depth: Double
     var angleDeg: Double = 90
     var up: Bool = false
+    /// v5.0.46: 側壁の先端の返し(折り返し)の外寸。nil・0 なら返しなし(古い保存データにも無いので Optional)
+    var lip: Double? = nil
 }
 
 /// 側壁の上の穴
@@ -428,7 +430,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.45"
+    static let version = "5.0.46"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

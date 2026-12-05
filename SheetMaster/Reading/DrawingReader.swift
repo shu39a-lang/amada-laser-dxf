@@ -413,6 +413,8 @@ struct DrawingReader {
             for c in callouts { expected += calloutCount(c) }
             var actual = f.holes.count
             if let fm = f.faces { actual += fm.features.filter { $0.kind == "hole" }.count }
+            // v5.0.46: 前板+側壁の穴
+            if let pm = f.plate { actual += pm.holes.count + pm.wallHoles.count }
             if expected != actual {
                 probs.append("穴の数(指示 \(callouts.joined(separator: "、")) で\(expected)個 / 答えは\(actual)個)")
             }
@@ -806,8 +808,10 @@ extension DrawingReader {
             } else if let i = edgeIndex(w["edge"]) {
                 edges = [i]
             }
+            // v5.0.46: 側壁の先端の返し(外寸)
+            let lip = J.num(w["lip"]).flatMap { $0 > 0 ? $0 : nil }
             for i in edges where !m.walls.contains(where: { $0.edge == i }) {
-                m.walls.append(PlateWall(edge: i, depth: depth, angleDeg: angle, up: up))
+                m.walls.append(PlateWall(edge: i, depth: depth, angleDeg: angle, up: up, lip: lip))
             }
         }
         for h in J.arr(o["holes"]) {
