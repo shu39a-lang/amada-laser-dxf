@@ -1100,6 +1100,9 @@ struct FaceMatch {
     var align: PhotoAlignment?
     /// 写真の1mmあたりの大きさ(写真のポイント)。面どうしで縮尺がそろっているかを見る
     var scale: Double = 0
+    /// v5.0.49: 合わせた面の中心(写真のポイント)と、何枚目の写真か(0から)。ほかの面をこの近くで探し直すのに使う
+    var center: CGPoint = .zero
+    var imageIndex: Int = 0
 }
 
 /// 白黒にした写真と「いちばん近い線までの距離」
@@ -1632,7 +1635,7 @@ enum FaceMatcher {
     // MARK: 写真の中を探す
 
     static func coarseSearch(_ f: DataFace, _ fd: PhotoField, near: SIMD3<Float>?,
-                             scaleRange: ClosedRange<Float>? = nil) -> [Cand] {
+                             scaleRange: ClosedRange<Float>? = nil, innerWeight: Float = 1) -> [Cand] {
         let edge = edgeSample(f, 80)
         let inner = pick(f.inner, 40)
         // v5.0.47: ふちの近くまでの内側の点でも点数を出し、両方の良い候補を残す
@@ -1641,7 +1644,9 @@ enum FaceMatcher {
         let dims = Float(max(f.size.width, f.size.height))
         guard dims > 0 else { return [] }
         let W = fd.w, H = fd.h
-        var sMin = 0.12 * Float(max(W, H)) / dims
+        // v5.0.49: 0.12 → 0.04(面が写真の長い辺の4%まで)。紙1枚に小さい部品(長さ29mm)が1/1で描かれた図面では、
+        //  正しい大きさが探す範囲より小さく、正しい図を一度も試していなかった。ただし粗い写真で12ピクセル未満にはしない
+        var sMin = max(0.04 * Float(max(W, H)) / dims, 12 / dims)
         var sMax = 0.8 * Float(min(W, H)) / dims
         // v5.0.44: ほかの面で決まった縮尺の近くだけを探す(同じ図面の図は同じ縮尺)
         if let r = scaleRange { sMin = max(sMin * 0.5, r.lowerBound); sMax = min(sMax * 1.5, r.upperBound) }
@@ -1698,11 +1703,11 @@ enum FaceMatcher {
                                                 for o in E { e += min(D[base + o], cap) }
                                                 var kk = 0
                                                 for o in I { kk += Int(K[base + o]) }
-                                                let sc = e / eDen + (I.isEmpty ? 0 : Float(kk) / iDen)
+                                                let sc = e / eDen + (I.isEmpty ? 0 : innerWeight * Float(kk) / iDen)
                                                 keep(&top, Cand(score: sc, s: s, th: th, flip: flip, cx: Float(tx), cy: Float(ty)), 3, sep: 6)
                                                 var kb = 0
                                                 for o in IB { kb += Int(K[base + o]) }
-                                                let scB = e / eDen + (IB.isEmpty ? 0 : Float(kb) / iDenB)
+                                                let scB = e / eDen + (IB.isEmpty ? 0 : innerWeight * Float(kb) / iDenB)
                                                 keep(&topB, Cand(score: scB, s: s, th: th, flip: flip, cx: Float(tx), cy: Float(ty)), 3, sep: 6)
                                             }
                                             tx += 2
@@ -1846,8 +1851,10 @@ enum FaceMatcher {
     }
 
     /// 1つの面を写真の中から探す。scale を渡すと、その縮尺(写真のポイント/mm)の ±8% だけで探す
+    ///  v5.0.49: near(写真の番号・中心(ポイント)・半径(ポイント))を渡すと、その写真のその近くだけを探す。
+    ///  そのときは粗く探す段階で内側の線の重みを半分にする(図の中の隠れ線・中心線・引出線で正しい場所が落ちないように)
     private static func searchFace(_ f: DataFace, _ fs: [(full: PhotoField, coarse: PhotoField)?], _ imgs: [UIImage],
-                                   scale: Double?) -> FaceMatch {
+                                   scale: Double?, near: (image: Int, center: CGPoint, radius: Double)? = nil) -> FaceMatch {
         let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
         var best: Cand?
         var bestRef: [Cand] = []
@@ -1855,6 +1862,7 @@ enum FaceMatcher {
         var second = Float.infinity
         for (i, pair) in fs.enumerated() {
             guard let pair else { continue }
+            if let nr = near, nr.image != i { continue }
             let ratio = Float(pair.full.k / pair.coarse.k)
             var range: ClosedRange<Float>?
             var fullRange: ClosedRange<Float>?
@@ -1862,7 +1870,12 @@ enum FaceMatcher {
                 range = Float(sc * pair.coarse.k * 0.92)...Float(sc * pair.coarse.k * 1.08)
                 fullRange = Float(sc * pair.full.k * 0.9)...Float(sc * pair.full.k * 1.1)
             }
-            var ref = coarseSearch(f, pair.coarse, near: nil, scaleRange: range)
+            var nearC: SIMD3<Float>?
+            if let nr = near {
+                let ck = pair.coarse.k
+                nearC = SIMD3<Float>(Float(nr.center.x * ck), Float(nr.center.y * ck), Float(nr.radius * ck))
+            }
+            var ref = coarseSearch(f, pair.coarse, near: nearC, scaleRange: range, innerWeight: near == nil ? 1 : 0.5)
                 .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
             if let fr = fullRange { ref = ref.filter { fr.contains($0.s) } }
             ref.sort { $0.score < $1.score }
@@ -1888,7 +1901,9 @@ enum FaceMatcher {
         if level == .good && isPlain(f) { level = .unsure }
         return FaceMatch(level: level,
                          align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
-                         scale: Double(b.s) / pair.full.k)
+                         scale: Double(b.s) / pair.full.k,
+                         center: CGPoint(x: Double(b.cx) / pair.full.k, y: Double(b.cy) / pair.full.k),
+                         imageIndex: bestImg)
     }
 
     /// すべての面を、写真(最大3枚)の中から探す
@@ -1908,9 +1923,21 @@ enum FaceMatcher {
             // v5.0.44: 自信のない面・見つからなかった面は、自信のある面の縮尺(±8%)だけで探し直す。
             //  ただの長方形の面は、表題欄の枠や別の縮尺の図にも同じくらい合うので、縮尺をそろえると迷いが減る
             if med > 0 {
+                // v5.0.49: 同じ部品の図は、自信のある面の図の近く(部品の大きさの4倍以内)に描かれている。
+                //  プーリーブラケットでは、ほかの面が表題欄・注記に合っていた
+                let anchor = out.filter { $0.level == .good }.min { abs($0.scale - med) < abs($1.scale - med) }
+                let partMM = Double(max(sp.maskRect.width, sp.maskRect.height))
+                let near: (image: Int, center: CGPoint, radius: Double)? = anchor.map {
+                    (image: $0.imageIndex, center: $0.center, radius: 4 * partMM * med)
+                }
                 for i in out.indices where out[i].level == .unsure || out[i].level == .notFound {
-                    let m = searchFace(sp.faces[i], fs, imgs, scale: med)
-                    if m.align != nil, m.level == .good || out[i].align == nil || abs(out[i].scale / med - 1) > 0.15 {
+                    let m = searchFace(sp.faces[i], fs, imgs, scale: med, near: near)
+                    var farAway = false
+                    if let nr = near, out[i].align != nil {
+                        let dx = out[i].center.x - nr.center.x, dy = out[i].center.y - nr.center.y
+                        farAway = out[i].imageIndex != nr.image || (dx * dx + dy * dy).squareRoot() > nr.radius
+                    }
+                    if m.align != nil, m.level == .good || out[i].align == nil || abs(out[i].scale / med - 1) > 0.15 || farAway {
                         out[i] = m
                     }
                 }
@@ -1950,7 +1977,9 @@ enum FaceMatcher {
         guard let b = ref.first, b.score < 0.32 else { return nil }
         return FaceMatch(level: b.score < 0.2 && !sameSpotOtherTurn(b, ref, f) ? .good : .unsure,
                          align: alignment(b, face: f, image: image, photoNo: photoNo, k: pair.full.k),
-                         scale: Double(b.s) / pair.full.k)
+                         scale: Double(b.s) / pair.full.k,
+                         center: CGPoint(x: Double(b.cx) / pair.full.k, y: Double(b.cy) / pair.full.k),
+                         imageIndex: max(0, photoNo - 1))
     }
 }
 
