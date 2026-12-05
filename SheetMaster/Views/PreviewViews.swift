@@ -1616,15 +1616,18 @@ enum FaceMatcher {
 
     // MARK: 写真の中を探す
 
-    static func coarseSearch(_ f: DataFace, _ fd: PhotoField, near: SIMD3<Float>?) -> [Cand] {
+    static func coarseSearch(_ f: DataFace, _ fd: PhotoField, near: SIMD3<Float>?,
+                             scaleRange: ClosedRange<Float>? = nil) -> [Cand] {
         let edge = edgeSample(f, 80)
         let inner = pick(f.inner, 40)
         guard edge.count >= 8 else { return [] }
         let dims = Float(max(f.size.width, f.size.height))
         guard dims > 0 else { return [] }
         let W = fd.w, H = fd.h
-        let sMin = 0.12 * Float(max(W, H)) / dims
-        let sMax = 0.8 * Float(min(W, H)) / dims
+        var sMin = 0.12 * Float(max(W, H)) / dims
+        var sMax = 0.8 * Float(min(W, H)) / dims
+        // v5.0.44: ほかの面で決まった縮尺の近くだけを探す(同じ図面の図は同じ縮尺)
+        if let r = scaleRange { sMin = max(sMin * 0.5, r.lowerBound); sMax = min(sMax * 1.5, r.upperBound) }
         guard sMax > sMin else { return [] }
         let cap: Float = 4
         var all: [Cand] = []
@@ -1807,50 +1810,55 @@ enum FaceMatcher {
         return (full: a, coarse: PhotoField(pooled: a, factor: 3))
     }
 
+    /// 1つの面を写真の中から探す。scale を渡すと、その縮尺(写真のポイント/mm)の ±8% だけで探す
+    private static func searchFace(_ f: DataFace, _ fs: [(full: PhotoField, coarse: PhotoField)?], _ imgs: [UIImage],
+                                   scale: Double?) -> FaceMatch {
+        let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
+        var best: Cand?
+        var bestRef: [Cand] = []
+        var bestImg = 0
+        var second = Float.infinity
+        for (i, pair) in fs.enumerated() {
+            guard let pair else { continue }
+            let ratio = Float(pair.full.k / pair.coarse.k)
+            var range: ClosedRange<Float>?
+            var fullRange: ClosedRange<Float>?
+            if let sc = scale, sc > 0 {
+                range = Float(sc * pair.coarse.k * 0.92)...Float(sc * pair.coarse.k * 1.08)
+                fullRange = Float(sc * pair.full.k * 0.9)...Float(sc * pair.full.k * 1.1)
+            }
+            var ref = coarseSearch(f, pair.coarse, near: nil, scaleRange: range)
+                .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
+            if let fr = fullRange { ref = ref.filter { fr.contains($0.s) } }
+            ref.sort { $0.score < $1.score }
+            guard let b = ref.first else { continue }
+            if best == nil || b.score < (best?.score ?? .infinity) {
+                best = b
+                bestRef = ref
+                bestImg = i
+                // 2番目に良い「別の場所」(同じ所の向き違いは数えない)
+                let sep = 0.35 * b.s * Float(max(f.size.width, f.size.height))
+                second = ref.first(where: {
+                    let dx = $0.cx - b.cx, dy = $0.cy - b.cy
+                    return (dx * dx + dy * dy).squareRoot() > sep
+                })?.score ?? Float.infinity
+            }
+        }
+        guard let b = best, let pair = fs[bestImg] else { return FaceMatch(level: .notFound, align: nil) }
+        if b.score > 0.3 { return FaceMatch(level: .notFound, align: nil) }
+        var level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
+        if level == .good && sameSpotOtherTurn(b, bestRef, f) { level = .unsure }
+        return FaceMatch(level: level,
+                         align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
+                         scale: Double(b.s) / pair.full.k)
+    }
+
     /// すべての面を、写真(最大3枚)の中から探す
     static func matchAll(_ sp: FaceSplit, images: [UIImage]) -> [FaceMatch] {
         let imgs = Array(images.prefix(3))
         let fs = imgs.map { fields($0) }
-        var out: [FaceMatch] = []
-        for f in sp.faces {
-            if f.small { out.append(FaceMatch(level: .small, align: nil)); continue }
-            let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
-            var best: Cand?
-            var bestRef: [Cand] = []
-            var bestImg = 0
-            var second = Float.infinity
-            for (i, pair) in fs.enumerated() {
-                guard let pair else { continue }
-                let ratio = Float(pair.full.k / pair.coarse.k)
-                let ref = coarseSearch(f, pair.coarse, near: nil)
-                    .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
-                    .sorted { $0.score < $1.score }
-                guard let b = ref.first else { continue }
-                if best == nil || b.score < (best?.score ?? .infinity) {
-                    best = b
-                    bestRef = ref
-                    bestImg = i
-                    // 2番目に良い「別の場所」(同じ所の向き違いは数えない)
-                    let sep = 0.35 * b.s * Float(max(f.size.width, f.size.height))
-                    second = ref.first(where: {
-                        let dx = $0.cx - b.cx, dy = $0.cy - b.cy
-                        return (dx * dx + dy * dy).squareRoot() > sep
-                    })?.score ?? Float.infinity
-                }
-            }
-            guard let b = best, let pair = fs[bestImg] else {
-                out.append(FaceMatch(level: .notFound, align: nil))
-                continue
-            }
-            if b.score > 0.3 {
-                out.append(FaceMatch(level: .notFound, align: nil))
-                continue
-            }
-            var level: FaceMatch.Level = (b.score < 0.17 && second - b.score > 0.04) ? .good : .unsure
-            if level == .good && sameSpotOtherTurn(b, bestRef, f) { level = .unsure }
-            out.append(FaceMatch(level: level,
-                                 align: alignment(b, face: f, image: imgs[bestImg], photoNo: bestImg + 1, k: pair.full.k),
-                                 scale: Double(b.s) / pair.full.k))
+        var out: [FaceMatch] = sp.faces.map { f in
+            f.small ? FaceMatch(level: .small, align: nil) : searchFace(f, fs, imgs, scale: nil)
         }
         // 同じ図面の図は同じ縮尺。縮尺が大きく違う面は「自信なし」にする
         let goods = out.filter { $0.level == .good }.map { $0.scale }.sorted()
@@ -1858,6 +1866,16 @@ enum FaceMatcher {
             let med = goods[goods.count / 2]
             for i in out.indices where out[i].level == .good && med > 0 && abs(out[i].scale / med - 1) > 0.15 {
                 out[i].level = .unsure
+            }
+            // v5.0.44: 自信のない面・見つからなかった面は、自信のある面の縮尺(±8%)だけで探し直す。
+            //  ただの長方形の面は、表題欄の枠や別の縮尺の図にも同じくらい合うので、縮尺をそろえると迷いが減る
+            if med > 0 {
+                for i in out.indices where out[i].level == .unsure || out[i].level == .notFound {
+                    let m = searchFace(sp.faces[i], fs, imgs, scale: med)
+                    if m.align != nil, m.level == .good || out[i].align == nil || abs(out[i].scale / med - 1) > 0.15 {
+                        out[i] = m
+                    }
+                }
             }
         }
         return out
