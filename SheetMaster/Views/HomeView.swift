@@ -282,6 +282,13 @@ struct HomeView: View {
                 .foregroundStyle(Color.white)
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
+                // v5.0.32: 保存したDXFを条件で探して、まとめて送る
+                NavigationLink {
+                    DXFFinderView()
+                } label: {
+                    Label("DXFを探してまとめて送る(会社・材質・板厚・日付)", systemImage: "magnifyingglass")
+                        .font(.subheadline.bold())
+                }
                 NavigationLink {
                     MailSettingsView()
                 } label: {
@@ -815,6 +822,7 @@ struct HelpView: View {
         Topic(title: "まとめて出す・送る・探す", icon: "tray.full", items: [
             "最初の画面の「材質・板厚ごとにまとめて出す」: 材質・板厚を選び、部品を選んで DXF をまとめて作ります。合計枚数も出ます",
             "「保存したDXFを見る」: 作った DXF の形を見られます",
+            "「DXFを探してまとめて送る」: 保存してあるDXFを、会社・素材・板厚・作った日・図番などの条件で探し、選んだものをまとめてメールやOneDrive・LINEなどで送れます。条件を変えて何回でも足せます",
             "最初の画面の下の方の「日付ごとにまとめてメールで送る」(パソコンで作ったDXFの取り込みの下): 1〜2日分をためて、日付を選んで1通のメールで送れます",
             "前に読んだ図面は、検索欄に図番・製番・品名・会社名のどれか1つ(一部だけでもよい)を入れると探せます。一覧は10件ずつ出て、「さらに10件表示」で続きが出ます",
             "いらない図面は、一覧の行を左へスワイプすると削除できます(写真も一緒に消えます)",

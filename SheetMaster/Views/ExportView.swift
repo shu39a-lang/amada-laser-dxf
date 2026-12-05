@@ -24,6 +24,8 @@ struct ExportView: View {
     @State private var askMail = false
     /// v5.0.28: 日付ごとにまとめてメールで送る
     @State private var showDailyMail = false
+    /// v5.0.32: DXFを探してまとめて送る
+    @State private var showFinder = false
 
     var body: some View {
         List {
@@ -95,12 +97,14 @@ struct ExportView: View {
                     }
                 }
                 Section {
+                    // v5.0.32: 保存したDXFを条件で探して、まとめて送る画面を開く(今作ったDXFは最初から選んでおく)
                     Button {
-                        showShare = true
+                        showFinder = true
                     } label: {
                         HStack {
                             Spacer()
-                            Label("まとめて送る・保存する", systemImage: "square.and.arrow.up").font(.title3.bold())
+                            Label("DXFを探してまとめて送る", systemImage: "magnifyingglass").font(.title3.bold())
+                                .lineLimit(1).minimumScaleFactor(0.7)
                             Spacer()
                         }
                         .padding(.vertical, 8)
@@ -111,7 +115,7 @@ struct ExportView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {
-                    Text("OneDrive・Googleドライブ・メール・「ファイル」アプリなどに保存して、会社のパソコンで開いてください。")
+                    Text("保存してあるDXFを、会社・素材・板厚・作った日・図番などで探して選び、まとめてメールやOneDrive・LINEなどで送れます(今作ったDXFは最初から選んであります)。")
                 }
                 mailSection
             }
@@ -136,6 +140,7 @@ struct ExportView: View {
             openMailAutomatically()
         }
         .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
+        .navigationDestination(isPresented: $showFinder) { DXFFinderView(preselect: finderPreselect) }
         // v5.0.27: 見やすい自前の枠(緑系)。オレンジは使わない
         .overlay {
             if askMail {
@@ -181,6 +186,15 @@ struct ExportView: View {
     }
 
     private var drawing: DrawingRecord? { store.drawings.first(where: { $0.id == drawingID }) }
+
+    /// v5.0.32: 今作ったDXF(会社/素材/板厚/ファイル名)
+    private var finderPreselect: Set<String> {
+        Set(files.compactMap { f in
+            guard let folder = f.savedFolder else { return nil }
+            let rel = folder.hasPrefix("DXF/") ? String(folder.dropFirst(4)) : folder
+            return rel + "/" + f.url.lastPathComponent
+        })
+    }
 
     /// v4.5.1: メールで送る(ボタン)と、送り先の設定
     @ViewBuilder
@@ -1181,5 +1195,335 @@ struct MailAskPopup: View {
             )
             .padding(.horizontal, 24)
         }
+    }
+}
+
+
+// MARK: - v5.0.32 保存したDXFを条件で探して、まとめて送る
+
+/// 保存してあるDXF 1つ分(DXF/会社/素材/板厚/ファイル名)
+struct SavedDXF: Identifiable, Hashable {
+    let url: URL
+    let company: String
+    let material: String
+    let thickness: String
+    let date: Date
+    /// 図面の品名(分かれば)
+    let title: String
+    /// 検索用(ファイル名・会社・図番・製番・品名)
+    let searchText: String
+    var name: String { url.lastPathComponent }
+    /// 会社/素材/板厚/ファイル名(場所が変わっても同じになる名前)
+    var id: String { [company, material, thickness, name].joined(separator: "/") }
+}
+
+enum SavedDXFIndex {
+    /// DXF フォルダの中を全部調べる(新しい順)
+    static func scan(_ drawings: [DrawingRecord]) -> [SavedDXF] {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(at: Exporter.dxfRoot,
+                                     includingPropertiesForKeys: [.contentModificationDateKey],
+                                     options: [.skipsHiddenFiles]) else { return [] }
+        let keys: [(String, DrawingRecord)] = drawings.map { d in
+            ("_" + Exporter.asciiOnly(d.drawingNumber.isEmpty ? "DWG" : d.drawingNumber) + "_", d)
+        }
+        var out: [SavedDXF] = []
+        for case let u as URL in en where u.pathExtension.lowercased() == "dxf" {
+            let c = u.pathComponents
+            guard c.count >= 5, c[c.count - 5] == "DXF" else { continue }
+            let company = c[c.count - 4], material = c[c.count - 3], thickness = c[c.count - 2]
+            let date = (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let matches = keys.filter { u.lastPathComponent.contains($0.0) }.map(\.1)
+            let d = matches.first { Exporter.companyFolder($0.company) == company } ?? matches.first
+            let parts: [String] = [u.lastPathComponent, company, material, thickness,
+                                   d?.drawingNumber ?? "", d?.productNumber ?? "", d?.title ?? "", d?.company ?? ""]
+            out.append(SavedDXF(url: u, company: company, material: material, thickness: thickness, date: date,
+                                title: d?.title ?? "", searchText: normalize(parts.joined(separator: " "))))
+        }
+        return out.sorted { $0.date > $1.date }
+    }
+
+    static func normalize(_ s: String) -> String {
+        s.applyingTransform(.fullwidthToHalfwidth, reverse: false)?.lowercased() ?? s.lowercased()
+    }
+}
+
+/// 期間の選び方
+enum DXFPeriod: String, CaseIterable, Identifiable {
+    case all = "すべて", today = "今日", week = "1週間", month = "1か月", day = "日付を選ぶ"
+    var id: String { rawValue }
+}
+
+/// v5.0.32: 保存したDXFを、会社・素材・板厚・期間・図番などで探して選び、まとめて送る
+struct DXFFinderView: View {
+    @Environment(AppStore.self) private var store
+    @AppStorage(MailSettings.recipientsKey) private var mailRecipientsText = ""
+    /// 最初から選んでおくファイル(会社/素材/板厚/ファイル名)
+    var preselect: Set<String> = []
+
+    @State private var all: [SavedDXF] = []
+    @State private var query = ""
+    @State private var company = ""      // 空 = すべて
+    @State private var material = ""
+    @State private var thickness = ""
+    @State private var period: DXFPeriod = .all
+    @State private var day = Date()
+    @State private var basket: [String] = []   // 選んだ順
+    @State private var didLoad = false
+    @State private var showMail = false
+    @State private var showShare = false
+    @State private var note: String?
+    @State private var viewing: DXFFileRef?
+    @State private var showLimit = 50
+
+    private var recipients: [String] { MailSettings.parse(mailRecipientsText) }
+    private var byID: [String: SavedDXF] { Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
+    private var chosen: [SavedDXF] { let m = byID; return basket.compactMap { m[$0] } }
+
+    private func inPeriod(_ f: SavedDXF) -> Bool {
+        let cal = Calendar.current
+        switch period {
+        case .all: return true
+        case .today: return cal.isDateInToday(f.date)
+        case .week: return f.date >= cal.date(byAdding: .day, value: -7, to: Date())!
+        case .month: return f.date >= cal.date(byAdding: .month, value: -1, to: Date())!
+        case .day: return cal.isDate(f.date, inSameDayAs: day)
+        }
+    }
+
+    private var found: [SavedDXF] {
+        let words = SavedDXFIndex.normalize(query).split(whereSeparator: { $0 == " " || $0 == "　" }).map(String.init)
+        return all.filter { f in
+            (company.isEmpty || f.company == company)
+            && (material.isEmpty || f.material == material)
+            && (thickness.isEmpty || f.thickness == thickness)
+            && inPeriod(f)
+            && words.allSatisfy { f.searchText.contains($0) }
+        }
+    }
+
+    private func options(_ key: KeyPath<SavedDXF, String>, among list: [SavedDXF]) -> [String] {
+        Array(Set(list.map { $0[keyPath: key] })).sorted()
+    }
+
+    var body: some View {
+        let hits = found
+        let chosenFiles = chosen
+        List {
+            // 1. 条件
+            Section {
+                HStack {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("図番・製番・品名・会社名(一部でも可)", text: $query)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+                Picker("会社", selection: $company) {
+                    Text("すべて").tag("")
+                    ForEach(options(\.company, among: all), id: \.self) { Text($0).tag($0) }
+                }
+                Picker("素材", selection: $material) {
+                    Text("すべて").tag("")
+                    ForEach(options(\.material, among: all.filter { company.isEmpty || $0.company == company }), id: \.self) { Text($0).tag($0) }
+                }
+                Picker("板厚", selection: $thickness) {
+                    Text("すべて").tag("")
+                    ForEach(options(\.thickness, among: all.filter { (company.isEmpty || $0.company == company) && (material.isEmpty || $0.material == material) }), id: \.self) { Text($0).tag($0) }
+                }
+                Picker("作った日", selection: $period) {
+                    ForEach(DXFPeriod.allCases) { Text($0.rawValue).tag($0) }
+                }
+                if period == .day {
+                    DatePicker("日付", selection: $day, displayedComponents: .date)
+                        .environment(\.locale, Locale(identifier: "ja_JP"))
+                }
+                if !query.isEmpty || !company.isEmpty || !material.isEmpty || !thickness.isEmpty || period != .all {
+                    Button("条件をクリア") {
+                        query = ""; company = ""; material = ""; thickness = ""; period = .all
+                    }
+                    .font(.subheadline.bold())
+                }
+            } header: {
+                Text("条件で探す")
+            } footer: {
+                Text("会社・素材・板厚・作った日は組み合わせて使えます。例: 会社「日新電子工業」+ 素材「ステンレス」+ 板厚「t2」")
+            }
+
+            // 2. 見つかったDXF
+            Section {
+                if all.isEmpty {
+                    Text("保存したDXFがまだありません。図面から「DXFファイルを作る」と、ここに出てきます。").font(.footnote)
+                } else if hits.isEmpty {
+                    Text("条件に合うDXFはありません。条件をゆるめてください。").font(.footnote)
+                } else {
+                    Button {
+                        for f in hits where !basket.contains(f.id) { basket.append(f.id) }
+                        note = nil
+                    } label: {
+                        Label("見つかった\(hits.count)件をすべて送る欄に入れる", systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.bold())
+                    }
+                    ForEach(hits.prefix(showLimit)) { f in row(f) }
+                    if hits.count > showLimit {
+                        Button("さらに50件表示(残り\(hits.count - showLimit)件)") { showLimit += 50 }
+                            .font(.subheadline.bold())
+                    }
+                }
+            } header: {
+                Text("見つかったDXF(\(hits.count)件)")
+            } footer: {
+                Text("行をタップすると、下の「送るファイル」に入ります(もう一度タップで外れます)。条件を変えて探し、何回でも足せます。")
+            }
+
+            // 3. 送るファイル
+            Section {
+                if chosenFiles.isEmpty {
+                    Text("まだ選んでいません").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    ForEach(chosenFiles) { f in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.name).font(.caption.monospaced()).lineLimit(2)
+                                Text("\(f.company) / \(f.material) / \(f.thickness)").font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Button {
+                                basket.removeAll { $0 == f.id }
+                            } label: {
+                                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    Button("送るファイルをすべて外す", role: .destructive) { basket.removeAll() }
+                        .font(.subheadline)
+                }
+            } header: {
+                Text("送るファイル(\(chosenFiles.count)件)")
+            }
+
+            Color.clear.frame(height: 120).listRowBackground(Color.clear)
+        }
+        .smScreen()
+        .navigationTitle("DXFを探してまとめて送る")
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 8) {
+                if let note {
+                    Text(note).font(.footnote.bold())
+                        .foregroundStyle(note.contains("送れません") || note.contains("開けません") ? MailColors.warnText : MailColors.light)
+                        .multilineTextAlignment(.center)
+                }
+                Button {
+                    openMail()
+                } label: {
+                    Label("選んだ\(chosenFiles.count)件をメールで送る", systemImage: "envelope.fill")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.smRaisedProminent)
+                .tint(MailColors.light)
+                .foregroundStyle(MailColors.darkText)
+                .disabled(chosenFiles.isEmpty)
+                Button {
+                    showShare = true
+                } label: {
+                    Label("ほかのアプリで送る(OneDrive・LINE・AirDropなど)", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.bold())
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.smRaised)
+                .disabled(chosenFiles.isEmpty)
+            }
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial)
+        }
+        .onAppear(perform: load)
+        .refreshable { all = SavedDXFIndex.scan(store.drawings) }
+        .sheet(item: $viewing) { r in DXFFileView(url: r.url) }
+        .sheet(isPresented: $showShare) { ShareSheet(items: chosen.map(\.url)) }
+        .sheet(isPresented: $showMail) {
+            MailComposer(
+                recipients: recipients,
+                subject: "DXF \(chosen.count)件(SHEET MASTER)",
+                body: mailBody(chosen),
+                attachments: chosen.map(\.url)
+            ) { result in
+                showMail = false
+                note = MailSettings.resultText(result)
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ f: SavedDXF) -> some View {
+        let on = basket.contains(f.id)
+        HStack(spacing: 10) {
+            Button {
+                if on { basket.removeAll { $0 == f.id } } else { basket.append(f.id) }
+                note = nil
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(on ? MailColors.light : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !f.title.isEmpty { Text(f.title).font(.subheadline.bold()).lineLimit(1) }
+                        Text(f.name).font(.caption.monospaced()).lineLimit(2)
+                        Text("\(f.company) / \(f.material) / \(f.thickness) ・ \(Self.dayText(f.date))")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                viewing = DXFFileRef(url: f.url)
+            } label: {
+                Image(systemName: "eye").font(.body)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("中身を見る")
+        }
+    }
+
+    private static func dayText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "yyyy/M/d"
+        return f.string(from: d)
+    }
+
+    private func load() {
+        all = SavedDXFIndex.scan(store.drawings)
+        guard !didLoad else { return }
+        didLoad = true
+        let ids = Set(all.map(\.id))
+        basket = all.map(\.id).filter { preselect.contains($0) && ids.contains($0) }
+    }
+
+    private func mailBody(_ files: [SavedDXF]) -> String {
+        var lines = ["SHEET MASTER から DXF を \(files.count) 件送ります。", ""]
+        for f in files { lines.append("・\(f.name)(\(f.company) / \(f.material) / \(f.thickness))") }
+        return lines.joined(separator: "\n")
+    }
+
+    private func openMail() {
+        guard !chosen.isEmpty else { return }
+        guard !recipients.isEmpty else {
+            note = "送り先が登録されていません。「メール送信の設定」で登録してください"
+            return
+        }
+        guard MailSettings.canSendMail else {
+            note = MailSettings.notReadyText
+            return
+        }
+        showMail = true
     }
 }
