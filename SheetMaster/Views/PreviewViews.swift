@@ -1931,20 +1931,93 @@ extension FaceMatcher {
         guard judgePts.count >= 8 else { return nil }
 
         // 判定: 約1.2mm(少なくとも2.5ピクセル)以内に図面の線があれば「重なっている」
+        //  v5.0.42: 写真の台形のゆがみ(斜めから撮った・紙が反っている)で、データ全体が少しずつずれる分は許す。
+        //  点ごとに一番近い図面の線への向きを測り、まわり(面の大きさの15%以内)の点のずれの真ん中の値(最大2mm)を引いてから判定する。
+        //  なめらかなずれ(ゆがみ)は引かれて消え、切り欠きの位置違いのような1か所だけのずれは残る
         let tol = Float(max(2.5, 1.2 * sMM))
-        var good = 0
-        var bad: [P2] = []
-        for p in judgePts {
-            let q = toField(p.0, p.1)
-            let x = Int(q.0.rounded()), y = Int(q.1.rounded())
-            if x >= 0, y >= 0, x < W, y < H, fd.dist[y * W + x] <= tol {
-                good += 1
-            } else {
-                bad.append(P2(x: p.0, y: p.1))
+        let qs: [(Double, Double)] = judgePts.map { toField($0.0, $0.1) }
+        let reach = max(4, Int((3.5 * sMM).rounded()))
+        var vec: [SIMD2<Float>?] = []
+        vec.reserveCapacity(qs.count)
+        fd.dark.withUnsafeBufferPointer { K in
+            for q in qs {
+                let xi = Int(q.0.rounded()), yi = Int(q.1.rounded())
+                var best: SIMD2<Float>?
+                var bd = Float.infinity
+                if xi > -reach, yi > -reach, xi < W + reach, yi < H + reach {
+                    for yy in max(0, yi - reach)...min(H - 1, max(0, yi + reach)) {
+                        for xx in max(0, xi - reach)...min(W - 1, max(0, xi + reach)) where K[yy * W + xx] != 0 {
+                            let dx = Float(Double(xx) - q.0), dy = Float(Double(yy) - q.1)
+                            let d = dx * dx + dy * dy
+                            if d < bd { bd = d; best = SIMD2<Float>(dx, dy) }
+                        }
+                    }
+                }
+                vec.append(best)
             }
         }
+        let xs = qs.map { $0.0 }, ys = qs.map { $0.1 }
+        let ext = max((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
+        let rho2 = pow(0.15 * ext, 2)
+        let cap = Float(2.0 * sMM)
+        var okPt = [Bool](repeating: false, count: qs.count)
+        for i in qs.indices {
+            guard let v = vec[i] else { continue }
+            var nx: [Float] = [], ny: [Float] = []
+            for j in qs.indices {
+                guard let u = vec[j] else { continue }
+                let dx = qs[j].0 - qs[i].0, dy = qs[j].1 - qs[i].1
+                if dx * dx + dy * dy <= rho2 { nx.append(u.x); ny.append(u.y) }
+            }
+            var sh = SIMD2<Float>(0, 0)
+            if !nx.isEmpty {
+                nx.sort(); ny.sort()
+                sh = SIMD2<Float>(nx[nx.count / 2], ny[ny.count / 2])
+                let n = (sh.x * sh.x + sh.y * sh.y).squareRoot()
+                if n > cap { sh *= cap / n }
+            }
+            let r = v - sh
+            okPt[i] = (r.x * r.x + r.y * r.y).squareRoot() <= tol
+        }
+        var good = 0
+        var bad: [P2] = []
+        for i in judgePts.indices {
+            if okPt[i] { good += 1 } else { bad.append(P2(x: judgePts[i].0, y: judgePts[i].1)) }
+        }
         let ratio = Double(good) / Double(judgePts.count)
-        let verdict: FaceCheck.Verdict = ratio >= 0.9 ? .ok : (ratio >= 0.7 ? .check : .off)
+        // v5.0.42: 全体の割合が良くても、穴1つ・角の丸み1つがはっきり外れていれば「要確認」(1か所だけの間違いを見逃さない)
+        var featureOff = false
+        let nE = f.edge.count, nH = f.holeEdge.count
+        // 角の丸み(5点ずつ)で3点以上外れている
+        var a0 = nE + nH
+        while a0 < judgePts.count {
+            let a1 = min(judgePts.count, a0 + 5)
+            if (a0..<a1).filter({ !okPt[$0] }).count >= 3 { featureOff = true }
+            a0 = a1
+        }
+        // 穴ごと(3.5mm以内でつながった点)に6割以上外れている
+        if nH > 0 {
+            var lab = [Int](repeating: -1, count: nH)
+            var groups: [[Int]] = []
+            for i0 in 0..<nH where lab[i0] < 0 {
+                var st = [i0]
+                lab[i0] = groups.count
+                var g: [Int] = []
+                while let j = st.popLast() {
+                    g.append(j)
+                    let pj = f.holeEdge[j]
+                    for m in 0..<nH where lab[m] < 0 {
+                        let d = f.holeEdge[m] - pj
+                        if d.x * d.x + d.y * d.y <= 12.25 { lab[m] = groups.count; st.append(m) }
+                    }
+                }
+                groups.append(g)
+            }
+            for g in groups where g.count >= 4 {
+                if Double(g.filter { !okPt[nE + $0] }.count) / Double(g.count) >= 0.6 { featureOff = true }
+            }
+        }
+        let verdict: FaceCheck.Verdict = (ratio >= 0.9 && !featureOff) ? .ok : (ratio >= 0.7 ? .check : .off)
 
         // 強調: データの線から約3mm以内にある図面の線(黒い所)を、1ピクセル太らせて黒く
         let r = max(3, Int((3 * sMM).rounded()))
