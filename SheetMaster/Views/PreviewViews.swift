@@ -511,12 +511,29 @@ struct ComparePane: View {
     /// v5.0.18: 図面の黒い線を濃くした画像(写真と同じ範囲に重ねる)と、図面と重ならないデータの点(赤で出す)
     var emphasis: CGImage? = nil
     var badPoints: [P2] = []
+    /// v5.0.53: 画面全体を左右に返して描く(裏から描かれた図に合わせたとき、写真の文字を読める向きにする)
+    var mirrorScreen: Bool = false
     @State private var panStart: CGPoint?
     @State private var zoomStart: CGFloat?
 
     var body: some View {
         GeometryReader { geo in
-            Canvas { ctx, size in
+            Canvas { ctx0, size in
+                // v5.0.53: 裏から描かれた図に合わせたときは、写真ではなくデータが左右逆に見えるように、画面全体を返す。
+                //  文字(穴の番号など)だけは返さずに描く(label)
+                var ctx = ctx0
+                if mirrorScreen {
+                    ctx.translateBy(x: size.width, y: 0)
+                    ctx.scaleBy(x: -1, y: 1)
+                }
+                func label(_ t: Text, at p: CGPoint, anchor: UnitPoint = .center) {
+                    if mirrorScreen {
+                        ctx0.draw(t, at: CGPoint(x: size.width - p.x, y: p.y),
+                                  anchor: UnitPoint(x: 1 - anchor.x, y: anchor.y))
+                    } else {
+                        ctx.draw(t, at: p, anchor: anchor)
+                    }
+                }
                 let m = viewRect.map { PaneMap(size: size, rect: $0, pad: 16) }
                     ?? PaneMap(size: size, w: built.width, h: built.height, pad: 16)
 
@@ -549,8 +566,8 @@ struct ComparePane: View {
                             cross.move(to: CGPoint(x: c.x - 12, y: c.y)); cross.addLine(to: CGPoint(x: c.x + 12, y: c.y))
                             cross.move(to: CGPoint(x: c.x, y: c.y - 12)); cross.addLine(to: CGPoint(x: c.x, y: c.y + 12))
                             ctx.stroke(cross, with: .color(.orange), lineWidth: 2)
-                            ctx.draw(Text(i == 0 ? "A" : "B").font(.caption.bold()).foregroundStyle(.orange),
-                                     at: CGPoint(x: c.x + 14, y: c.y - 12))
+                            label(Text(i == 0 ? "A" : "B").font(.caption.bold()).foregroundStyle(.orange),
+                                  at: CGPoint(x: c.x + 14, y: c.y - 12))
                         }
                     }
                 }
@@ -568,8 +585,20 @@ struct ComparePane: View {
                     }
                     ctx.stroke(PartPreview.segPath(built.bendLines, m), with: .color(.cyan),
                                style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                    ctx.stroke(PartPreview.segPath(built.outline, m), with: .color(.white), lineWidth: 1.6)
-                    ctx.stroke(PartPreview.segPath(built.holes, m), with: .color(.red), lineWidth: 1.3)
+                    if let hl = highlight {
+                        // v5.0.53: 今見ている面の線だけ太く、ほかの面の線は薄く(関係ない図の上に乗った線が気にならないように)
+                        ctx.stroke(PartPreview.segPath(built.outline, m), with: .color(.white.opacity(0.3)), lineWidth: 1.2)
+                        ctx.stroke(PartPreview.segPath(built.holes, m), with: .color(.red.opacity(0.35)), lineWidth: 1.1)
+                        let tl = m.pt(P2(x: Double(hl.rect.minX), y: Double(hl.rect.maxY)))
+                        let r = CGRect(x: tl.x, y: tl.y, width: hl.rect.width * m.s, height: hl.rect.height * m.s)
+                        var g = ctx
+                        g.clipToLayer { c in c.draw(Image(decorative: hl.image, scale: 1), in: r) }
+                        g.stroke(PartPreview.segPath(built.outline, m), with: .color(.white), lineWidth: 3)
+                        g.stroke(PartPreview.segPath(built.holes, m), with: .color(.red), lineWidth: 2)
+                    } else {
+                        ctx.stroke(PartPreview.segPath(built.outline, m), with: .color(.white), lineWidth: 1.6)
+                        ctx.stroke(PartPreview.segPath(built.holes, m), with: .color(.red), lineWidth: 1.3)
+                    }
                     // v5.0.18: 図面の線と重ならない所を赤く光らせる
                     if !badPoints.isEmpty {
                         var bad = Path()
@@ -585,8 +614,8 @@ struct ComparePane: View {
                         let r: CGFloat = activePick == i ? 11 : 8
                         ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
                                    with: .color(.orange), lineWidth: activePick == i ? 3 : 1.5)
-                        ctx.draw(Text(i == 0 ? "A" : "B").font(.caption.bold()).foregroundStyle(.orange),
-                                 at: CGPoint(x: c.x, y: c.y - r - 9))
+                        label(Text(i == 0 ? "A" : "B").font(.caption.bold()).foregroundStyle(.orange),
+                              at: CGPoint(x: c.x, y: c.y - r - 9))
                     }
                 }
 
@@ -599,8 +628,8 @@ struct ComparePane: View {
                         let c = m.pt(l.pos)
                         let r = CGRect(x: c.x - bw / 2, y: c.y - bh / 2, width: bw, height: bh)
                         ctx.stroke(Path(r), with: .color(color), lineWidth: lw)
-                        ctx.draw(Text("\(i + 1)").font(.caption2.bold()).foregroundStyle(color),
-                                 at: CGPoint(x: r.minX + 1, y: r.minY - 7), anchor: .leading)
+                        label(Text("\(i + 1)").font(.caption2.bold()).foregroundStyle(color),
+                              at: CGPoint(x: r.minX + 1, y: r.minY - 7), anchor: .leading)
                     }
                     if kind != .data, showPhotoBoxes, let al = align {
                         // 自動合わせは写真上の位置、手動合わせはデータと同じ位置に四角を出す
@@ -610,8 +639,8 @@ struct ComparePane: View {
                         let style = kind == .overlay ? StrokeStyle(lineWidth: lw, dash: [4, 3]) : StrokeStyle(lineWidth: lw)
                         ctx.stroke(Path(r), with: .color(color), style: style)
                         if kind == .photo {
-                            ctx.draw(Text("\(i + 1)").font(.caption2.bold()).foregroundStyle(color),
-                                     at: CGPoint(x: r.minX + 1, y: r.minY - 7), anchor: .leading)
+                            label(Text("\(i + 1)").font(.caption2.bold()).foregroundStyle(color),
+                                  at: CGPoint(x: r.minX + 1, y: r.minY - 7), anchor: .leading)
                         }
                     }
                 }
@@ -1044,7 +1073,8 @@ struct CompareView: View {
                     highlight: highlight,
                     viewRect: k == .photo && !picking && align == nil ? nil : viewRect,
                     emphasis: picking ? nil : checks[faceIndex]?.emphasis,
-                    badPoints: picking ? [] : (checks[faceIndex]?.bad ?? []))
+                    badPoints: picking ? [] : (checks[faceIndex]?.bad ?? []),
+                    mirrorScreen: !picking && align?.flip == true && !(k == .photo && align == nil))
             .scaleEffect(scale)
             .offset(offset)
             .clipped()
