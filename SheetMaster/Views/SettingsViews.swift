@@ -48,11 +48,7 @@ struct SettingsView: View {
                 Picker("拡大の細かさ", selection: $store.settings.tileMode) {
                     ForEach(TileMode.allCases) { Text($0.label).tag($0) }
                 }
-                // v5.0.37: 組立品でAIを呼ぶ回数(少ないほど安い。板は何枚かずつまとめて読む)
-                Stepper(value: Binding(get: { store.settings.assemblyCallsValue },
-                                       set: { store.settings.assemblyCalls = $0 }), in: 2...10) {
-                    Text("組立品のAI回数 最大\(store.settings.assemblyCallsValue)回")
-                }
+                // v5.0.38: 「組立品のAI回数」の設定は外した(板の枚数で自動。試した中で1枚ずつ読むのが一番安かった)
             }
             // v5.0.9: 「終わったら音で知らせる」は最初の画面にあるので、ここからは外した
             Section {

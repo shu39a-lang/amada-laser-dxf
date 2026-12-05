@@ -1834,6 +1834,9 @@ extension DrawingReader {
 //  段1で覚えた分を段2のすべての呼び出しが使うので、画像の料金は2回目から約1/10。
 
 extension DrawingReader {
+    /// 段2で板を1枚ずつ読む上限。これより多い板は何枚かずつまとめて読む
+    static let assemblyMaxPlates = 10
+
     func readAssemblySplitBody(images: [UIImage],
                                into base: DrawingRecord,
                                hints: String,
@@ -1884,9 +1887,10 @@ extension DrawingReader {
         let planText = J.pretty(planForPart)
 
         // ── 段2: 板を何枚かずつまとめて展開(まとまりごとに同時に送る)
-        //  v5.0.37: AIを呼ぶ回数 = 段1の1回 + まとまりの数(設定の「組立品のAI回数」まで)。板が多ければ1回に2枚以上
+        //  v5.0.38: 板1枚につき1回(AIを呼ぶ回数 = 段1の1回 + 板の枚数)。設定は外した。
+        //  板が assemblyMaxPlates 枚より多いときだけ、何枚かずつまとめて読む(回数が増えすぎないように)
         let total = plates.count
-        let batchCount = max(1, min(total, settings.assemblyCallsValue - 1))
+        let batchCount = max(1, min(total, Self.assemblyMaxPlates))
         var batches: [[Int]] = Array(repeating: [], count: batchCount)
         // 続きの板(一覧で隣どうし=近くの板)を同じまとまりに入れる
         for i in 0..<total { batches[i * batchCount / total].append(i) }

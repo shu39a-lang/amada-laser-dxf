@@ -34,9 +34,7 @@ struct AppSettings: Codable {
     var readMode: String? = nil
     ///  v4.4.6: "auto" 自動(まず速いで読み、読めない形なら正確で読み直す)を追加。空なら自動
     var readModeID: String { readMode ?? (quickRead == false ? "legacy" : "auto") }
-    /// v5.0.37: 組立品の読み取りでAIを呼ぶ回数の上限(段1の1回+段2)。古い設定ファイルにも無いので Optional。空なら6回
-    var assemblyCalls: Int? = nil
-    var assemblyCallsValue: Int { min(10, max(2, assemblyCalls ?? 6)) }
+    /// v5.0.37 の「組立品のAI回数」の設定は v5.0.38 で外した(板の枚数で自動。古い設定ファイルに値が残っていても無視される)
     /// v5.0.9: Gemini の欄を外したので、前に Gemini を選んでいても Claude で読む
     var provider: AIProvider { .claude }
     var geminiModelID: String {
