@@ -21,6 +21,8 @@ struct HomeView: View {
     /// v5.0.15: 複数のDXFを選んだとき、まとめるか分けるかを聞く
     @State private var pendingDXF: [URL] = []
     @State private var askDXFGrouping = false
+    /// v5.0.35: ZIPの中で読めなかったファイルなどの知らせ(取り込みのあとに出す)
+    @State private var zipNote: String?
     /// v5.0.12: Claudeのチャットで読む、くわしい手順
     @State private var showChatGuide = false
     /// v4.2: Claudeの答えを貼り付けて作る
@@ -250,7 +252,7 @@ struct HomeView: View {
                 // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
                 // v5.0.14: 取り込みの簡単な説明
                 // v5.0.15: メールの添付からも取り込める
-                Text("パソコンからDXFの取り込み\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)")
+                Text("パソコンからDXFの取り込み\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)\n・複数のDXFはZIPにまとめると、1回で全部取り込めます")
                     .font(.footnote)
                     .foregroundStyle(Theme.goldText)
                 // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
@@ -264,6 +266,9 @@ struct HomeView: View {
                 .padding(.vertical, 4)
                 if let m = dxfMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
+                }
+                if let z = zipNote {
+                    Text(z).font(.caption.bold()).foregroundStyle(.orange)
                 }
             }
             // v5.0.12: DXFの取り込みの下の長い説明は外した(使い方の画面にある)
@@ -380,7 +385,8 @@ struct HomeView: View {
         } message: {
             Text(AIAccess.consentText)
         }
-        .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType],
+        // v5.0.35: ZIPも選べる(中のDXFを全部取り込む)
+        .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType, ZipDXF.contentType],
                       allowsMultipleSelection: true) { result in
             importDXF(result)
         }
@@ -400,8 +406,13 @@ struct HomeView: View {
         }
         // v5.0.15: メールの添付などから「共有 → SHEET MASTER」で開かれたDXFを取り込む
         .onOpenURL { url in
-            guard url.pathExtension.lowercased() == "dxf" else { return }
-            importDXFFiles([url], separate: false)
+            let ext = url.pathExtension.lowercased()
+            if ext == "dxf" {
+                importDXFFiles([url], separate: false)
+            } else if ext == "zip" {
+                // v5.0.35: メールのZIP → 共有 → SHEET MASTER。中のDXFを全部取り込む
+                importDXF(.success([url]))
+            }
         }
         // v5.0.7: ペーストしたあと、図面の写真を付けるか聞く(付けなければそのまま結果へ)
         .confirmationDialog("図面の写真を付けますか?", isPresented: $askPastePhoto, titleVisibility: .visible) {
@@ -541,16 +552,25 @@ struct HomeView: View {
     /// v4.2.4: 選んだDXFファイルで、新しい図面を1件作って開く(材質・板厚はファイル名から分かれば入れる)
     @MainActor private func importDXF(_ result: Result<[URL], Error>) {
         dxfMessage = nil
+        zipNote = nil
         // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
         guard PlanStore.shared.canCreateDrawing else {
             dxfMessage = AIAccessError.needPlan.localizedDescription
             showPlan = true
             return
         }
-        guard case .success(let urls) = result, !urls.isEmpty else {
+        guard case .success(let picked) = result, !picked.isEmpty else {
             dxfMessage = "ファイルを選べませんでした"
             return
         }
+        // v5.0.35: ZIPは中のDXFに広げる
+        let expanded = ZipDXF.expand(picked)
+        let urls = expanded.urls
+        guard !urls.isEmpty else {
+            dxfMessage = expanded.note ?? "DXFが見つかりませんでした"
+            return
+        }
+        if let n = expanded.note { zipNote = n }
         // v5.0.15: 2つ以上なら、まとめるか分けるかを聞いてから取り込む
         if urls.count > 1 {
             pendingDXF = urls
@@ -813,6 +833,7 @@ struct HelpView: View {
             "「ファイル」アプリ・iCloud・OneDrive・Googleドライブから DXF を選びます。2つ以上選ぶと「1つの図面にまとめる(同じ製品の部品)」か「1つずつ別の図面にする(違う製品)」かを聞かれます",
             "メールで届いたDXFは、添付をタップ → 共有ボタン →「SHEET MASTER」を選ぶと、そのまま1件の図面として取り込まれます",
             "取り込んだDXFは、形も中身も変えずにそのまま送られます",
+            "複数のDXFは、パソコンでZIPにまとめて送ると1回で取り込めます(Windows 11: DXFを選んで右クリック →「ZIPファイルに圧縮する」/ Windows 10: 右クリック →「送る」→「圧縮(zip形式)フォルダー」)。ZIPはメールの添付をタップ → 共有ボタン →「SHEET MASTER」か、「パソコンで作ったDXFを取り込む」で選びます。中のDXFが2つ以上なら、まとめるか分けるかを聞かれます",
         ]),
         Topic(title: "結果を確かめてDXFを作る", icon: "checkmark.seal", items: [
             "部品ごとに、形と穴の位置の図が出ます。「図面と見比べる」で、図面の写真と並べて確かめます(AIは使わないので費用はかかりません)",

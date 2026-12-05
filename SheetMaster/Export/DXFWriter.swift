@@ -1,5 +1,6 @@
 import Foundation
 import UniformTypeIdentifiers
+import Compression
 
 /// v5.0.6: DXFの出し方(読み込むソフトに合わせた設定)。
 ///  どちらも R12 形式(AC1009・古いソフトでも読める)・単位mm・寸法や文字は入れない。違うのは「線のまとめ方」と「レイヤー名」だけ。
@@ -411,5 +412,137 @@ enum ImportedDXF {
         let t = first("(?:^|[_ -])t([0-9]+(?:\\.[0-9]+)?)").flatMap { Double($0) }
         let q = first("_x([0-9]+)").flatMap { Int($0) }
         return (mat, t, q)
+    }
+}
+
+
+// MARK: - v5.0.35 ZIPの中のDXFを取り出す(パソコンでまとめたZIPを1回で取り込む)
+//
+// iPhone には ZIP を開く部品が標準で無いので、ここで読む。
+// 対応: 普通のZIP(無圧縮・Deflate)。パスワード付き・ZIP64(4GB超)は対象外。
+// ファイル名: UTF-8 の印があれば UTF-8、無ければ UTF-8 → Shift_JIS(Windows 10 の「圧縮(zip形式)フォルダー」)の順に試す。
+
+enum ZipDXF {
+    static var contentType: UTType { .zip }
+
+    static func isZip(_ url: URL) -> Bool { url.pathExtension.lowercased() == "zip" }
+
+    /// ZIPの中のDXFを一時フォルダに取り出して、その場所を返す。うまくいかなかったときは理由も返す
+    static func extractDXF(from zipURL: URL) -> (urls: [URL], note: String?) {
+        let access = zipURL.startAccessingSecurityScopedResource()
+        defer { if access { zipURL.stopAccessingSecurityScopedResource() } }
+        let zipName = zipURL.lastPathComponent
+        guard let data = try? Data(contentsOf: zipURL) else { return ([], "\(zipName) を開けませんでした") }
+        let b = [UInt8](data)
+
+        func u16(_ i: Int) -> Int? { i >= 0 && i + 2 <= b.count ? Int(b[i]) | Int(b[i + 1]) << 8 : nil }
+        func u32(_ i: Int) -> Int? {
+            guard i >= 0, i + 4 <= b.count else { return nil }
+            return Int(b[i]) | Int(b[i + 1]) << 8 | Int(b[i + 2]) << 16 | Int(b[i + 3]) << 24
+        }
+
+        // 終わりの目印(End of central directory)を後ろから探す
+        guard b.count >= 22 else { return ([], "\(zipName) はZIPではありません") }
+        var eocd = -1
+        var i = b.count - 22
+        let lowest = max(0, b.count - 22 - 65_535)
+        while i >= lowest {
+            if u32(i) == 0x0605_4b50 { eocd = i; break }
+            i -= 1
+        }
+        guard eocd >= 0, let count = u16(eocd + 10), let cdOffset = u32(eocd + 16) else {
+            return ([], "\(zipName) はZIPではないか、壊れています")
+        }
+        if cdOffset == 0xFFFF_FFFF { return ([], "\(zipName) は大きすぎるZIP(ZIP64)のため読めません") }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("zip_" + Exporter.stamp() + "_" + UUID().uuidString.prefix(6), isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        var out: [URL] = []
+        var used = Set<String>()
+        var skippedLocked = 0
+        var broken: [String] = []
+        var p = cdOffset
+        for _ in 0..<count {
+            guard u32(p) == 0x0201_4b50,
+                  let flags = u16(p + 8), let method = u16(p + 10),
+                  let csize = u32(p + 20), let usize = u32(p + 24),
+                  let nlen = u16(p + 28), let elen = u16(p + 30), let clen = u16(p + 32),
+                  let lho = u32(p + 42), p + 46 + nlen <= b.count else { break }
+            let nameBytes = Array(b[(p + 46)..<(p + 46 + nlen)])
+            p += 46 + nlen + elen + clen
+
+            let full = decodeName(nameBytes, utf8Flag: flags & 0x0800 != 0)
+            let last = (full as NSString).lastPathComponent
+            // DXFだけ(フォルダ・Macの管理ファイルは飛ばす)
+            guard !full.hasSuffix("/"), last.lowercased().hasSuffix(".dxf"),
+                  !full.hasPrefix("__MACOSX"), !last.hasPrefix("._") else { continue }
+            if flags & 0x0001 != 0 { skippedLocked += 1; continue }
+
+            guard u32(lho) == 0x0403_4b50, let ln = u16(lho + 26), let le = u16(lho + 28) else { broken.append(last); continue }
+            let start = lho + 30 + ln + le
+            guard start + csize <= b.count else { broken.append(last); continue }
+            let comp = Array(b[start..<(start + csize)])
+            let file: Data?
+            switch method {
+            case 0: file = Data(comp)
+            case 8: file = inflate(comp, size: usize)
+            default: file = nil
+            }
+            guard let file else { broken.append(last); continue }
+
+            // 同じ名前が2つあれば _2 を付ける
+            var name = last
+            var k = 2
+            while used.contains(name.lowercased()) {
+                name = (last as NSString).deletingPathExtension + "_\(k)." + (last as NSString).pathExtension
+                k += 1
+            }
+            used.insert(name.lowercased())
+            let dst = dir.appendingPathComponent(name)
+            if (try? file.write(to: dst)) != nil { out.append(dst) } else { broken.append(last) }
+        }
+
+        var notes: [String] = []
+        if out.isEmpty && broken.isEmpty && skippedLocked == 0 { notes.append("\(zipName) の中にDXFがありませんでした") }
+        if skippedLocked > 0 { notes.append("\(zipName): パスワード付きのファイル\(skippedLocked)個は読めません") }
+        if !broken.isEmpty { notes.append("\(zipName) の中で読めなかったファイル: " + broken.joined(separator: "、")) }
+        return (out, notes.isEmpty ? nil : notes.joined(separator: "\n"))
+    }
+
+    /// Deflate を元に戻す(Apple の COMPRESSION_ZLIB は ZIP と同じ素の Deflate)
+    static func inflate(_ src: [UInt8], size: Int) -> Data? {
+        guard size > 0 else { return Data() }
+        guard size < 200_000_000 else { return nil }
+        var dst = [UInt8](repeating: 0, count: size)
+        let n = src.withUnsafeBufferPointer { s in
+            dst.withUnsafeMutableBufferPointer { d in
+                compression_decode_buffer(d.baseAddress!, size, s.baseAddress!, src.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        return n == size ? Data(dst) : nil
+    }
+
+    static func decodeName(_ bytes: [UInt8], utf8Flag: Bool) -> String {
+        if utf8Flag, let s = String(bytes: bytes, encoding: .utf8) { return s }
+        if let s = String(bytes: bytes, encoding: .utf8) { return s }
+        if let s = String(bytes: bytes, encoding: .shiftJIS) { return s }
+        return "file.dxf"
+    }
+
+    /// 選んだファイルのうち ZIP は中のDXFに広げる(DXFはそのまま)
+    static func expand(_ urls: [URL]) -> (urls: [URL], note: String?) {
+        var out: [URL] = []
+        var notes: [String] = []
+        for u in urls {
+            if isZip(u) {
+                let r = extractDXF(from: u)
+                out += r.urls
+                if let n = r.note { notes.append(n) }
+            } else {
+                out.append(u)
+            }
+        }
+        return (out, notes.isEmpty ? nil : notes.joined(separator: "\n"))
     }
 }
