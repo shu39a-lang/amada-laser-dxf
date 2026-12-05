@@ -104,7 +104,9 @@ struct ExportView: View {
                         .padding(.vertical, 8)
                     }
                     .buttonStyle(.smRaisedProminent)
-                    .foregroundStyle(Theme.red)
+                    // v5.0.27: 濃い緑(下の「メールで送る」は薄い緑)
+                    .tint(MailColors.dark)
+                    .foregroundStyle(Color.white)
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets())
                 } footer: {
@@ -132,15 +134,22 @@ struct ExportView: View {
             make()
             openMailAutomatically()
         }
-        .confirmationDialog("このDXFをメールで送りますか?", isPresented: $askMail, titleVisibility: .visible) {
-            Button("今送る(メール画面を開く)") {
-                // 選ぶ画面が閉じてからメール画面を開く
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { openMail() }
+        // v5.0.27: 見やすい自前の枠(緑系)。オレンジは使わない
+        .overlay {
+            if askMail {
+                MailAskPopup(
+                    recipients: MailSettings.parse(mailRecipientsText),
+                    dayFolder: Exporter.dayFolderName(),
+                    onSend: {
+                        askMail = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { openMail() }
+                    },
+                    onLater: {
+                        askMail = false
+                        mailNote = DailyDXF.laterText
+                    }
+                )
             }
-            Button("今は送らない(今日のフォルダにためる)") { mailNote = DailyDXF.laterText }
-            Button("閉じる", role: .cancel) { mailNote = DailyDXF.laterText }
-        } message: {
-            Text(askMailMessage)
         }
         .sheet(isPresented: $showShare) { ShareSheet(items: files.map(\.url)) }
         .sheet(isPresented: $showMail) {
@@ -187,13 +196,15 @@ struct ExportView: View {
                 .padding(.vertical, 8)
             }
             .buttonStyle(.smRaisedProminent)
-            .tint(.green)
+            // v5.0.27: 薄い緑(上の「まとめて送る・保存する」は濃い緑)
+            .tint(MailColors.light)
+            .foregroundStyle(MailColors.darkText)
             .disabled(recipients.isEmpty)
             .listRowBackground(Color.clear)
             .listRowInsets(EdgeInsets())
             if let mailNote {
                 Text(mailNote).font(.footnote.bold())
-                    .foregroundStyle(mailNote.contains("送れません") || mailNote.contains("開けません") ? Color.orange : Color.green)
+                    .foregroundStyle(mailNote.contains("送れません") || mailNote.contains("開けません") ? MailColors.warnText : MailColors.light)
             }
             NavigationLink {
                 MailSettingsView()
@@ -223,12 +234,6 @@ struct ExportView: View {
             return
         }
         showMail = true
-    }
-
-    private var askMailMessage: String {
-        let to: String = "送り先: " + MailSettings.parse(mailRecipientsText).joined(separator: "、")
-        let later: String = "今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/" + Exporter.dayFolderName() + ")に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。"
-        return to + "\n" + later
     }
 
     /// v5.0.0: メールの欄の説明(長い式は分けて書く。まとめて書くと型の判断に時間がかかりビルドできない)
@@ -1081,5 +1086,81 @@ struct DailyDXFMailView: View {
     private func markSent(_ names: [String]) {
         let all = Set(MailSettings.parse(sentText)).union(names)
         sentText = all.sorted().joined(separator: "\n")
+    }
+}
+
+
+/// v5.0.27: メール・保存のボタンの緑(オレンジは使わない)
+enum MailColors {
+    static let dark = Color(red: 0.10, green: 0.48, blue: 0.24)      // まとめて送る・保存する・今送る
+    static let light = Color(red: 0.55, green: 0.86, blue: 0.55)     // メールで送る
+    static let darkText = Color(red: 0.03, green: 0.22, blue: 0.08)
+    static let warnText = Color(red: 0.85, green: 0.95, blue: 0.55)  // 送れないときの注意(黄緑)
+}
+
+/// v5.0.27: DXFができたときの「メールで送りますか?」(見やすい自前の枠)
+struct MailAskPopup: View {
+    let recipients: [String]
+    let dayFolder: String
+    var onSend: () -> Void
+    var onLater: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.6).ignoresSafeArea()
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 10) {
+                    Image(systemName: "envelope.fill").foregroundStyle(MailColors.light)
+                    Text("このDXFをメールで送りますか?").foregroundStyle(Color.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.title3.bold())
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("送り先").font(.caption.bold()).foregroundStyle(MailColors.light)
+                    ForEach(recipients, id: \.self) { r in
+                        Text(r).font(.body.bold()).foregroundStyle(Color.white)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12).fill(MailColors.dark.opacity(0.35)))
+
+                Text("今送らなくても、DXFは今日のフォルダ(日付ごとのDXF/\(dayFolder))に入っています。あとでホーム画面の一番下「日付ごとにまとめてメールで送る」から、まとめて送れます。")
+                    .font(.callout)
+                    .foregroundStyle(Color.white.opacity(0.9))
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: onSend) {
+                    Label("今送る(メール画面を開く)", systemImage: "paperplane.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Capsule().fill(MailColors.dark))
+                }
+                .buttonStyle(.plain)
+
+                Button(action: onLater) {
+                    Label("今は送らない(今日のフォルダにためる)", systemImage: "tray.and.arrow.down.fill")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(MailColors.darkText)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Capsule().fill(MailColors.light))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(22)
+            .background(
+                RoundedRectangle(cornerRadius: 22)
+                    .fill(Color(red: 0.08, green: 0.12, blue: 0.09))
+                    .overlay(RoundedRectangle(cornerRadius: 22).stroke(MailColors.light.opacity(0.7), lineWidth: 1.5))
+            )
+            .padding(.horizontal, 24)
+        }
     }
 }
