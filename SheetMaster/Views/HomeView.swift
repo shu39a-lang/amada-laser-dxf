@@ -35,6 +35,8 @@ struct HomeView: View {
     @State private var pasteMessage: String?
     /// v4.2.4: パソコンで作ったDXFを取り込んで図面を作る
     @State private var importingDXF = false
+    /// v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
+    @State private var showDailyMail = false
     @State private var dxfMessage: String?
     /// v4.1: 図面の種類(平板・曲げ板・組立品)。前回選んだものを覚えておく
     @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
@@ -283,11 +285,19 @@ struct HomeView: View {
 
             // v4.5.2: ホーム画面の一番下に、メールで送る(日付ごとにまとめて)と送り先の設定
             Section {
-                NavigationLink {
-                    DailyDXFMailView()
-                } label: {
-                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill").font(.headline)
+                // v5.0.28: 緑のボタンに
+                Button { showDailyMail = true } label: {
+                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
+                        .font(.headline)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                 }
+                .buttonStyle(.smRaisedProminent)
+                .tint(MailColors.dark)
+                .foregroundStyle(Color.white)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
                 NavigationLink {
                     MailSettingsView()
                 } label: {
@@ -434,6 +444,7 @@ struct HomeView: View {
             }
             .ignoresSafeArea()
         }
+        .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
         }
