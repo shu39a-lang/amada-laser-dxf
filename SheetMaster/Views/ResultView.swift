@@ -232,6 +232,13 @@ struct ResultView: View {
                     .navigationTitle("元の図面")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
+                        // v5.0.34: 戻るボタン(元の画面に戻る)
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { showOriginal = false } label: {
+                                Image(systemName: "chevron.left").font(.headline)
+                            }
+                            .accessibilityLabel("戻る")
+                        }
                         ToolbarItem(placement: .topBarTrailing) {
                             NavigationLink("AIの返答") {
                                 RawTextView(title: "部品一覧の返答", text: d.rawInventory ?? "まだ返答がありません")
@@ -785,6 +792,15 @@ struct InventoryReviewView: View {
                     }
                     .navigationTitle("元の図面")
                     .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        // v5.0.34: 戻るボタン(元の画面に戻る)
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { showOriginal = false } label: {
+                                Image(systemName: "chevron.left").font(.headline)
+                            }
+                            .accessibilityLabel("戻る")
+                        }
+                    }
                 }
             }
             .alert("この部品を削除しますか?",
