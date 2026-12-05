@@ -1101,8 +1101,10 @@ struct PhotoField {
     let k: Double
     let dist: [Float]
     let dark: [UInt8]
+    /// v5.0.39: 写真の中の図面の傾き(ラジアン、-45〜45度)。図面の線のいちばん多い向き。0 なら測っていない
+    var tilt: Float = 0
 
-    init?(image: UIImage, maxEdge: CGFloat, window: Int, c: Int) {
+    init?(image: UIImage, maxEdge: CGFloat, window: Int, c: Int, findTilt: Bool = false) {
         let sz = image.size
         guard sz.width >= 4, sz.height >= 4, let cg = FaceMatcher.cgImage(image) else { return nil }
         let kk = maxEdge / max(sz.width, sz.height)
@@ -1151,6 +1153,102 @@ struct PhotoField {
         self.k = Double(kk)
         self.dark = dark
         self.dist = FaceMatcher.chamfer(zero, w, h)
+        if findTilt { self.tilt = PhotoField.measureTilt(g, w, h) }
+    }
+
+    /// v5.0.39: 細かい写真の線を、太らせたまま小さくする(粗く探す用)。
+    ///  今までは写真を小さくしてから線を探していたので、細い線(板の外形)が消えて、文字の多い表題欄に合ってしまっていた
+    init(pooled f: PhotoField, factor n: Int) {
+        let w = max(1, f.w / n), h = max(1, f.h / n)
+        var dark = [UInt8](repeating: 0, count: w * h)
+        var zero = [Bool](repeating: false, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                var on = false
+                for dy in 0..<n where !on {
+                    let row = (y * n + dy) * f.w + x * n
+                    for dx in 0..<n where f.dark[row + dx] != 0 { on = true; break }
+                }
+                if on { dark[y * w + x] = 1; zero[y * w + x] = true }
+            }
+        }
+        self.w = w
+        self.h = h
+        self.k = f.k / Double(n)
+        self.dark = dark
+        self.dist = FaceMatcher.chamfer(zero, w, h)
+        self.tilt = f.tilt
+    }
+
+    /// v5.0.39: 図面の線の向き(写真の傾き)を測る。ぼかし → 明るさの変わる向き → 90度ごとに重ねた山の頂点
+    static func measureTilt(_ g: [UInt8], _ w: Int, _ h: Int) -> Float {
+        guard w > 20, h > 20 else { return 0 }
+        // ぼかし(σ1.5 ほど、9タップ)
+        let ker: [Float] = (-4...4).map { Float(exp(-Double($0 * $0) / (2 * 1.5 * 1.5))) }
+        let ks = ker.reduce(0, +)
+        var tmp = [Float](repeating: 0, count: w * h)
+        var bl = [Float](repeating: 0, count: w * h)
+        for y in 0..<h {
+            for x in 0..<w {
+                var v: Float = 0
+                for (j, kv) in ker.enumerated() { v += kv * Float(g[y * w + min(w - 1, max(0, x + j - 4))]) }
+                tmp[y * w + x] = v / ks
+            }
+        }
+        for y in 0..<h {
+            for x in 0..<w {
+                var v: Float = 0
+                for (j, kv) in ker.enumerated() { v += kv * tmp[min(h - 1, max(0, y + j - 4)) * w + x] }
+                bl[y * w + x] = v / ks
+            }
+        }
+        // ソーベル
+        var mags: [Float] = []
+        var angs: [Float] = []
+        mags.reserveCapacity((w - 2) * (h - 2))
+        angs.reserveCapacity((w - 2) * (h - 2))
+        for y in 1..<(h - 1) {
+            for x in 1..<(w - 1) {
+                let i = y * w + x
+                let gx = (bl[i - w + 1] + 2 * bl[i + 1] + bl[i + w + 1]) - (bl[i - w - 1] + 2 * bl[i - 1] + bl[i + w - 1])
+                let gy = (bl[i + w - 1] + 2 * bl[i + w] + bl[i + w + 1]) - (bl[i - w - 1] + 2 * bl[i - w] + bl[i - w + 1])
+                let m = (gx * gx + gy * gy).squareRoot()
+                mags.append(m)
+                var a = atan2(gy, gx) * 180 / Float.pi
+                a = a.truncatingRemainder(dividingBy: 90)
+                if a < 0 { a += 90 }
+                angs.append(a)
+            }
+        }
+        guard !mags.isEmpty else { return 0 }
+        // 強い所(上位1割)だけ使う
+        var sample: [Float] = stride(from: 0, to: mags.count, by: 7).map { mags[$0] }
+        sample.sort()
+        let thr = sample[min(sample.count - 1, Int(Double(sample.count) * 0.9))]
+        var hist = [Float](repeating: 0, count: 90)
+        for i in mags.indices where mags[i] > thr { hist[Int(angs[i]) % 90] += mags[i] }
+        let wts: [Float] = [1, 2, 3, 2, 1]
+        var sm = [Float](repeating: 0, count: 90)
+        for i in 0..<90 {
+            var v: Float = 0
+            for (j, wt) in wts.enumerated() { v += wt * hist[(i + j - 2 + 90) % 90] }
+            sm[i] = v
+        }
+        guard let p = sm.indices.max(by: { sm[$0] < sm[$1] }), sm[p] > 0 else { return 0 }
+        let a = sm[(p + 89) % 90], b = sm[p], c = sm[(p + 1) % 90]
+        let den = a - 2 * b + c
+        var t = Float(p) + (den != 0 ? 0.5 * (a - c) / den : 0)
+        // 山のまわり(±3度)の重み付き平均で細かく
+        var sw: Float = 0, sd: Float = 0
+        for i in mags.indices where mags[i] > thr {
+            var d = (angs[i] - t + 45).truncatingRemainder(dividingBy: 90)
+            if d < 0 { d += 90 }
+            d -= 45
+            if abs(d) <= 3 { sw += mags[i]; sd += mags[i] * d }
+        }
+        if sw > 0 { t += sd / sw }
+        if t >= 45 { t -= 90 }
+        return t * Float.pi / 180
     }
 }
 
@@ -1289,6 +1387,9 @@ enum FaceMatcher {
             }
         }
 
+        // v5.0.39: 曲げ線からの距離(内側の点を曲げ線の近くに置かないため)
+        let dBend = chamfer(bendCut.map { $0 >= 128 }, w, h)
+
         var faces: [DataFace] = []
         for (fi, r) in raws.enumerated() {
             let cx = (r.minX + r.maxX) / 2, cy = (r.minY + r.maxY) / 2
@@ -1346,9 +1447,13 @@ enum FaceMatcher {
             // 内側: 面のふちから少し離れた所(線が無いはずの所)
             let dIn = chamfer(zero, w, h)
             let bw = (r.maxX - r.minX) / step, bh = (r.maxY - r.minY) / step
-            let inset = Float(max(2, 0.15 * min(bw, bh)))
+            // v5.0.39: 外形のふちの近く(3%)まで「線が無いはずの所」に入れる。
+            //  板の内側は外形の近くも白いが、文字や表の多い所(表題欄など)はふちの近くにも線があるので、間違った場所に合いにくくなる。
+            //  曲げ線の近くは今まで通り離す(図面は外寸で、曲げ側の線が少し外に描かれるため)
+            let inset = Float(max(2, 0.03 * min(bw, bh)))
+            let bendInset = Float(max(2, 0.15 * min(bw, bh)))
             var inner: [SIMD2<Float>] = []
-            for i in r.pix where dIn[i] > inset { inner.append(rel(i)) }
+            for i in r.pix where dIn[i] > inset && dBend[i] > bendInset { inner.append(rel(i)) }
 
             let sizeMM = CGSize(width: r.maxX - r.minX + step, height: r.maxY - r.minY + step)
             let area = Double(r.pix.count)
@@ -1513,13 +1618,16 @@ enum FaceMatcher {
         guard sMax > sMin else { return [] }
         let cap: Float = 4
         var all: [Cand] = []
+        // v5.0.39: 写真が傾いていれば、その傾きでも探す(今までは 0・90・180・270度だけ)
+        let tilts: [Float] = abs(fd.tilt) < 1.5 * Float.pi / 180 ? [fd.tilt] : [fd.tilt, 0]
         var s = sMin
         fd.dist.withUnsafeBufferPointer { D in
             fd.dark.withUnsafeBufferPointer { K in
                 while s <= sMax {
                     for rot in 0..<4 {
+                        for tl in tilts {
                         for flip in [false, true] {
-                            let th = Float(rot) * Float.pi / 2
+                            let th = Float(rot) * Float.pi / 2 + tl
                             let cs = Float(cos(Double(th))), sn = Float(sin(Double(th)))
                             func place(_ p: SIMD2<Float>) -> (Int, Int) {
                                 let zr = p.x, zi = flip ? p.y : -p.y
@@ -1565,8 +1673,10 @@ enum FaceMatcher {
                             }
                             all += top
                         }
+                        }
                     }
-                    s *= 1.08
+                    // v5.0.39: 大きさの刻みを細かく(1.08 → 1.06。刻みが粗いと正しい場所の点数が落ちて見落とす)
+                    s *= 1.06
                 }
             }
         }
@@ -1681,9 +1791,9 @@ enum FaceMatcher {
     }
 
     private static func fields(_ img: UIImage) -> (full: PhotoField, coarse: PhotoField)? {
-        guard let a = PhotoField(image: img, maxEdge: 960, window: 31, c: 12),
-              let b = PhotoField(image: img, maxEdge: 320, window: 11, c: 10) else { return nil }
-        return (full: a, coarse: b)
+        // v5.0.39: 粗く探す写真は、細かい写真の線を太らせたまま 1/3 にしたもの(細い外形線が消えないように)。傾きも測る
+        guard let a = PhotoField(image: img, maxEdge: 960, window: 31, c: 12, findTilt: true) else { return nil }
+        return (full: a, coarse: PhotoField(pooled: a, factor: 3))
     }
 
     /// すべての面を、写真(最大3枚)の中から探す
