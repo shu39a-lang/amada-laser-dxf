@@ -1760,7 +1760,8 @@ extension DrawingReader {
             }
         }
         var content = ClaudeClient.imageBlocks(prepared, cacheLast: false)
-        var text = "添付の図面を読んでください。作業者が選んだ図面の種類: \(kind.label)"
+        // v5.0.43: 種類は目安(図面に曲げがあれば平板を選んでいても曲げ板として読む)
+        var text = "添付の図面を読んでください。作業者が選んだ図面の種類: \(kind.label)(目安。図面に曲げがあれば【曲げの見つけ方】に従って曲げ板として読む)"
         if !h.isEmpty { text += "\n\n【作業者からの前提(最優先)】\n" + h }
         content.append(["type": "text", "text": text])
         let system = Prompts.chatPrompt(tapTable: settings.tapDrills)
