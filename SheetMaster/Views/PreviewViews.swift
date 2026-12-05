@@ -1854,7 +1854,8 @@ enum FaceMatcher {
     ///  v5.0.49: near(写真の番号・中心(ポイント)・半径(ポイント))を渡すと、その写真のその近くだけを探す。
     ///  そのときは粗く探す段階で内側の線の重みを半分にする(図の中の隠れ線・中心線・引出線で正しい場所が落ちないように)
     private static func searchFace(_ f: DataFace, _ fs: [(full: PhotoField, coarse: PhotoField)?], _ imgs: [UIImage],
-                                   scale: Double?, near: (image: Int, center: CGPoint, radius: Double)? = nil) -> FaceMatch {
+                                   scale: Double?, near: (image: Int, center: CGPoint, radius: Double)? = nil,
+                                   avoid: [(image: Int, center: CGPoint, radius: Double)] = []) -> FaceMatch {
         let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
         var best: Cand?
         var bestRef: [Cand] = []
@@ -1878,6 +1879,13 @@ enum FaceMatcher {
             var ref = coarseSearch(f, pair.coarse, near: nearC, scaleRange: range, innerWeight: near == nil ? 1 : 0.5)
                 .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
             if let fr = fullRange { ref = ref.filter { fr.contains($0.s) } }
+            // v5.0.51: ほかの面が自信を持って合った場所には置かない(左右同じ形のツバが、裏返して反対側のツバに合っていた)
+            if !avoid.isEmpty {
+                let fk = pair.full.k
+                ref = ref.filter { c in
+                    !occupied(image: i, center: CGPoint(x: Double(c.cx) / fk, y: Double(c.cy) / fk), avoid)
+                }
+            }
             ref.sort { $0.score < $1.score }
             guard let b = ref.first else { continue }
             if best == nil || b.score < (best?.score ?? .infinity) {
@@ -1930,20 +1938,35 @@ enum FaceMatcher {
                 let near: (image: Int, center: CGPoint, radius: Double)? = anchor.map {
                     (image: $0.imageIndex, center: $0.center, radius: 4 * partMM * med)
                 }
+                // v5.0.51: 自信のある面が合った場所(面の大きさの4割以内)には、ほかの面を置かない
+                let avoid: [(image: Int, center: CGPoint, radius: Double)] = out.indices.compactMap { j in
+                    guard out[j].level == .good else { return nil }
+                    let sz = sp.faces[j].size
+                    return (image: out[j].imageIndex, center: out[j].center,
+                            radius: 0.4 * Double(max(sz.width, sz.height)) * out[j].scale)
+                }
                 for i in out.indices where out[i].level == .unsure || out[i].level == .notFound {
-                    let m = searchFace(sp.faces[i], fs, imgs, scale: med, near: near)
+                    let m = searchFace(sp.faces[i], fs, imgs, scale: med, near: near, avoid: avoid)
                     var farAway = false
                     if let nr = near, out[i].align != nil {
                         let dx = out[i].center.x - nr.center.x, dy = out[i].center.y - nr.center.y
                         farAway = out[i].imageIndex != nr.image || (dx * dx + dy * dy).squareRoot() > nr.radius
                     }
-                    if m.align != nil, m.level == .good || out[i].align == nil || abs(out[i].scale / med - 1) > 0.15 || farAway {
+                    let onOther = out[i].align != nil && occupied(image: out[i].imageIndex, center: out[i].center, avoid)
+                    if m.align != nil, m.level == .good || out[i].align == nil || abs(out[i].scale / med - 1) > 0.15 || farAway || onOther {
                         out[i] = m
                     }
                 }
             }
         }
         return out
+    }
+
+    /// v5.0.51: その場所(写真のポイント)に、ほかの面が自信を持って合っているか
+    static func occupied(image: Int, center: CGPoint, _ avoid: [(image: Int, center: CGPoint, radius: Double)]) -> Bool {
+        avoid.contains { a in
+            a.image == image && hypot(center.x - a.center.x, center.y - a.center.y) < a.radius
+        }
     }
 
     /// v5.0.49: 穴も角の丸みも無い面(形だけでは場所を決めにくい)
