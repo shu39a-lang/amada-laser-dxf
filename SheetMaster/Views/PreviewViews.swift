@@ -729,6 +729,10 @@ struct CompareView: View {
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
     @State private var lastOffset: CGSize = .zero
+    /// v5.0.62: 自動で合わせられない部品は、図面全体と出したデータを上下に並べるだけにする
+    @State private var simpleMode = false
+    /// 作業者が自分で切り替えたら、自動では切り替えない
+    @State private var userChoseMode = false
 
     private var faces: [DataFace] { split?.faces ?? [] }
 
@@ -736,7 +740,7 @@ struct CompareView: View {
         matches.indices.contains(faceIndex) ? matches[faceIndex] : nil
     }
 
-    private var align: PhotoAlignment? { picking ? nil : current?.align }
+    private var align: PhotoAlignment? { picking || simpleMode ? nil : current?.align }
 
     private var shownImage: UIImage? {
         if let al = align { return al.image }
@@ -748,7 +752,7 @@ struct CompareView: View {
     }
 
     private var highlight: (image: CGImage, rect: CGRect, color: Color)? {
-        guard faces.count > 1, let sp = split, faces.indices.contains(faceIndex),
+        guard !simpleMode, faces.count > 1, let sp = split, faces.indices.contains(faceIndex),
               let t = faces[faceIndex].tint else { return nil }
         return (image: t, rect: sp.maskRect, color: levelColor(current?.level))
     }
@@ -772,7 +776,7 @@ struct CompareView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            if faces.count > 1 && loaded && !working { faceChips }
+            if faces.count > 1 && loaded && !working && !simpleMode { faceChips }
 
             if align != nil {
                 Picker("表示", selection: $overlay) {
@@ -781,7 +785,7 @@ struct CompareView: View {
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
-            } else if picking && images.count > 1 {
+            } else if (picking || simpleMode) && images.count > 1 {
                 Picker("写真", selection: $photoIndex) {
                     ForEach(images.indices, id: \.self) { Text("写真\($0 + 1)").tag($0) }
                 }
@@ -805,6 +809,15 @@ struct CompareView: View {
                     pane(.photo).padding(.horizontal, 4)
                 } else if align != nil && overlay {
                     pane(.overlay)
+                } else if simpleMode {
+                    // v5.0.62: 図面全体と出したデータ(全体)を上下に並べる
+                    VStack(spacing: 4) {
+                        Text("図面の写真(全体)").font(.caption2).foregroundStyle(.secondary)
+                        pane(.photo)
+                        Text("出したデータ(全体)").font(.caption2).foregroundStyle(.secondary)
+                        pane(.data)
+                    }
+                    .padding(.horizontal, 4)
                 } else {
                     HStack(spacing: 4) {
                         VStack(spacing: 2) {
@@ -892,6 +905,7 @@ struct CompareView: View {
         matches = ms
         runChecks(Array(ms.indices))
         working = false
+        decideSimpleMode()
         // 最初は自動で合った面から見せる
         if let i = ms.firstIndex(where: { $0.level == .good }) { faceIndex = i }
         if let al = current?.align, let i = images.firstIndex(of: al.image) { photoIndex = i }
@@ -925,6 +939,20 @@ struct CompareView: View {
 
     private func resetZoom() { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }
 
+    /// v5.0.62: どの面も自動で合わなかった(または合う所が無い)ときは、図面全体とデータを並べるだけにする。
+    ///  板が1面だけで、穴の位置で合わせられているときは今まで通り重ねる
+    private func decideSimpleMode() {
+        guard !userChoseMode, loaded, !images.isEmpty else { return }
+        let anyGood = matches.contains { $0.level == .good }
+        let anyAlign = matches.contains { $0.align != nil }
+        let next = !anyAlign || (!anyGood && faces.count > 1)
+        if next != simpleMode {
+            simpleMode = next
+            if next, let al = matches.first(where: { $0.align != nil })?.align, let i = images.firstIndex(of: al.image) { photoIndex = i }
+            resetZoom()
+        }
+    }
+
     /// v5.0.18: 合わせた面ごとに、図面の線と重なっているかを測る(AIなし)
     private func runChecks(_ idx: [Int]) {
         guard let sp = split else { return }
@@ -939,7 +967,10 @@ struct CompareView: View {
             }.value
             for (i, c) in res where matches.indices.contains(i) && matches[i].align?.image === c.image {
                 checks[i] = c
+                // v5.0.62: 文字・線の多い所に重なった面は「自動で合った」にしない
+                if c.cluttered, matches[i].level == .good { matches[i].level = .unsure }
             }
+            decideSimpleMode()
         }
     }
 
@@ -948,6 +979,10 @@ struct CompareView: View {
         let word: String
         let note: String
         switch c.verdict {
+        case _ where c.cluttered:
+            // v5.0.62: 表題欄・注記・寸法の多い所に重なった
+            color = .yellow; word = "要確認"
+            note = "図面の文字や線が多い所(表題欄など)に重なっています。場所が違う可能性が高いです"
         case .ok where !placeSure:
             // v5.0.49: 合わせた場所に自信が無いときは、線が重なっていても OK にしない
             //  (表題欄・注記・寸法線のように線の多い所では、どこに置いても線が近くにあり 100% と出てしまう)
@@ -1046,10 +1081,34 @@ struct CompareView: View {
                 }
                 Button("やめる") { picking = false; pickNote = nil; resetZoom() }
                     .font(.caption).buttonStyle(.smRaised)
+            } else if simpleMode {
+                Text("この部品は、図面の中に同じ形の図が見つからない(組立品の部品など)ため、自動で重ねていません。図面全体と出したデータを上下に並べています。寸法の数字は「確認・変更」で、図面と1つずつ確かめてください")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).padding(.horizontal)
+                    .fixedSize(horizontal: false, vertical: true)
+                if matches.contains(where: { $0.align != nil }) {
+                    Button {
+                        userChoseMode = true
+                        simpleMode = false
+                        resetZoom()
+                    } label: {
+                        Label("自動で重ねた結果を見る(参考)", systemImage: "square.on.square")
+                    }
+                    .font(.caption).buttonStyle(.smRaised)
+                }
             } else {
                 Text(statusText).font(.caption).foregroundStyle(.secondary)
                     .multilineTextAlignment(.center).padding(.horizontal)
                     .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    userChoseMode = true
+                    simpleMode = true
+                    picking = false
+                    resetZoom()
+                } label: {
+                    Label("図面全体とデータを並べて見る", systemImage: "rectangle.split.1x2")
+                }
+                .font(.caption)
                 if canPick {
                     Button {
                         if let al = current?.align, let i = images.firstIndex(of: al.image) { photoIndex = i }
@@ -2052,6 +2111,8 @@ struct FaceCheck {
     let bad: [P2]
     /// どの写真で測ったか(合わせ直したあとに古い結果を使わないため)
     let image: UIImage
+    /// v5.0.62: 面の内側(線が無いはずの所)にも図面の線・文字が多い(表題欄・注記・寸法の多い所に重なった)
+    var cluttered: Bool = false
 }
 
 extension FaceMatcher {
@@ -2161,7 +2222,30 @@ extension FaceMatcher {
                 if Double(g.filter { !okPt[nE + $0] }.count) / Double(g.count) >= 0.6 { featureOff = true }
             }
         }
-        let verdict: FaceCheck.Verdict = (ratio >= 0.9 && !featureOff) ? .ok : (ratio >= 0.7 ? .check : .off)
+        // v5.0.62: 面の内側の点のうち、すぐ近くに図面の線・文字がある割合。
+        //  正しい図に合っていれば内側はほとんど白い。表題欄・注記・寸法の多い所では、どこに置いても線が近くにあり、外形も穴も「重なった」と出てしまうので、OK にしない
+        var cluttered = false
+        let innerPts: [(Double, Double)] = f.inner.map { toField(cx + Double($0.x), cy + Double($0.y)) }
+        if innerPts.count >= 10 {
+            let rr = max(2, Int(Float(tol).rounded()))
+            var hit = 0, tot = 0
+            fd.dark.withUnsafeBufferPointer { K in
+                for q in innerPts {
+                    let xi = Int(q.0.rounded()), yi = Int(q.1.rounded())
+                    guard xi >= 0, yi >= 0, xi < W, yi < H else { continue }
+                    tot += 1
+                    var found = false
+                    outer: for yy in max(0, yi - rr)...min(H - 1, yi + rr) {
+                        for xx in max(0, xi - rr)...min(W - 1, xi + rr) where K[yy * W + xx] != 0 {
+                            found = true; break outer
+                        }
+                    }
+                    if found { hit += 1 }
+                }
+            }
+            if tot >= 10, Double(hit) / Double(tot) > 0.4 { cluttered = true }
+        }
+        let verdict: FaceCheck.Verdict = (ratio >= 0.9 && !featureOff && !cluttered) ? .ok : (ratio >= 0.7 ? .check : .off)
 
         // 強調: データの線から約3mm以内にある図面の線(黒い所)を、1ピクセル太らせて黒く
         let r = max(3, Int((3 * sMM).rounded()))
@@ -2196,6 +2280,6 @@ extension FaceMatcher {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
             return ctx.makeImage()
         }
-        return FaceCheck(verdict: verdict, ratio: ratio, emphasis: img, bad: bad, image: al.image)
+        return FaceCheck(verdict: verdict, ratio: ratio, emphasis: img, bad: bad, image: al.image, cluttered: cluttered)
     }
 }
