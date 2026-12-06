@@ -983,27 +983,34 @@ struct CompanyField: View {
     /// 赤い背景の上に置くとき true(注意の文字を黄色にする)
     var onRed: Bool = false
 
-    private var binding: Binding<String> {
-        Binding(
-            get: { store.drawings.first(where: { $0.id == drawingID })?.company ?? "" },
-            set: { v in
-                if let di = store.drawings.firstIndex(where: { $0.id == drawingID }) {
-                    store.drawings[di].company = v
-                    store.save()
-                }
-            }
-        )
+    /// v5.0.63: 入力欄の文字は画面の中で持ち、図面の記録へはそこから書き写す
+    ///  (記録から直接読み書きすると、保存のたびに入力欄が作り直され、日本語入力の途中でカーソルが消えることがあった)
+    @State private var text = ""
+    @State private var loaded = false
+    @FocusState private var focused: Bool
+
+    private var stored: String { store.drawings.first(where: { $0.id == drawingID })?.company ?? "" }
+
+    private func commit() {
+        guard loaded, let di = store.drawings.firstIndex(where: { $0.id == drawingID }) else { return }
+        if store.drawings[di].company != text {
+            store.drawings[di].company = text
+            store.save()
+        }
     }
 
     var body: some View {
-        let empty = binding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let empty = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
                 Text("会社名").font(.subheadline.bold())
                 // v4.0: 文字は白(暗い入力欄に黒い文字で、会社名が入っていても見えなかった)
-                TextField("例: 日新電子工業", text: binding)
+                TextField("例: 日新電子工業", text: $text)
                     .textFieldStyle(.roundedBorder)
                     .foregroundStyle(Color.white)
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit { commit() }
                 AttentionTag(level: empty ? .check : .ok)
             }
             .attention(empty ? .check : .ok)   // v4.0: 空なら オレンジ(DXFは作れるが「会社名未確定」に入る)
@@ -1012,11 +1019,19 @@ struct CompanyField: View {
                     .font(.caption)
                     .foregroundStyle(onRed ? Color.yellow : Color.orange)
             } else {
-                Text("DXFは「DXF → \(Exporter.companyFolder(binding.wrappedValue)) → 素材 → 板厚」のフォルダに保存されます")
+                Text("DXFは「DXF → \(Exporter.companyFolder(text)) → 素材 → 板厚」のフォルダに保存されます")
                     .font(.caption)
                     .foregroundStyle(onRed ? Color.white.opacity(0.8) : Color.secondary)
             }
         }
+        .onAppear {
+            if !loaded { text = stored; loaded = true }
+        }
+        .onChange(of: text) { _, _ in commit() }   // DXFを作るボタンをすぐ押しても、入れた会社名が使われるように
+        .onChange(of: focused) { _, now in
+            if !now { commit() }
+        }
+        .onDisappear { commit() }
     }
 }
 

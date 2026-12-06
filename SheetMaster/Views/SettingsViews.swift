@@ -459,25 +459,32 @@ struct AttentionTag: View {
 }
 
 /// 背景の色分け(赤い画面の上でも見えるよう、白・オレンジの枠を付ける)
+/// v5.0.63: 色が変わっても中身(入力欄など)を作り直さないよう、形は1つに固定し色と余白だけ変える。
+///  以前は switch で別の形になり、会社名などを1文字入れて「空→入力あり」に変わった瞬間に
+///  入力欄が作り直され、カーソル(キーボード)が消えていた
 struct AttentionBackground: ViewModifier {
     let level: Attention
 
-    @ViewBuilder
-    func body(content: Content) -> some View {
+    private var fill: Color {
         switch level {
-        case .required:
-            content
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.9)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white, lineWidth: 2))
-        case .check:
-            content
-                .padding(6)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.35)))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.orange, lineWidth: 2))
-        case .ok:
-            content
+        case .required: return Color.red.opacity(0.9)
+        case .check: return Color.orange.opacity(0.35)
+        case .ok: return Color.clear
         }
+    }
+    private var stroke: Color {
+        switch level {
+        case .required: return Color.white
+        case .check: return Color.orange
+        case .ok: return Color.clear
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .padding(level == .ok ? 0 : 6)
+            .background(RoundedRectangle(cornerRadius: 8).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(stroke, lineWidth: level == .ok ? 0 : 2))
     }
 }
 
