@@ -97,45 +97,241 @@ struct SettingsView: View {
     }
 }
 
+/// v5.0.55: 行の削除(右端のゴミ箱・左へスワイプ)、板厚の順に自動で並ぶ、追加は入力欄で数値を入れてから
 struct DeductionTableView: View {
     @Environment(AppStore.self) private var store
+    @State private var addingGroup: String? = nil
+    @State private var confirmReset = false
+
+    static let groups = ["SPCC", "SUS", "AL"]
+
+    /// 材質ごとに、板厚→V幅の順に並べる
+    static func sorted(_ rows: [DeductionRow]) -> [DeductionRow] {
+        rows.sorted { a, b in
+            let ga = groups.firstIndex(of: a.materialGroup) ?? 9, gb = groups.firstIndex(of: b.materialGroup) ?? 9
+            if ga != gb { return ga < gb }
+            if a.thickness != b.thickness { return a.thickness < b.thickness }
+            return a.vWidth < b.vWidth
+        }
+    }
+
+    private func binding(_ id: UUID) -> Binding<DeductionRow>? {
+        guard let current = store.settings.deductions.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: { store.settings.deductions.first(where: { $0.id == id }) ?? current },
+                       set: { v in
+                           if let i = store.settings.deductions.firstIndex(where: { $0.id == id }) { store.settings.deductions[i] = v }
+                       })
+    }
+
+    private func delete(_ id: UUID) {
+        store.settings.deductions.removeAll { $0.id == id }
+    }
 
     var body: some View {
-        @Bindable var store = store
         List {
-            ForEach(["SPCC", "SUS", "AL"], id: \.self) { g in
+            ForEach(Self.groups, id: \.self) { g in
                 Section(g == "SPCC" ? "SPCC / SPHC / SS400" : (g == "SUS" ? "SUS" : "アルミ")) {
-                    ForEach($store.settings.deductions) { $row in
-                        if row.materialGroup == g {
-                            HStack {
-                                NumField(label: "t", value: $row.thickness)
-                                NumField(label: "V", value: $row.vWidth)
-                                NumField(label: "控除", value: $row.value90)
-                                    .onChange(of: row.value90) { _, _ in $row.provisional.wrappedValue = false }
+                    let ids = Self.sorted(store.settings.deductions).filter { $0.materialGroup == g }.map(\.id)
+                    ForEach(ids, id: \.self) { id in
+                        if let row = binding(id) {
+                            HStack(spacing: 6) {
+                                NumField(label: "t", value: row.thickness)
+                                NumField(label: "V", value: row.vWidth)
+                                NumField(label: "控除", value: row.value90)
+                                    .onChange(of: row.wrappedValue.value90) { _, _ in row.provisional.wrappedValue = false }
                                 // v4.0: 45°曲げの控除値(空欄・0なら理論式で計算)
                                 NumField(label: "45°", value: Binding(
-                                    get: { row.value45 ?? 0 },
-                                    set: { $row.value45.wrappedValue = $0 > 0 ? $0 : nil }))
-                                if row.provisional { Text("仮").font(.caption2).foregroundStyle(.orange) }
+                                    get: { row.wrappedValue.value45 ?? 0 },
+                                    set: { row.value45.wrappedValue = $0 > 0 ? $0 : nil }))
+                                if row.wrappedValue.provisional { Text("仮").font(.caption2).foregroundStyle(.orange) }
+                                Button { delete(id) } label: {
+                                    Image(systemName: "trash").foregroundStyle(.red)
+                                }
+                                .buttonStyle(.borderless)
                             }
+                            .swipeActions { Button("削除", role: .destructive) { delete(id) } }
                         }
                     }
-                    Button("\(g) の行を追加") {
-                        store.settings.deductions.append(DeductionRow(materialGroup: g, thickness: 0, vWidth: 0, value90: 0, provisional: false))
-                    }
+                    Button("\(g) の行を追加") { addingGroup = g }
                 }
             }
             Section {
                 Button("仮マークをすべて外す(会社の表を入力済み)") {
                     for i in store.settings.deductions.indices { store.settings.deductions[i].provisional = false }
                 }
-                Button("初期値に戻す", role: .destructive) { store.settings.deductions = AppSettings.defaultDeductions }
+                Button("初期値に戻す(アマダ公表の値)", role: .destructive) { confirmReset = true }
             } footer: {
-                Text("控除 = 90°曲げ1回あたりの控除値(mm)。展開長 = 外寸の合計 − 控除値×曲げ回数。\n45° = 45°曲げ1回あたりの控除値(わかれば。例: SUS t1.5 で 0.4)。0のままなら90°の値から理論式で計算します。図面に手書きの控除(「−0.8」など)があれば、そちらを優先します。")
+                Text("行は板厚の順に自動で並びます。いらない行は右端のゴミ箱(または左へスワイプ)で消せます。\n控除 = 90°曲げ1回あたりの控除値(mm)。展開長 = 外寸の合計 − 控除値×曲げ回数。\n45° = 45°曲げ1回あたりの控除値(わかれば。例: SUS t1.5 で 0.4)。0のままなら90°の値から理論式で計算します。図面に手書きの控除(「−0.8」など)があれば、そちらを優先します。")
             }
         }
         .smScreen() // v3.9: アマダの赤の背景
         .navigationTitle("曲げ控除表")
+        .onAppear { tidy() }
+        .onDisappear { tidy() }
+        .sheet(item: Binding(get: { addingGroup.map { GroupID(id: $0) } }, set: { addingGroup = $0?.id })) { g in
+            AddDeductionSheet(group: g.id) { row in
+                store.settings.deductions.append(row)
+                tidy()
+            }
+        }
+        .confirmationDialog("控除表を初期値(アマダ公表の値)に戻しますか?入力した値は消えます。", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("初期値に戻す", role: .destructive) { store.settings.deductions = AppSettings.defaultDeductions }
+        }
+    }
+
+    /// 空の行(板厚も控除も0)を消し、板厚の順に並べ直す
+    private func tidy() {
+        let cleaned = Self.sorted(store.settings.deductions.filter { !($0.thickness == 0 && $0.value90 == 0) })
+        if cleaned.map(\.id) != store.settings.deductions.map(\.id) { store.settings.deductions = cleaned }
+    }
+}
+
+private struct GroupID: Identifiable { let id: String }
+
+/// v5.0.55: 控除表の行を追加する入力画面(数値を入れてから追加。板厚の順の位置に入る)
+struct AddDeductionSheet: View {
+    let group: String
+    let onAdd: (DeductionRow) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var t: Double = 0
+    @State private var v: Double = 0
+    @State private var d: Double = 0
+    @State private var d45: Double = 0
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    NumField(label: "板厚 t", value: $t)
+                    NumField(label: "V幅", value: $v)
+                    NumField(label: "控除(90°)", value: $d)
+                    NumField(label: "45°(わかれば)", value: $d45)
+                } footer: {
+                    Text("追加すると、板厚の順の位置に自動で入ります。板厚と控除は必ず入れてください。")
+                }
+            }
+            .navigationTitle("\(group) の行を追加")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("追加") {
+                        onAdd(DeductionRow(materialGroup: group, thickness: t, vWidth: v, value90: d,
+                                           provisional: false, value45: d45 > 0 ? d45 : nil))
+                        dismiss()
+                    }
+                    .disabled(t <= 0 || d <= 0)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+/// v5.0.55: タップ下穴表・バーリング下穴表の共通の画面(削除・ねじの大きさ順・入力してから追加・初期値に戻す)
+struct SizeDrillTableView: View {
+    let title: String
+    let rows: [TapDrillRow]
+    let defaults: [TapDrillRow]
+    let footer: String
+    let save: ([TapDrillRow]) -> Void
+    @State private var adding = false
+    @State private var confirmReset = false
+
+    /// "M4" → 4、"M2.5" → 2.5(読めないものは最後)
+    static func sizeValue(_ s: String) -> Double {
+        Double(s.uppercased().replacingOccurrences(of: "M", with: "").trimmingCharacters(in: .whitespaces)) ?? 999
+    }
+    static func sorted(_ a: [TapDrillRow]) -> [TapDrillRow] {
+        a.sorted { sizeValue($0.size) < sizeValue($1.size) }
+    }
+
+    private func update(_ id: UUID, _ change: (inout TapDrillRow) -> Void) {
+        var a = rows
+        if let i = a.firstIndex(where: { $0.id == id }) { change(&a[i]); save(a) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(Self.sorted(rows)) { row in
+                    HStack(spacing: 8) {
+                        TextField("M4", text: Binding(get: { row.size }, set: { v in update(row.id) { $0.size = v } }))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 80)
+                        NumField(label: "下穴φ", value: Binding(get: { row.drill }, set: { v in update(row.id) { $0.drill = v } }))
+                        Button { save(rows.filter { $0.id != row.id }) } label: {
+                            Image(systemName: "trash").foregroundStyle(.red)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .swipeActions { Button("削除", role: .destructive) { save(rows.filter { $0.id != row.id }) } }
+                }
+                Button("行を追加") { adding = true }
+            } footer: {
+                Text("行はねじの大きさの順に自動で並びます。いらない行は右端のゴミ箱(または左へスワイプ)で消せます。\n" + footer)
+            }
+            Section {
+                Button("初期値に戻す", role: .destructive) { confirmReset = true }
+            }
+        }
+        .smScreen()
+        .navigationTitle(title)
+        .onAppear { tidy() }
+        .onDisappear { tidy() }
+        .sheet(isPresented: $adding) {
+            AddSizeDrillSheet(title: title) { r in save(Self.sorted(rows + [r])) }
+        }
+        .confirmationDialog("\(title)を初期値に戻しますか?入力した値は消えます。", isPresented: $confirmReset, titleVisibility: .visible) {
+            Button("初期値に戻す", role: .destructive) { save(defaults) }
+        }
+    }
+
+    /// 空の行(「M」だけ・下穴0)を消し、大きさの順に並べ直す
+    private func tidy() {
+        let cleaned = Self.sorted(rows.filter { $0.drill > 0 || Self.sizeValue($0.size) < 999 })
+        if cleaned.map(\.id) != rows.map(\.id) { save(cleaned) }
+    }
+}
+
+struct AddSizeDrillSheet: View {
+    let title: String
+    let onAdd: (TapDrillRow) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var size = "M"
+    @State private var drill: Double = 0
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Text("ねじ").font(.caption2).foregroundStyle(.secondary)
+                        TextField("M4", text: $size)
+                            .keyboardType(.numbersAndPunctuation)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    NumField(label: "下穴φ", value: $drill)
+                } footer: {
+                    Text("例: ねじ「M4」、下穴φ「2.0」。追加すると大きさの順の位置に自動で入ります。")
+                }
+            }
+            .navigationTitle("\(title)に追加")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("追加") {
+                        var s = size.trimmingCharacters(in: .whitespaces).uppercased()
+                        if !s.hasPrefix("M") { s = "M" + s }
+                        onAdd(TapDrillRow(size: s, drill: drill))
+                        dismiss()
+                    }
+                    .disabled(SizeDrillTableView.sizeValue(size) >= 999 || drill <= 0)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 }
 
@@ -143,19 +339,8 @@ struct TapTableView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        @Bindable var store = store
-        List {
-            ForEach($store.settings.tapDrills) { $row in
-                HStack {
-                    TextField("M3", text: $row.size).frame(width: 70)
-                    NumField(label: "下穴φ", value: $row.drill)
-                }
-            }
-            .onDelete { store.settings.tapDrills.remove(atOffsets: $0) }
-            Button("行を追加") { store.settings.tapDrills.append(TapDrillRow(size: "M", drill: 0)) }
-        }
-        .smScreen() // v3.9: アマダの赤の背景
-        .navigationTitle("タップ下穴表")
+        SizeDrillTableView(title: "タップ下穴表", rows: store.settings.tapDrills, defaults: AppSettings.defaultTaps,
+                           footer: "初期値はJISの推奨下穴径です。") { store.settings.tapDrills = $0 }
     }
 }
 
@@ -164,50 +349,10 @@ struct BurringTableView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        List {
-            ForEach(store.settings.burringDrillsValue.indices, id: \.self) { i in
-                HStack {
-                    TextField("M4", text: Binding(get: { (i < store.settings.burringDrillsValue.count ? store.settings.burringDrillsValue[i].size : "") },
-                                                  set: { v in var a = store.settings.burringDrillsValue
-                                                         if a.indices.contains(i) { a[i].size = v; store.settings.burringDrills = a } }))
-                        .frame(width: 70)
-                    NumField(label: "下穴φ", value: Binding(get: { (i < store.settings.burringDrillsValue.count ? store.settings.burringDrillsValue[i].drill : 0) },
-                                                            set: { v in var a = store.settings.burringDrillsValue
-                                                                   if a.indices.contains(i) { a[i].drill = v; store.settings.burringDrills = a } }))
-                }
-            }
-            .onDelete { off in var a = store.settings.burringDrillsValue; a.remove(atOffsets: off); store.settings.burringDrills = a }
-            Button("行を追加") {
-                var a = store.settings.burringDrillsValue
-                a.append(TapDrillRow(size: "M", drill: 0))
-                store.settings.burringDrills = a
-            }
-        }
-        .smScreen()
-        .navigationTitle("バーリング下穴表")
+        SizeDrillTableView(title: "バーリング下穴表", rows: store.settings.burringDrillsValue, defaults: AppSettings.defaultBurring,
+                           footer: "初期値は一般的なタップバーリング金型の下穴径です。") { store.settings.burringDrills = $0 }
     }
 }
-
-struct TransferGuideView: View {
-    var body: some View {
-        List {
-            Section("iPhone → 会社のパソコン") {
-                Label("「DXFファイルを作る」→「まとめて送る・保存する」", systemImage: "1.circle")
-                Label("OneDrive / Googleドライブ / メール などを選んで保存", systemImage: "2.circle")
-                Label("会社のパソコンで同じ場所からDXFを取り出す(USBメモリ経由でも可)", systemImage: "3.circle")
-                Label("アマダのソフトでDXFを読み込み、割付・加工条件を設定", systemImage: "4.circle")
-            }
-            Section("DXFの中身") {
-                Text("・形式: AutoCAD R12、単位mm、原点は左下\n・切る線はすべて CUT レイヤー(線・円弧・円)\n・曲げ線は設定でONのときだけ BEND レイヤー\n・勝手違いは _MIRROR 付きの別ファイル\n・ファイル名の _x2 は必要枚数")
-                    .font(.footnote)
-            }
-        }
-        .smScreen() // v3.9: アマダの赤の背景
-        .navigationTitle("送り方")
-    }
-}
-
-// MARK: - 共通部品
 
 struct NumField: View {
     let label: String

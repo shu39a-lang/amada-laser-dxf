@@ -164,11 +164,16 @@ final class AppStore {
             v.tileMode = .standard
             v.includeBendLayer = false
             // 控除表が前の仮値のまま(手で直していない)なら、アマダ公表の値に入れ替える
-            let keys = v.deductions.map { "\($0.materialGroup)|\($0.thickness)|\($0.vWidth)|\($0.value90)" }
+            //  v5.0.55: 「行を追加」で増えた空の行(控除0)は無視して比べる
+            let keys = v.deductions.filter { $0.value90 > 0 }
+                .map { "\($0.materialGroup)|\($0.thickness)|\($0.vWidth)|\($0.value90)" }
             if keys == AppSettings.oldDefaultDeductionKeys { v.deductions = AppSettings.defaultDeductions }
-            // バーリング表が前の「M4 2.5」だけなら、新しい初期値に入れ替える
-            if let b = v.burringDrills, b.count == 1, b[0].size == "M4", abs(b[0].drill - 2.5) < 0.001 {
-                v.burringDrills = nil
+            // バーリング表が前の「M4 2.5」だけ(空の行は無視)なら、新しい初期値に入れ替える
+            if let b = v.burringDrills {
+                let filled = b.filter { $0.drill > 0 }
+                if filled.isEmpty || (filled.count == 1 && filled[0].size == "M4" && abs(filled[0].drill - 2.5) < 0.001) {
+                    v.burringDrills = nil
+                }
             }
             settings = v
         }
