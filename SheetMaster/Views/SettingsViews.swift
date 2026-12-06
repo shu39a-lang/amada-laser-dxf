@@ -893,6 +893,67 @@ enum StorageCheck {
     }
 }
 
+/// v5.0.59: 使っている端末(iPhone/iPad・USB-C/Lightning)とiOSの版に合わせた、書き出しの案内
+enum ExportGuide {
+    /// 機種の識別名(例: "iPhone17,1")。シミュレーターでは元の機種名
+    static var modelID: String {
+        if let sim = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] { return sim }
+        var info = utsname()
+        uname(&info)
+        return withUnsafePointer(to: &info.machine) {
+            $0.withMemoryRebound(to: CChar.self, capacity: 1) { String(cString: $0) }
+        }
+    }
+
+    /// USB-Cの端末か(iPhone 15以降・USB-CのiPad)。わからない機種は新しい機種とみなす
+    static var hasUSBC: Bool {
+        let id = modelID
+        let nums = id.drop { !$0.isNumber }.split(separator: ",").compactMap { Int($0) }
+        guard let major = nums.first else { return true }
+        let minor = nums.count > 1 ? nums[1] : 0
+        if id.hasPrefix("iPhone") {
+            // iPhone15,4/15,5 = iPhone 15・15 Plus、iPhone16 以降 = 15 Pro・16・17 …(15,2/15,3 は 14 Pro で Lightning)
+            return major >= 16 || (major == 15 && minor >= 4)
+        }
+        if id.hasPrefix("iPad") {
+            // iPad8 = iPad Pro(2018〜)、iPad13 以降 = Air 4・mini 6・iPad 10 以降。11・12・7以前は Lightning
+            return major == 8 || major >= 13
+        }
+        return true
+    }
+
+    /// iOS 26 以降のファイル画面(左上の「<」で「ブラウズ」に戻る形)
+    static var newPicker: Bool { ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 }
+
+    static var inside: String { "この\(StorageCheck.deviceName)内" }
+
+    /// ①を押したときに出す案内
+    static var steps: String {
+        let dev = StorageCheck.deviceName
+        let open = newPicker
+            ? "1. 次の画面の左上の「<」を、「ブラウズ」の画面になるまで押します"
+            : "1. 次の画面の下の「ブラウズ」を押します(ほかのフォルダの中にいるときは、左上の「<」で戻ります)"
+        let usb = hasUSBC
+            ? "USBメモリ(挿すと名前が出ます)"
+            : "USBメモリ(この\(dev)は「Lightning - USB 3カメラアダプタ」が必要)"
+        return """
+        \(open)
+        2. 「場所」から、\(usb)・OneDrive・Googleドライブのどれかを選びます
+        3. 右上の「保存」を押します
+        ※「\(inside)」に保存しても空きは増えません。
+        ※ OneDrive・Googleドライブが出ないときは、「ブラウズ」の右上の「…」→「編集」でオンにします。
+        """
+    }
+
+    /// USBメモリへの入れ方(移し方の欄)
+    static var usbText: String {
+        let dev = StorageCheck.deviceName
+        return hasUSBC
+            ? "USBメモリへ直接: この\(dev)はUSB-Cです。USB-Cのメモリを挿すと、保存先の「場所」にメモリの名前が出ます"
+            : "USBメモリへ直接: この\(dev)はLightningです。「Lightning - USB 3カメラアダプタ」(Apple純正)でメモリをつなぐと、保存先の「場所」にメモリの名前が出ます。アダプタが無いときは OneDrive・Googleドライブを使います"
+    }
+}
+
 /// 写真・DXFを USBメモリ・パソコンへ移す画面(設定と、容量の案内から開く)
 struct DataMoveView: View {
     @Environment(AppStore.self) private var store
@@ -904,6 +965,8 @@ struct DataMoveView: View {
     @State private var askDeleteAfterExport = false
     @State private var askDelete = false
     @State private var message: String?
+    /// v5.0.59: ①を押したら、先に保存先の選び方を案内する
+    @State private var showGuide = false
 
     private var targets: [DrawingRecord] {
         let limit = Date().addingTimeInterval(-Double(range) * 86_400)
@@ -947,7 +1010,7 @@ struct DataMoveView: View {
                 }
                 LabeledContent("対象", value: "\(targets.count)件・写真 約\(StorageCheck.size(targetBytes))")
                 Button {
-                    makeExport()
+                    showGuide = true
                 } label: {
                     Label(working ? "準備中…" : "① 写真とDXFを書き出す", systemImage: "externaldrive.badge.plus")
                 }
@@ -961,11 +1024,11 @@ struct DataMoveView: View {
             } header: {
                 Text("写真を移して空きを作る")
             } footer: {
-                Text("①を押すと保存先を選ぶ画面が出ます。USBメモリ・OneDrive・Googleドライブ・「このiPhone内」などを選びます。\n「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真(図面写真)・作ったDXF(DXF)・一覧表(一覧.csv、Excelで開けます)が入ります。\n②で消すのは写真だけです。図面の記録(数値・部品)とDXFは残るので、検索やDXFの作り直しはできます。写真を消した図面は「図面と見比べる」が使えなくなります。")
+                Text("①を押すと、保存先の選び方の案内のあと、保存先を選ぶ画面が出ます。USBメモリ・OneDrive・Googleドライブを選んで、右上の「保存」を押します(「\(ExportGuide.inside)」に保存しても空きは増えません)。\n「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真(図面写真)・作ったDXF(DXF)・一覧表(一覧.csv、Excelで開けます)が入ります。\n②で消すのは写真だけです。図面の記録(数値・部品)とDXFは残るので、検索やDXFの作り直しはできます。写真を消した図面は「図面と見比べる」が使えなくなります。")
             }
 
             Section {
-                guideRow("1", "USBメモリへ直接: USB-Cの iPhone(15以降)・iPad は、USB-Cのメモリを挿して、①の保存先で USBメモリを選びます。Lightningの iPhone(14以前)は「Lightning - USB 3カメラアダプタ」(Apple純正)が必要です")
+                guideRow("1", ExportGuide.usbText)
                 guideRow("2", "USBメモリは「exFAT」形式のものを使います(Windowsでよく使う「NTFS」形式には iPhone・iPad から書き込めません。パソコンで exFAT に初期化できます)")
                 guideRow("3", "パソコン経由: ①の保存先で OneDrive か Googleドライブを選び、パソコンで同じ場所を開いて保存します。パソコンから USBメモリにも入れられます")
                 guideRow("4", "パソコンやUSBメモリで、写真とDXFが入っていることを確かめてから、②で\(dev)の写真を消します")
@@ -977,6 +1040,12 @@ struct DataMoveView: View {
         .navigationTitle("写真・DXFを移す")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { status = StorageCheck.status(store: store) }
+        .alert("保存先の選び方", isPresented: $showGuide) {
+            Button("保存先を選ぶ") { makeExport() }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text(ExportGuide.steps)
+        }
         .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { cleanupExport() } })) {
             if let url = exportURL {
                 FolderExporter(url: url) { ok in
