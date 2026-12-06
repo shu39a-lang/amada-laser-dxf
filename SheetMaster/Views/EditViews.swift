@@ -35,6 +35,10 @@ struct PartEditSheet: View {
                 let notes = checkNotes.filter { !below.contains($0) }
                 let required = CheckRows.required(for: part, notes: checkNotes)
                 let remaining = required.filter { checks.wrappedValue[$0.key] != $0.value }.count
+                // v5.0.58: 図面全体についてのAIからの質問(前は結果の画面に出していた)。
+                //  板厚の質問は「板厚」の欄(赤の必須)で分かるので出さない。下の「確かめてほしいこと」とほぼ同じ文も出さない
+                let questions = CheckRows.drawingQuestions(store.drawings[di].questions,
+                                                           notes: checkNotes.map { CheckRows.displayText($0) })
                 Form {
                     Section {
                         if !built.outline.isEmpty {
@@ -44,6 +48,17 @@ struct PartEditSheet: View {
                         }
                         Text("位置は左下の角を(0, 0)として、右がX、上がYです(mm)。")
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if !questions.isEmpty {
+                        Section {
+                            ForEach(questions, id: \.self) { q in
+                                Text(q).font(.footnote).fixedSize(horizontal: false, vertical: true)
+                            }
+                        } header: {
+                            Text("AIからの質問(図面全体)").foregroundStyle(.orange)
+                        } footer: {
+                            Text("図面と見比べて、違っていれば下の欄で数値を直してください。")
+                        }
                     }
                     // v5.0.24: 確かめてほしいこと(推定した所・寸法の不一致・AIの確認事項)を1行ずつ。右の丸で確認
                     if !notes.isEmpty {
@@ -1302,6 +1317,21 @@ enum CheckRows {
     static let aiPrefix = "AI確認事項: "
 
     /// v5.0.25: 確認が必要な注意(穴の「要確認」は、その穴の行の丸で確認するので外す)
+    /// v5.0.58: 「確認・変更」の上に出すAIからの質問(図面全体)。板厚の質問と、注意とほぼ同じ文は外す
+    static func drawingQuestions(_ qs: [String], notes: [String]) -> [String] {
+        func norm(_ s: String) -> String {
+            s.filter { !$0.isWhitespace && !"・。、,.「」『』()()".contains($0) }
+        }
+        let ns = notes.map(norm).filter { $0.count >= 8 }
+        var seen = Set<String>()
+        return qs.filter { q in
+            let n = norm(q)
+            guard !n.isEmpty, !q.contains("板厚"), !seen.contains(n) else { return false }
+            seen.insert(n)
+            return !ns.contains { $0.contains(n) || n.contains($0) }
+        }
+    }
+
     static func checkNotes(_ p: Part, _ built: BuiltPart) -> [String] {
         guard p.importedDXF == nil else { return [] }
         let holeNotes = holeCheckNotes(p)

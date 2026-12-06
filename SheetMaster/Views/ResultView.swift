@@ -51,14 +51,7 @@ struct ResultView: View {
                     // v4.0: 確認の進み具合・加工済みの印・色の意味(別の小さな画面部品にした)
                     ResultStatusBar(drawingID: drawingID)
 
-                    if !d.questions.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("確認してください").font(.subheadline.bold()).foregroundStyle(.orange)
-                            ForEach(d.questions, id: \.self) { Text("・" + $0).font(.footnote) }
-                        }
-                        .padding().frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
-                    }
+                    // v5.0.58: 「確認してください」(AIからの質問)は、ここではなく「確認・変更」の画面の上に移した
 
                     if laser.isEmpty {
                         Text("板の部品が見つかりませんでした。写真を撮り直すか、下の「元の図面を見る」で写真を確認してください。")
