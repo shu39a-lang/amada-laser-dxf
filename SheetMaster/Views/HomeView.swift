@@ -55,6 +55,10 @@ struct HomeView: View {
     @AppStorage("photoCountPrev") private var photoCountPrev = 0
     /// v5.0.0: プランの画面
     @State private var showPlan = false
+    /// v5.0.56: 容量が少なくなったときの案内(3日に1回まで)と、写真を移す画面
+    @AppStorage("storageWarnAt") private var storageWarnAt: Double = 0
+    @State private var storageWarning: String?
+    @State private var showDataMove = false
     /// v5.0.0: 図面の写真をAIに送ることへの同意(初回だけ)
     @State private var askConsent = false
 
@@ -350,7 +354,20 @@ struct HomeView: View {
                     .accessibilityLabel("設定")
             }
         }
-        .onAppear { rollPhotoMonth() }
+        .onAppear { rollPhotoMonth(); checkStorage() }
+        .alert("\(StorageCheck.deviceName)の空きが少なくなっています", isPresented: Binding(
+            get: { storageWarning != nil }, set: { if !$0 { storageWarning = nil } })) {
+            Button("写真を移す") { storageWarning = nil; showDataMove = true }
+            Button("あとで", role: .cancel) { storageWarning = nil }
+        } message: {
+            Text(storageWarning ?? "")
+        }
+        .sheet(isPresented: $showDataMove) {
+            NavigationStack {
+                DataMoveView()
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { showDataMove = false } } }
+            }
+        }
         .onChange(of: picks) { _, newValue in
             Task {
                 var out: [UIImage] = []
@@ -539,6 +556,15 @@ struct HomeView: View {
     }
 
     /// 月が変わっていたら、今月の枚数を0に戻す(先月の分は「先月」に残す)
+    /// v5.0.56: 端末の空きが少ない・アプリのデータが多いときに、写真の移動を案内する(3日に1回まで)
+    private func checkStorage() {
+        let now = Date().timeIntervalSince1970
+        guard now - storageWarnAt > 3 * 86_400 else { return }
+        guard let s = StorageCheck.status(store: store), StorageCheck.needsWarning(s) else { return }
+        storageWarnAt = now
+        storageWarning = StorageCheck.warningText(s)
+    }
+
     private func rollPhotoMonth() {
         let now = Date()
         let key = Self.monthKey(now)
@@ -800,7 +826,7 @@ struct HelpView: View {
             "図面は無料で\(PlanConfig.freeDrawings)件まで作れます(アプリの自動読み取り・Claudeのチャットの答え・パソコンのDXFの取り込みの、どれでも1件)。無料の間はAPIキーがなくても自動読み取りが使えます",
             "無料の分を使い切ると、次に読み取ろうとしたときにプランの画面が自動で開きます。月額\(PlanConfig.monthlyPriceText)か年額\(PlanConfig.yearlyPriceText)のプランを選んで購入します(右上の歯車 →「プラン」からも開けます)",
             "プランを購入したら、Claude のAPIキーを購入して(Anthropic で前払い)、プランの画面の下か、歯車 →「Claude APIキー」に入れて保存します。Claudeのチャットで読む方法なら、キーは要りません",
-            "歯車 →「曲げ控除表」を、会社の曲げ控除表の数値に入れ替えます(初期値は仮の値。入れ替えたら「仮マークをすべて外す」)",
+            "歯車 →「曲げ控除表」を確かめます。初期値はアマダ公表の伸び補正値(参考値)です。会社の曲げ控除表があれば、その数値に入れ替えて「仮マークをすべて外す」を押します。いらない行は右端のゴミ箱で消せます",
             "歯車 →「タップ下穴表」で下穴の径を確かめます(例: M3 → φ2.5)",
             "DXFをメールで送るときは、歯車 →「メール送信の設定」で送り先を登録します(いくつでも登録できます)",
         ]),
@@ -852,6 +878,15 @@ struct HelpView: View {
             "前に読んだ図面は、検索欄に図番・製番・品名・会社名のどれか1つ(一部だけでもよい)を入れると探せます。一覧は10件ずつ出て、「さらに10件表示」で続きが出ます",
             "いらない図面は、一覧の行を左へスワイプすると削除できます(写真も一緒に消えます)",
         ]),
+        Topic(title: "容量が少なくなったら(写真をUSB・パソコンへ移す)", icon: "externaldrive", items: [
+            "図面の写真は1件あたり数MBあり、使い続けると iPhone・iPad の容量を使います。空きが端末の全体の10%を切るか、このアプリのデータが全体の5%を超えると、最初の画面に「空きが少なくなっています」と案内が出ます(3日に1回まで)",
+            "案内の「写真を移す」か、歯車 →「保存しているデータ」→「写真・DXFをUSB・パソコンへ移す」を開きます。今の空きと、写真・DXFの量が出ます",
+            "「移す図面」で、30日・60日・90日より前、または すべて を選びます",
+            "「① 写真とDXFを書き出す」を押し、保存先を選びます。「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真・作ったDXF・一覧表(一覧.csv、Excelで開けます)が入ります",
+            "USBメモリへ直接入れるとき: USB-Cの iPhone(15以降)・iPad はUSB-Cのメモリを挿して、保存先でUSBメモリを選びます。Lightningの iPhone(14以前)は「Lightning - USB 3カメラアダプタ」(Apple純正)が必要です。USBメモリは exFAT 形式のものを使います(NTFS形式には書き込めません)",
+            "パソコンへ移すとき: 保存先で OneDrive か Googleドライブを選び、パソコンで同じ場所を開いて保存します。パソコンからUSBメモリへも入れられます",
+            "書き出した先に写真が入っていることを確かめてから、「② 書き出した写真を消す」で iPhone・iPad の写真を消します。消えるのは写真だけで、図面の記録(数値・部品)とDXFは残ります。写真を消した図面は「図面と見比べる」が使えなくなります",
+        ]),
         Topic(title: "注意点", icon: "exclamationmark.triangle", items: [
             "AIの読み取りには推定が入ります。オレンジの「要確認」、赤の「必須」の所は、必ず図面と見比べて直してください",
             "板厚が決まっていない部品は DXF を作れません。「確認・変更」で板厚を入れてから作ります",
@@ -868,7 +903,7 @@ struct HelpView: View {
             "会社のパソコンでは、ZIPを右クリック →「すべて展開」してから使います",
             "アマダのソフトで DXF を読み込み、割付と加工条件を設定します",
             "ファイル名は「材質_板厚_図番_部品_x枚数.dxf」。_x2 は2枚必要という意味。_MIRROR 付きは勝手違い(左右反転)",
-            "DXFは古いソフトでも読める形式(R12)・単位mm・原点は左下・切る線は CUT レイヤーです。曲げ線は、歯車 →「DXF」でオンにしたときだけ BEND レイヤーに入ります",
+            "DXFは古いソフトでも読める形式(R12)・単位mm・原点は左下・切る線は CUT レイヤーです。曲げ線は入りません(切る線と間違えて切られないため)",
             "歯車 →「DXF」→「読み込むソフト」は、ふだんは「国内大手」のままにします(アマダ・三菱・トルンプ・マザックなど)。読み込めない・線がつながらないと言われたときだけ「海外製・その他」に切り替えます",
             "図面は取引先の大切な情報です。送り先を間違えないようにしてください",
         ]),

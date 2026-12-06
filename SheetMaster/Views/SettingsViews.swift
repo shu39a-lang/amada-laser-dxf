@@ -79,10 +79,16 @@ struct SettingsView: View {
             Section {
                 LabeledContent("保存している図面", value: "\(store.drawings.count)件")
                 LabeledContent("写真・記録の大きさ", value: "約\(store.storageMB())MB")
+                // v5.0.56: 写真・DXFを USBメモリ・パソコンへ移す
+                NavigationLink {
+                    DataMoveView()
+                } label: {
+                    Label("写真・DXFをUSB・パソコンへ移す", systemImage: "externaldrive")
+                }
             } header: {
                 Text("保存しているデータ")
             } footer: {
-                Text("容量の大半は図面の写真です(1件あたり数MB)。いらない図面は、最初の画面の一覧で行を左へスワイプすると削除できます(写真も一緒に消えます)。")
+                Text("容量の大半は図面の写真です(1件あたり数MB)。古い図面の写真は「写真・DXFをUSB・パソコンへ移す」で書き出してから消すと、空きを増やせます。いらない図面は、最初の画面の一覧で行を左へスワイプすると削除できます(写真も一緒に消えます)。")
             }
             Section {
                 // v5.0.19: 「会社のパソコンへの送り方」は外した(使い方の画面にまとめた)。バージョンはここだけ
@@ -830,5 +836,279 @@ enum DXFMail {
         lines.append("")
         lines.append("SHEET MASTER " + AppInfo.version + " から送信")
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - v5.0.56 容量が少なくなったときの案内と、写真・DXFの書き出し(USB・パソコンへ移す)
+
+enum StorageCheck {
+    struct Status {
+        let free: Int64      // 端末の空き
+        let total: Int64     // 端末の全体の容量
+        let photos: Int64    // このアプリの図面の写真
+        let documents: Int64 // このアプリのDXFなど(「ファイル」アプリに見える所)
+        var appBytes: Int64 { photos + documents }
+    }
+
+    static var deviceName: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+    static func folderBytes(_ url: URL) -> Int64 {
+        let fm = FileManager.default
+        guard let en = fm.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let u as URL in en {
+            if let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true {
+                total += Int64(v.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    static func fileBytes(_ url: URL) -> Int64 {
+        Int64((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
+    }
+
+    static func status(store: AppStore) -> Status? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let v = try? home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]),
+              let free = v.volumeAvailableCapacityForImportantUsage, let total = v.volumeTotalCapacity else { return nil }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return Status(free: free, total: Int64(total), photos: folderBytes(store.imagesDir), documents: folderBytes(docs))
+    }
+
+    /// 案内を出す目安: 端末の空きが全体の10%未満(最低でも2GB)、または このアプリのデータが端末の容量の5%以上
+    ///  (例: 128GBの端末なら、空きが12.8GBを切るか、アプリのデータが6.4GBを超えたら)
+    static func needsWarning(_ s: Status) -> Bool {
+        let freeLimit = max(Int64(2_000_000_000), s.total / 10)
+        return s.free < freeLimit || s.appBytes > s.total / 20
+    }
+
+    static func size(_ b: Int64) -> String {
+        if b >= 1_000_000_000 { return String(format: "%.1fGB", Double(b) / 1_000_000_000) }
+        return "\(max(0, b / 1_000_000))MB"
+    }
+
+    static func warningText(_ s: Status) -> String {
+        "\(deviceName)の空きは \(size(s.free))(全体 \(size(s.total)))、SHEET MASTER の写真・データは \(size(s.appBytes)) です。\n古い図面の写真を USBメモリやパソコンへ移すと、空きを増やせます。"
+    }
+}
+
+/// 写真・DXFを USBメモリ・パソコンへ移す画面(設定と、容量の案内から開く)
+struct DataMoveView: View {
+    @Environment(AppStore.self) private var store
+    /// 何日より前の図面を移すか(0 = すべて)
+    @AppStorage("moveRangeDays") private var range = 30
+    @State private var status: StorageCheck.Status?
+    @State private var exportURL: URL?
+    @State private var working = false
+    @State private var askDeleteAfterExport = false
+    @State private var askDelete = false
+    @State private var message: String?
+
+    private var targets: [DrawingRecord] {
+        let limit = Date().addingTimeInterval(-Double(range) * 86_400)
+        return store.drawings.filter { !$0.imageFiles.isEmpty && (range == 0 || $0.createdAt < limit) }
+    }
+
+    private var targetBytes: Int64 {
+        targets.reduce(0) { sum, r in
+            sum + r.imageFiles.reduce(0) { $0 + StorageCheck.fileBytes(store.imagesDir.appendingPathComponent($1)) }
+        }
+    }
+
+    var body: some View {
+        let dev = StorageCheck.deviceName
+        List {
+            Section {
+                if let s = status {
+                    LabeledContent("\(dev)の空き", value: StorageCheck.size(s.free))
+                    LabeledContent("\(dev)の全体", value: StorageCheck.size(s.total))
+                    LabeledContent("図面の写真", value: StorageCheck.size(s.photos))
+                    LabeledContent("DXFなど", value: StorageCheck.size(s.documents))
+                    if StorageCheck.needsWarning(s) {
+                        Text("空きが少なくなっています。下の手順で古い写真を移してください。")
+                            .font(.footnote.bold()).foregroundStyle(.orange)
+                    }
+                } else {
+                    Text("容量を調べられませんでした").foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("今の容量")
+            } footer: {
+                Text("空きが\(dev)の全体の10%を切るか、このアプリのデータが全体の5%を超えると、最初の画面に移動の案内が出ます(3日に1回まで)。")
+            }
+
+            Section {
+                Picker("移す図面", selection: $range) {
+                    Text("30日より前").tag(30)
+                    Text("60日より前").tag(60)
+                    Text("90日より前").tag(90)
+                    Text("すべて").tag(0)
+                }
+                LabeledContent("対象", value: "\(targets.count)件・写真 約\(StorageCheck.size(targetBytes))")
+                Button {
+                    makeExport()
+                } label: {
+                    Label(working ? "準備中…" : "① 写真とDXFを書き出す", systemImage: "externaldrive.badge.plus")
+                }
+                .disabled(working || (targets.isEmpty && !hasDXF))
+                Button(role: .destructive) {
+                    askDelete = true
+                } label: {
+                    Label("② 書き出した写真を\(dev)から消す", systemImage: "trash")
+                }
+                .disabled(targets.isEmpty)
+            } header: {
+                Text("写真を移して空きを作る")
+            } footer: {
+                Text("①を押すと保存先を選ぶ画面が出ます。USBメモリ・OneDrive・Googleドライブ・「このiPhone内」などを選びます。\n「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真(図面写真)・作ったDXF(DXF)・一覧表(一覧.csv、Excelで開けます)が入ります。\n②で消すのは写真だけです。図面の記録(数値・部品)とDXFは残るので、検索やDXFの作り直しはできます。写真を消した図面は「図面と見比べる」が使えなくなります。")
+            }
+
+            Section {
+                guideRow("1", "USBメモリへ直接: USB-Cの iPhone(15以降)・iPad は、USB-Cのメモリを挿して、①の保存先で USBメモリを選びます。Lightningの iPhone(14以前)は「Lightning - USB 3カメラアダプタ」(Apple純正)が必要です")
+                guideRow("2", "USBメモリは「exFAT」形式のものを使います(Windowsでよく使う「NTFS」形式には iPhone・iPad から書き込めません。パソコンで exFAT に初期化できます)")
+                guideRow("3", "パソコン経由: ①の保存先で OneDrive か Googleドライブを選び、パソコンで同じ場所を開いて保存します。パソコンから USBメモリにも入れられます")
+                guideRow("4", "パソコンやUSBメモリで、写真とDXFが入っていることを確かめてから、②で\(dev)の写真を消します")
+            } header: {
+                Text("移し方")
+            }
+        }
+        .smScreen()
+        .navigationTitle("写真・DXFを移す")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { status = StorageCheck.status(store: store) }
+        .sheet(isPresented: Binding(get: { exportURL != nil }, set: { if !$0 { cleanupExport() } })) {
+            if let url = exportURL {
+                FolderExporter(url: url) { ok in
+                    cleanupExport()
+                    if ok {
+                        if !targets.isEmpty { askDeleteAfterExport = true } else { message = "書き出しました。" }
+                    }
+                }
+                .ignoresSafeArea()
+            }
+        }
+        .confirmationDialog("書き出しました", isPresented: $askDeleteAfterExport, titleVisibility: .visible) {
+            Button("\(dev)から写真を消す(\(targets.count)件)", role: .destructive) { deletePhotos() }
+            Button("今は消さない(あとで②で消す)", role: .cancel) {}
+        } message: {
+            Text("書き出した先に写真が入っていることを確かめてから消すと安心です。")
+        }
+        .confirmationDialog("\(targets.count)件の図面の写真を\(dev)から消しますか?", isPresented: $askDelete, titleVisibility: .visible) {
+            Button("写真を消す", role: .destructive) { deletePhotos() }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text("先に①で書き出して、USBメモリやパソコンに入っていることを確かめてください。消した写真は元に戻せません(図面の記録とDXFは残ります)。")
+        }
+        .alert("お知らせ", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("OK") { message = nil }
+        } message: {
+            Text(message ?? "")
+        }
+    }
+
+    private var hasDXF: Bool {
+        FileManager.default.fileExists(atPath: Exporter.dxfRoot.path)
+    }
+
+    private func guideRow(_ n: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\(n).").font(.subheadline.bold().monospacedDigit()).foregroundStyle(Theme.redText)
+            Text(text).font(.subheadline)
+        }
+    }
+
+    /// 書き出す中身を一時フォルダに作る(写真は「ハードリンク」なので、空きが少なくても容量を使わない)
+    private func makeExport() {
+        working = true
+        let fm = FileManager.default
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd_HHmm"
+        let root = fm.temporaryDirectory.appendingPathComponent("SHEETMASTER_書き出し_\(f.string(from: Date()))", isDirectory: true)
+        try? fm.removeItem(at: root)
+        do {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true)
+            let photoRoot = root.appendingPathComponent("図面写真", isDirectory: true)
+            let day = DateFormatter()
+            day.locale = Locale(identifier: "en_US_POSIX")
+            day.dateFormat = "yyyy-MM-dd"
+            var csv = "\u{FEFF}作った日,会社,図番,品名,製番,写真の枚数,フォルダ\r\n"
+            var used = Set<String>()
+            for r in targets.sorted(by: { $0.createdAt < $1.createdAt }) {
+                let label = [r.drawingNumber, r.title].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "図面"
+                var name = Exporter.safe("\(day.string(from: r.createdAt))_\(label)")
+                if used.contains(name) { name += "_" + String(r.id.uuidString.prefix(4)) }
+                used.insert(name)
+                let dir = photoRoot.appendingPathComponent(name, isDirectory: true)
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                var n = 0
+                for file in r.imageFiles {
+                    let src = store.imagesDir.appendingPathComponent(file)
+                    guard fm.fileExists(atPath: src.path) else { continue }
+                    n += 1
+                    let dst = dir.appendingPathComponent("写真\(n).jpg")
+                    if (try? fm.linkItem(at: src, to: dst)) == nil { try fm.copyItem(at: src, to: dst) }
+                }
+                func q(_ s: String?) -> String { "\"" + (s ?? "").replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
+                csv += [q(day.string(from: r.createdAt)), q(r.company), q(r.drawingNumber), q(r.title), q(r.productNumber),
+                        "\(n)", q(name)].joined(separator: ",") + "\r\n"
+            }
+            if !targets.isEmpty {
+                try csv.data(using: .utf8)?.write(to: root.appendingPathComponent("一覧.csv"))
+            }
+            // 作ったDXF(会社・素材・板厚のフォルダのまま)
+            if hasDXF {
+                try fm.copyItem(at: Exporter.dxfRoot, to: root.appendingPathComponent("DXF", isDirectory: true))
+            }
+            working = false
+            exportURL = root
+        } catch {
+            working = false
+            try? fm.removeItem(at: root)
+            message = "書き出しの準備ができませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    private func cleanupExport() {
+        if let u = exportURL { try? FileManager.default.removeItem(at: u) }
+        exportURL = nil
+    }
+
+    private func deletePhotos() {
+        let ids = Set(targets.map(\.id))
+        let count = ids.count
+        for i in store.drawings.indices where ids.contains(store.drawings[i].id) {
+            for f in store.drawings[i].imageFiles {
+                try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f))
+            }
+            store.drawings[i].imageFiles = []
+        }
+        store.save()
+        status = StorageCheck.status(store: store)
+        message = "\(count)件の図面の写真を消しました。図面の記録とDXFは残っています。"
+    }
+}
+
+/// フォルダを「ファイル」の保存先(USBメモリ・OneDrive など)へコピーして書き出す
+struct FolderExporter: UIViewControllerRepresentable {
+    let url: URL
+    let done: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let vc = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
+        vc.delegate = context.coordinator
+        return vc
+    }
+
+    func updateUIViewController(_ uiViewController: UIDocumentPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let done: (Bool) -> Void
+        init(done: @escaping (Bool) -> Void) { self.done = done }
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(true) }
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(false) }
     }
 }
