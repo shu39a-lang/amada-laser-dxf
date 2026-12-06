@@ -40,12 +40,20 @@ enum DXFCheck {
         let loopPts = oc.loops.map { sampleLoop($0) }
         guard let mainIndex = loopPts.indices.max(by: { area(loopPts[$0]) < area(loopPts[$1]) }) else { return out }
         let outline = loopPts[mainIndex]
-        if oc.loops.count > 1 {
-            out.append(Issue(level: .warn, text: "外形の輪郭が\(oc.loops.count)つあります(板が離れている、または線が二重になっていないか確認)"))
-        }
-
         // 2) 穴の形を集める(円はそのまま、長穴・角穴などは線をつないで1つの形にする)
         var shapes: [HoleShape] = []
+        // 外形の中にある別の輪郭は穴(取り込んだDXFは、穴の線も外形の線に入っている)
+        var separate = 0
+        for (i, pts) in loopPts.enumerated() where i != mainIndex {
+            if pts.allSatisfy({ Geometry.pointInPolygon($0, outline) }) {
+                shapes.append(HoleShape(points: pts, circle: nil))
+            } else {
+                separate += 1
+            }
+        }
+        if separate > 0 {
+            out.append(Issue(level: .warn, text: "外形の輪郭が\(separate + 1)つあります(板が離れている、または線が二重になっていないか確認)"))
+        }
         let hc = DXFWriter.chain(b.holes)
         for loop in hc.loops {
             let pts = sampleLoop(loop)
