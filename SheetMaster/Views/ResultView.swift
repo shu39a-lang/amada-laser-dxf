@@ -51,6 +51,9 @@ struct ResultView: View {
                     // v4.0: 確認の進み具合・加工済みの印・色の意味(別の小さな画面部品にした)
                     ResultStatusBar(drawingID: drawingID)
 
+                    // v5.0.61: 写真をUSB・パソコンへ移して消してあれば「写真を戻す」
+                    PhotoRestoreBanner(drawingID: drawingID)
+
                     // v5.0.58: 「確認してください」(AIからの質問)は、ここではなく「確認・変更」の画面の上に移した
 
                     if laser.isEmpty {

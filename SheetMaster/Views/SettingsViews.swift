@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import MessageUI
+import UniformTypeIdentifiers
 
 // MARK: - 設定(歯車ボタンから)
 
@@ -967,6 +968,9 @@ struct DataMoveView: View {
     @State private var message: String?
     /// v5.0.59: ①を押したら、先に保存先の選び方を案内する
     @State private var showGuide = false
+    /// v5.0.61: ③ 書き出した写真を戻す
+    @State private var showRestoreGuide = false
+    @State private var pickRestoreFolder = false
 
     private var targets: [DrawingRecord] {
         let limit = Date().addingTimeInterval(-Double(range) * 86_400)
@@ -1021,10 +1025,15 @@ struct DataMoveView: View {
                     Label("② 書き出した写真を\(dev)から消す", systemImage: "trash")
                 }
                 .disabled(targets.isEmpty)
+                Button {
+                    showRestoreGuide = true
+                } label: {
+                    Label("③ 書き出した写真を戻す", systemImage: "arrow.uturn.backward.circle")
+                }
             } header: {
                 Text("写真を移して空きを作る")
             } footer: {
-                Text("①を押すと、保存先の選び方の案内のあと、保存先を選ぶ画面が出ます。USBメモリ・OneDrive・Googleドライブを選んで、右上の「保存」を押します(「\(ExportGuide.inside)」に保存しても空きは増えません)。\n「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真(図面写真)・作ったDXF(DXF)・一覧表(一覧.csv、Excelで開けます)が入ります。\n②で消すのは写真だけです。図面の記録(数値・部品)とDXFは残るので、検索やDXFの作り直しはできます。写真を消した図面は「図面と見比べる」が使えなくなります。")
+                Text("①を押すと、保存先の選び方の案内のあと、保存先を選ぶ画面が出ます。USBメモリ・OneDrive・Googleドライブを選んで、右上の「保存」を押します(「\(ExportGuide.inside)」に保存しても空きは増えません)。\n「SHEETMASTER_書き出し_日付」のフォルダに、図面ごとの写真(図面写真)・作ったDXF(DXF)・一覧表(一覧.csv、Excelで開けます)が入ります。\n②で消すのは写真だけです。図面の記録(数値・部品)とDXFは残るので、検索やDXFの作り直しはできます。写真を消した図面は「図面と見比べる」が使えなくなります。\n③で、書き出したフォルダから写真を戻せます(写真が消えている図面にだけ戻します)。1件だけ戻すときは、その図面を開いて「写真を戻す」を押します。")
             }
 
             Section {
@@ -1040,6 +1049,18 @@ struct DataMoveView: View {
         .navigationTitle("写真・DXFを移す")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { status = StorageCheck.status(store: store) }
+        .alert("写真を戻す", isPresented: $showRestoreGuide) {
+            Button("フォルダを選ぶ") { pickRestoreFolder = true }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text("次の画面で、USBメモリ・OneDrive などに書き出した「SHEETMASTER_書き出し_日付」のフォルダを選び、右上の「開く」を押します。写真が消えている図面にだけ写真を戻します。\n全部戻すと容量がまた増えます。見直したい図面だけなら、その図面を開いて「写真を戻す」を使ってください。")
+        }
+        .fileImporter(isPresented: $pickRestoreFolder, allowedContentTypes: [.folder]) { result in
+            guard case .success(let url) = result else { return }
+            let r = PhotoRestorer.restore(from: url, store: store)
+            status = StorageCheck.status(store: store)
+            message = r.summary
+        }
         .alert("保存先の選び方", isPresented: $showGuide) {
             Button("保存先を選ぶ") { makeExport() }
             Button("やめる", role: .cancel) {}
@@ -1102,8 +1123,9 @@ struct DataMoveView: View {
             let day = DateFormatter()
             day.locale = Locale(identifier: "en_US_POSIX")
             day.dateFormat = "yyyy-MM-dd"
-            var csv = "\u{FEFF}作った日,会社,図番,品名,製番,写真の枚数,フォルダ\r\n"
+            var csv = "\u{FEFF}作った日,会社,図番,品名,製番,写真の枚数,フォルダ,ID\r\n"
             var used = Set<String>()
+            var manifest: [PhotoRestorer.Entry] = []
             for r in targets.sorted(by: { $0.createdAt < $1.createdAt }) {
                 let label = [r.drawingNumber, r.title].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "図面"
                 var name = Exporter.safe("\(day.string(from: r.createdAt))_\(label)")
@@ -1112,19 +1134,28 @@ struct DataMoveView: View {
                 let dir = photoRoot.appendingPathComponent(name, isDirectory: true)
                 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
                 var n = 0
+                var files: [String] = []
                 for file in r.imageFiles {
                     let src = store.imagesDir.appendingPathComponent(file)
                     guard fm.fileExists(atPath: src.path) else { continue }
                     n += 1
                     let dst = dir.appendingPathComponent("写真\(n).jpg")
                     if (try? fm.linkItem(at: src, to: dst)) == nil { try fm.copyItem(at: src, to: dst) }
+                    files.append(dst.lastPathComponent)
                 }
+                manifest.append(PhotoRestorer.Entry(id: r.id, folder: name, files: files,
+                                                    drawingNumber: r.drawingNumber, title: r.title, createdAt: r.createdAt))
                 func q(_ s: String?) -> String { "\"" + (s ?? "").replacingOccurrences(of: "\"", with: "\"\"") + "\"" }
                 csv += [q(day.string(from: r.createdAt)), q(r.company), q(r.drawingNumber), q(r.title), q(r.productNumber),
-                        "\(n)", q(name)].joined(separator: ",") + "\r\n"
+                        "\(n)", q(name), r.id.uuidString].joined(separator: ",") + "\r\n"
             }
             if !targets.isEmpty {
                 try csv.data(using: .utf8)?.write(to: root.appendingPathComponent("一覧.csv"))
+                // v5.0.61: 写真を戻すときの目印(どのフォルダがどの図面か)
+                let enc = JSONEncoder()
+                enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+                enc.dateEncodingStrategy = .iso8601
+                try enc.encode(manifest).write(to: root.appendingPathComponent(PhotoRestorer.manifestName))
             }
             // 作ったDXF(会社・素材・板厚のフォルダのまま)
             if hasDXF {
@@ -1152,6 +1183,7 @@ struct DataMoveView: View {
                 try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f))
             }
             store.drawings[i].imageFiles = []
+            store.drawings[i].photosMovedAt = Date()
         }
         store.save()
         status = StorageCheck.status(store: store)
@@ -1179,5 +1211,165 @@ struct FolderExporter: UIViewControllerRepresentable {
         init(done: @escaping (Bool) -> Void) { self.done = done }
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { done(true) }
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done(false) }
+    }
+}
+
+
+// MARK: - v5.0.61 書き出した写真を戻す
+
+enum PhotoRestorer {
+    static let manifestName = "写真の目印.json"
+
+    struct Entry: Codable {
+        var id: UUID
+        var folder: String
+        var files: [String]
+        var drawingNumber: String
+        var title: String
+        var createdAt: Date
+    }
+
+    struct Result {
+        var restored = 0      // 写真を戻した図面
+        var already = 0       // もう写真がある図面(そのまま)
+        var notFound = 0      // アプリに図面が無い・どの図面か分からないフォルダ
+        var noFolder = false  // 写真のフォルダが見つからない
+
+        var summary: String {
+            if noFolder {
+                return "写真のフォルダが見つかりませんでした。「SHEETMASTER_書き出し_日付」のフォルダ(または、その中の「図面写真」の図面ごとのフォルダ)を選んでください。"
+            }
+            var s = "\(restored)件の図面に写真を戻しました。"
+            if already > 0 { s += "\nもう写真がある図面 \(already)件は、そのままにしました。" }
+            if notFound > 0 { s += "\nどの図面か分からなかったフォルダ \(notFound)件は戻していません(アプリから図面を消した・同じ日に同じ図番が複数ある、など)。" }
+            return s
+        }
+    }
+
+    /// 写真を戻す。`picked` は「SHEETMASTER_書き出し_日付」・「図面写真」・図面ごとのフォルダのどれか。
+    /// `only` を渡すとその図面だけ(図面ごとのフォルダを選んだときは、名前が違っても戻す)
+    @MainActor static func restore(from picked: URL, store: AppStore, only: UUID? = nil) -> Result {
+        let fm = FileManager.default
+        let access = picked.startAccessingSecurityScopedResource()
+        defer { if access { picked.stopAccessingSecurityScopedResource() } }
+        var result = Result()
+
+        func jpgs(in dir: URL) -> [URL] {
+            let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+            return items.filter { ["jpg", "jpeg", "png", "heic"].contains($0.pathExtension.lowercased()) }
+                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        }
+        func subfolders(of dir: URL) -> [URL] {
+            let items = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+            return items.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        }
+
+        // 1. どの写真をどの図面に戻すかの組み合わせを作る
+        var pairs: [(UUID?, String, [URL])] = []   // (図面のID・分からなければ nil, フォルダ名, 写真)
+        let manifestURL = picked.appendingPathComponent(manifestName)
+        let photoRoot = picked.appendingPathComponent("図面写真", isDirectory: true)
+        if let data = try? Data(contentsOf: manifestURL) {
+            let dec = JSONDecoder()
+            dec.dateDecodingStrategy = .iso8601
+            let entries = (try? dec.decode([Entry].self, from: data)) ?? []
+            for e in entries {
+                let dir = photoRoot.appendingPathComponent(e.folder, isDirectory: true)
+                pairs.append((e.id, e.folder, jpgs(in: dir)))
+            }
+        } else if fm.fileExists(atPath: photoRoot.path) {
+            for dir in subfolders(of: photoRoot) { pairs.append((nil, dir.lastPathComponent, jpgs(in: dir))) }
+        } else if !jpgs(in: picked).isEmpty {
+            // 図面ごとのフォルダを直接選んだ
+            pairs.append((only, picked.lastPathComponent, jpgs(in: picked)))
+        } else {
+            let subs = subfolders(of: picked)
+            if subs.contains(where: { !jpgs(in: $0).isEmpty }) {
+                // 「図面写真」のフォルダを選んだ
+                for dir in subs { pairs.append((nil, dir.lastPathComponent, jpgs(in: dir))) }
+            }
+        }
+        pairs = pairs.filter { !$0.2.isEmpty }
+        if pairs.isEmpty { result.noFolder = true; return result }
+
+        // 2. 目印の無い(古い版で書き出した)フォルダは「日付_図番」で図面を探す
+        let day = DateFormatter()
+        day.locale = Locale(identifier: "en_US_POSIX")
+        day.dateFormat = "yyyy-MM-dd"
+        func findByName(_ folder: String) -> UUID? {
+            let matches = store.drawings.filter { r in
+                let label = [r.drawingNumber, r.title].first { !$0.trimmingCharacters(in: .whitespaces).isEmpty } ?? "図面"
+                let base = Exporter.safe("\(day.string(from: r.createdAt))_\(label)")
+                return folder == base || folder == base + "_" + String(r.id.uuidString.prefix(4))
+            }
+            return matches.count == 1 ? matches[0].id : nil
+        }
+
+        // 3. 写真を写す(写真が消えている図面にだけ)
+        for (id, folder, files) in pairs {
+            guard let target = id ?? findByName(folder) else { result.notFound += 1; continue }
+            if let only, only != target { continue }
+            guard let i = store.drawings.firstIndex(where: { $0.id == target }) else { result.notFound += 1; continue }
+            if !store.drawings[i].imageFiles.isEmpty { result.already += 1; continue }
+            var names: [String] = []
+            for f in files {
+                let name = UUID().uuidString + "." + (f.pathExtension.isEmpty ? "jpg" : f.pathExtension.lowercased())
+                if (try? fm.copyItem(at: f, to: store.imagesDir.appendingPathComponent(name))) != nil { names.append(name) }
+            }
+            guard !names.isEmpty else { result.notFound += 1; continue }
+            store.drawings[i].imageFiles = names
+            store.drawings[i].photosMovedAt = nil
+            result.restored += 1
+        }
+        if let only, result.restored == 0, result.already == 0, result.notFound == 0,
+           !store.drawings.contains(where: { $0.id == only && !$0.imageFiles.isEmpty }) {
+            result.notFound = 1
+        }
+        store.save()
+        return result
+    }
+}
+
+/// 図面の画面: 写真をUSB・パソコンへ移して消してあるときに出す「写真を戻す」
+struct PhotoRestoreBanner: View {
+    @Environment(AppStore.self) private var store
+    let drawingID: UUID
+    @State private var showGuide = false
+    @State private var pick = false
+    @State private var message: String?
+
+    var body: some View {
+        if let d = store.drawings.first(where: { $0.id == drawingID }), d.imageFiles.isEmpty, let moved = d.photosMovedAt {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("この図面の写真は、\(moved.formatted(date: .numeric, time: .omitted)) にUSB・パソコンへ移してあります", systemImage: "externaldrive")
+                    .font(.footnote.bold())
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    showGuide = true
+                } label: {
+                    Label("写真を戻す", systemImage: "arrow.uturn.backward.circle")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.smRaised)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
+            .alert("写真を戻す", isPresented: $showGuide) {
+                Button("フォルダを選ぶ") { pick = true }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text("次の画面で、書き出した「SHEETMASTER_書き出し_日付」のフォルダ(または、その中の「図面写真」にある、この図面のフォルダ)を選んで、右上の「開く」を押します。")
+            }
+            .fileImporter(isPresented: $pick, allowedContentTypes: [.folder]) { result in
+                guard case .success(let url) = result else { return }
+                let r = PhotoRestorer.restore(from: url, store: store, only: drawingID)
+                message = r.restored > 0 ? "写真を戻しました。「図面と見比べる」が使えます。" : r.summary
+            }
+            .alert("お知らせ", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button("OK") { message = nil }
+            } message: {
+                Text(message ?? "")
+            }
+        }
     }
 }

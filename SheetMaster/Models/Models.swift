@@ -342,6 +342,8 @@ struct DrawingRecord: Codable, Hashable, Identifiable {
     var notes: [String] = []
     var questions: [String] = []
     var imageFiles: [String] = []
+    /// v5.0.61: 写真をUSB・パソコンへ書き出して端末から消した日(戻すと nil)
+    var photosMovedAt: Date? = nil
     var parts: [Part] = []
     var appVersion: String = AppInfo.version
     var analysis: String = ""
@@ -430,7 +432,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.60"
+    static let version = "5.0.61"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)
