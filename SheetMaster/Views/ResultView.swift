@@ -15,6 +15,8 @@ struct ResultView: View {
     @State private var comparing: PartRef?
     @State private var addingPart = false
     @State private var showExport = false
+    /// v5.0.64: DXFを作る前の自動チェックで見つかった問題
+    @State private var checkResults: [DXFCheck.PartIssues] = []
     @State private var showOriginal = false
     /// v3.6
     @State private var makingShape = false
@@ -128,7 +130,9 @@ struct ResultView: View {
                     } label: {
                         Label("部品の分け方に戻る(まとめる・複製・読み直し)", systemImage: "list.bullet.rectangle")
                     }
-                    .padding(.bottom, 90)
+                    // v5.0.64: この図面について問い合わせる(写真と読み取りの記録を付ける)
+                    SupportButton(drawingID: drawingID, title: "この図面について問い合わせる")
+                        .padding(.bottom, 90)
                 }
                 .padding()
             }
@@ -157,7 +161,13 @@ struct ResultView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Button {
-                        showExport = true
+                        // v5.0.64: 先に形を自動で点検し、「問題」があれば知らせる(注意だけなら、そのまま作る)
+                        let found = DXFCheck.checkParts(laser.filter { $0.include }, settings: store.settings)
+                        if found.contains(where: { $0.issues.contains { $0.level == .error } }) {
+                            checkResults = found
+                        } else {
+                            showExport = true
+                        }
                     } label: {
                         HStack {
                             Spacer()
@@ -217,6 +227,14 @@ struct ResultView: View {
             }
             .navigationDestination(isPresented: $showExport) {
                 ExportView(drawingID: drawingID)
+            }
+            .sheet(isPresented: Binding(get: { !checkResults.isEmpty }, set: { if !$0 { checkResults = [] } })) {
+                DXFCheckSheet(results: checkResults,
+                              onFix: { checkResults = [] },
+                              onMakeAnyway: {
+                                  checkResults = []
+                                  DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showExport = true }
+                              })
             }
             .sheet(isPresented: $showOriginal) {
                 NavigationStack {

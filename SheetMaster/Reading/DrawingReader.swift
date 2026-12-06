@@ -1733,13 +1733,20 @@ extension DrawingReader {
                        hints: String,
                        fast: Bool = false,
                        progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
-        try await CostLedger.$drawingID.withValue(base.id) {
+        // v5.0.64: 作業者がこれまでに直した所(お手本)を、前提の後ろに参考として足す。結果の「前提」には残さない
+        let lessons = Lessons.promptBlock()
+        let sendHints = lessons.isEmpty ? hints : (hints.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? lessons : hints + "\n\n" + lessons)
+        var r: DrawingRecord = try await CostLedger.$drawingID.withValue(base.id) {
             // v5.0.36: 組立品は「洗い出し → 1枚ずつ展開(同時に)」の2段で読む
             if kind == .assembly {
-                return try await readAssemblySplitBody(images: images, into: base, hints: hints, progress: progress)
+                return try await readAssemblySplitBody(images: images, into: base, hints: sendHints, progress: progress)
             }
-            return try await readChatStyleSingle(kind: kind, images: images, into: base, hints: hints, fast: fast, progress: progress)
+            return try await readChatStyleSingle(kind: kind, images: images, into: base, hints: sendHints, fast: fast, progress: progress)
         }
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        r.hints = h.isEmpty ? nil : h
+        r.aiSummary = Lessons.snapshot(r, settings: settings)
+        return r
     }
 
     /// 平板・曲げ板の1回読み(v5.0.35 までは組立品もこれで読んでいた)

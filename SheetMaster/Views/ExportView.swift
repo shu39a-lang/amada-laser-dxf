@@ -96,6 +96,8 @@ struct ExportView: View {
                         }
                     }
                 }
+                // v5.0.64: DXFの自動チェック(AIなし・無料)
+                DXFCheckSection(files: files) { $0.thickness }
                 Section {
                     // v5.0.32: 保存したDXFを条件で探して、まとめて送る画面を開く(今作ったDXFは最初から選んでおく)
                     // v5.0.33: 最初の画面と同じ立体の金のボタンに
@@ -305,6 +307,8 @@ struct ExportView: View {
         files = r.files
         skipped = r.skipped
         made = true
+        // v5.0.64: AIの読み取りと比べて、作業者が直した所を「お手本」として記録する
+        Lessons.collect(d, settings: store.settings)
     }
 }
 

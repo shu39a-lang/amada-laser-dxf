@@ -202,6 +202,8 @@ enum Exporter {
         let built: BuiltPart
         /// v3.5: 「ファイル」アプリに保存した場所(DXF/会社/素材/板厚)。失敗したら nil
         var savedFolder: String? = nil
+        /// v5.0.64: 自動チェック(縁に近すぎる穴など)に使う板厚
+        var thickness: Double? = nil
     }
 
     // MARK: v3.5 「ファイル」アプリ(このiPhone内 > SHEET MASTER > DXF)への自動保存
@@ -324,6 +326,7 @@ enum Exporter {
                     let title = "\(it.part.partKey) \(it.part.name)" + (mir ? "(勝手違い)" : "")
                     var ef = ExportedFile(url: url, title: title, quantity: it.part.quantity, built: built)
                     ef.savedFolder = saveToFiles(url, drawing: it.drawing, part: it.part)
+                    ef.thickness = it.part.thickness
                     // v4.5.2: 元のフォルダに加えて、今日の日付のフォルダにも入れる
                     saveToDailyFolder(url)
                     files.append(ef)

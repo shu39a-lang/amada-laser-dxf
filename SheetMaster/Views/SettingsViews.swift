@@ -76,6 +76,17 @@ struct SettingsView: View {
             // v4.0.2: AIの費用の目安
             AICostSettingsSection()
 
+            // v5.0.64: 直した所をお手本として使う
+            Section {
+                NavigationLink {
+                    LessonsView()
+                } label: {
+                    Label("お手本(直した所を次の読み取りに活かす)", systemImage: "graduationcap.fill")
+                }
+            } footer: {
+                Text("「確認・変更」で直した所を記録し、次からの読み取りでAIに参考として伝えます。")
+            }
+
             // v4.0: 保存しているデータの量
             Section {
                 LabeledContent("保存している図面", value: "\(store.drawings.count)件")
@@ -86,6 +97,12 @@ struct SettingsView: View {
                 } label: {
                     Label("写真・DXFをUSB・パソコンへ移す", systemImage: "externaldrive")
                 }
+                // v5.0.64: 機種変更・故障に備えて、全部を1つのフォルダに書き出す/戻す
+                NavigationLink {
+                    BackupView()
+                } label: {
+                    Label("バックアップと復元", systemImage: "externaldrive.badge.icloud")
+                }
             } header: {
                 Text("保存しているデータ")
             } footer: {
@@ -94,6 +111,10 @@ struct SettingsView: View {
             Section {
                 // v5.0.19: 「会社のパソコンへの送り方」は外した(使い方の画面にまとめた)。バージョンはここだけ
                 LabeledContent("バージョン", value: AppInfo.label)
+                // v5.0.64: 問い合わせ(アプリの版・端末の情報を自動で入れる)
+                SupportButton()
+            } footer: {
+                Text("困ったときは「問い合わせる」から送ってください。アプリの版と端末の情報が自動で入ります。図面についての問い合わせは、その図面の結果の画面の一番下から送ると、写真と読み取りの記録も付きます。")
             }
         }
         .smScreen() // v3.9: アマダの赤の背景
@@ -770,7 +791,15 @@ struct MailComposer: UIViewControllerRepresentable {
         vc.setMessageBody(body, isHTML: false)
         for url in attachments {
             if let data = try? Data(contentsOf: url) {
-                vc.addAttachmentData(data, mimeType: "application/dxf", fileName: url.lastPathComponent)
+                // v5.0.64: 問い合わせで写真・文字のファイルも付けるので、種類は拡張子で決める
+                let mime: String
+                switch url.pathExtension.lowercased() {
+                case "jpg", "jpeg": mime = "image/jpeg"
+                case "png": mime = "image/png"
+                case "txt": mime = "text/plain"
+                default: mime = "application/dxf"
+                }
+                vc.addAttachmentData(data, mimeType: mime, fileName: url.lastPathComponent)
             }
         }
         return vc

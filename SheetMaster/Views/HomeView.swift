@@ -61,6 +61,10 @@ struct HomeView: View {
     @State private var showDataMove = false
     /// v5.0.0: 図面の写真をAIに送ることへの同意(初回だけ)
     @State private var askConsent = false
+    /// v5.0.64: 見本の図面・順番待ち
+    @State private var showSample = false
+    @State private var askQueueConsent = false
+    @State private var queueMessage: String?
 
     var body: some View {
         List {
@@ -126,6 +130,16 @@ struct HomeView: View {
                 if photoCountPrev > 0 {
                     Text("先月: \(photoCountPrev)枚").font(.caption).foregroundStyle(.secondary)
                 }
+                // v5.0.64: 今月のAI費用(目安)
+                HomeCostRow()
+                // v5.0.64: 撮らなくても試せる見本の図面
+                Button { showSample = true } label: {
+                    Label("見本の図面で試す(無料)", systemImage: "doc.richtext")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.smRaised)
+                .disabled(running)
             }
 
             // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
@@ -192,6 +206,20 @@ struct HomeView: View {
                 .onChange(of: chimeOn) { _, on in
                     if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
                 }
+                // v5.0.64: 読み取りを待たずに次の図面へ(順番待ちに入れて、1件ずつ自動で読む)
+                Button {
+                    enqueue()
+                } label: {
+                    Label(ReadQueue.shared.activeCount > 0 ? "順番待ちに入れる(今 \(ReadQueue.shared.activeCount)件)" : "順番待ちに入れて、次の図面を撮る",
+                          systemImage: "tray.and.arrow.down")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.smRaised)
+                .disabled(running)
+                if let q = queueMessage {
+                    Text(q).font(.caption.bold()).foregroundStyle(Theme.goldText)
+                }
                 if let e = errorText {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
@@ -200,6 +228,9 @@ struct HomeView: View {
                     Text("\(kind.label)として、部品の形と表題欄を1回で正確に読みます。受信している文字数が増えていれば正常です。")
                 }
             }
+
+            // v5.0.64: 順番待ち(まとめて読み取る)
+            ReadQueueSection { id in openID = id }
 
             // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
             Section {
@@ -393,6 +424,23 @@ struct HomeView: View {
         .sheet(isPresented: $showPlan) {
             NavigationStack { PlanView(showsClose: true) }
         }
+        .sheet(isPresented: $showSample) {
+            SampleDrawingSheet(onOpen: { id in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { openID = id }
+            }, onUsePhoto: { img in
+                images = [img]
+                kindRaw = ReadKind.flat.rawValue
+            })
+        }
+        .alert("図面の写真をAIに送ります", isPresented: $askQueueConsent) {
+            Button("同意して順番待ちに入れる") {
+                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+                enqueue()
+            }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text(AIAccess.consentText)
+        }
         .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
             Button("同意して読み取る") {
                 UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
@@ -534,6 +582,7 @@ struct HomeView: View {
         pendingPasted = nil
         let names = photos.compactMap { store.storeImage($0) }
         if !names.isEmpty { rec.imageFiles = names }
+        rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)   // v5.0.64: お手本の比べる元
         store.upsert(rec)
         PlanStore.shared.countNewDrawing()
         openID = rec.id
@@ -676,6 +725,36 @@ struct HomeView: View {
         store.upsert(rec)
         PlanStore.shared.countNewDrawing()
         return rec.id
+    }
+
+    /// v5.0.64: 今の写真を順番待ちに入れ、①を空にして次の図面を撮れるようにする
+    @MainActor private func enqueue() {
+        errorText = nil
+        guard !images.isEmpty else {
+            errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
+            return
+        }
+        // 待っている分も数えて、無料の件数を超えないか
+        guard PlanStore.shared.canCreateDrawing else {
+            errorText = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
+        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
+            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+        }
+        guard AIAccess.hasConsent else {
+            askQueueConsent = true
+            return
+        }
+        if chimeOn { DoneChime.shared.requestPermission() }
+        rollPhotoMonth()
+        photoCount += images.count
+        ReadQueue.shared.add(images: images, kind: kind, hints: hints, store: store)
+        queueMessage = "順番待ちに入れました(\(ReadQueue.shared.activeCount)件)。続けて次の図面を撮れます。"
+        images = []
+        picks = []
+        hints = ""
     }
 
     @MainActor private func run() async {

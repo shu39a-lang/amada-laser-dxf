@@ -75,7 +75,7 @@ DC_TEAM_ID="${DC_TEAM_ID:-}"
 gcloud run deploy "$SERVICE" --region "$REGION" --source trial-relay --allow-unauthenticated \
   --service-account "$SA" \
   --set-secrets "ANTHROPIC_API_KEY=$SEC_KEY:latest,DC_PRIVATE_KEY=$SEC_DC:latest,SESSION_SECRET=$SEC_SESSION:latest" \
-  --set-env-vars "DC_KEY_ID=$DC_KEY_ID,DC_TEAM_ID=$DC_TEAM_ID,TRIAL_SESSIONS=8,GOOGLE_CLOUD_PROJECT=$PROJECT" \
+  --set-env-vars "DC_KEY_ID=$DC_KEY_ID,DC_TEAM_ID=$DC_TEAM_ID,TRIAL_SESSIONS=8,DAILY_LIMIT_USD=${DAILY_LIMIT_USD:-5},MONTHLY_LIMIT_USD=${MONTHLY_LIMIT_USD:-50},GOOGLE_CLOUD_PROJECT=$PROJECT" \
   --max-instances 1 --concurrency 40 --memory 512Mi --timeout 900 --quiet
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format 'value(status.url)')

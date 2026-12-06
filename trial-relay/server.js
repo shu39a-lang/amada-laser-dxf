@@ -14,6 +14,8 @@
 //   TRIAL_SESSIONS      … 1台あたりの無料の読み取り回数(標準 8。アプリ側の「無料で作れる図面」は5件)
 //   GOOGLE_CLOUD_PROJECT … Firestore のあるプロジェクト(Cloud Run が自動で入れる)
 //   SKIP_DEVICECHECK=1  … 試験用。DeviceCheck を確かめない(本番では使わない)
+//   DAILY_LIMIT_USD     … v5.0.64: 1日(日本時間)の費用の上限(ドル。標準 5 = 約750円)。超えたらその日は受付を止める
+//   MONTHLY_LIMIT_USD   … v5.0.64: 1か月の費用の上限(ドル。標準 50 = 約7,500円)。超えたらその月は受付を止める
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -25,6 +27,8 @@ const MAX_BODY = 25 * 1024 * 1024;   // 写真を含む1回の送信の上限
 const MAX_TOKENS = 32000;            // 1回の答えの長さの上限(費用の上限)
 const ALLOWED_MODELS = new Set(['claude-sonnet-5-5', 'claude-haiku-5-5']);
 const DEFAULT_MODEL = 'claude-sonnet-5-5'; // 体験中は Opus を使わない(費用を抑える)
+const DAILY_LIMIT_USD = Number(process.env.DAILY_LIMIT_USD || 5);
+const MONTHLY_LIMIT_USD = Number(process.env.MONTHLY_LIMIT_USD || 50);
 
 const json = (res, status, obj) => {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -156,6 +160,101 @@ async function withLock(key, fn) {
 
 const validInstall = id => typeof id === 'string' && /^[A-Za-z0-9-]{16,64}$/.test(id);
 
+// ---------- v5.0.64 費用の上限(1日・1か月) ----------
+// Claude の答えに付いてくる使用量(usage)から費用を計算し、Firestore の trialBudget に日ごと・月ごとに足していく。
+// 上限を超えたら、新しい受付も中継も止める(個人のカードの請求が膨らまないように)。
+// 料金表(1Mトークンあたりのドル)。アプリの CostRates と同じ。わからないモデルは高めに見積もる
+function rates(model) {
+  const m = String(model || '');
+  if (m.includes('haiku')) return { input: 0.10, output: 0.50, write5m: 0.125, write1h: 0.20, read: 0.01 };
+  if (m.includes('sonnet')) return { input: 2, output: 10, write5m: 2.5, write1h: 4, read: 0.20 };
+  return { input: 5, output: 25, write5m: 6.25, write1h: 10, read: 0.50 };
+}
+export function usageUSD(model, u) {
+  if (!u) return 0;
+  const r = rates(model);
+  const cc = u.cache_creation || {};
+  const w5 = cc.ephemeral_5m_input_tokens ?? (cc.ephemeral_1h_input_tokens == null ? (u.cache_creation_input_tokens || 0) : 0);
+  const w1 = cc.ephemeral_1h_input_tokens || 0;
+  return ((u.input_tokens || 0) * r.input + (u.output_tokens || 0) * r.output + w5 * r.write5m + w1 * r.write1h
+    + (u.cache_read_input_tokens || 0) * r.read) / 1e6;
+}
+/** 答え(少しずつ届く形・まとめて届く形のどちらでも)から使用量を取り出す */
+export function usageFromResponse(text) {
+  let usage = null;
+  const merge = u => { if (u) usage = { ...(usage || {}), ...Object.fromEntries(Object.entries(u).filter(([, v]) => v != null)) }; };
+  if (text.trimStart().startsWith('{')) {
+    try { merge(JSON.parse(text).usage); } catch {}
+    return usage;
+  }
+  for (const line of text.split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    try {
+      const ev = JSON.parse(line.slice(5).trim());
+      if (ev.type === 'message_start') merge(ev.message?.usage);
+      else if (ev.type === 'message_delta') merge(ev.usage);
+    } catch {}
+  }
+  return usage;
+}
+function jstKeys(now = Date.now()) {
+  const d = new Date(now + 9 * 3600 * 1000).toISOString(); // 日本時間
+  return { day: 'day-' + d.slice(0, 10).replace(/-/g, ''), month: 'month-' + d.slice(0, 7).replace(/-/g, '') };
+}
+const memorySpend = new Map();
+let spendCache = { at: 0, day: 0, month: 0, keys: null };
+function budgetURL(id) {
+  const project = process.env.GOOGLE_CLOUD_PROJECT;
+  return `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents/trialBudget/${id}`;
+}
+async function readSpend(id) {
+  if (process.env.MEMORY_STORE === '1') return memorySpend.get(id) || 0;
+  const r = await fetch(budgetURL(id), { headers: { Authorization: `Bearer ${await googleToken()}` } });
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error('firestore_read_failed');
+  const f = (await r.json()).fields?.usd;
+  return Number(f?.doubleValue ?? f?.integerValue ?? 0);
+}
+export async function currentSpend(force = false) {
+  const keys = jstKeys();
+  if (!force && spendCache.keys?.day === keys.day && Date.now() - spendCache.at < 30000) return spendCache;
+  const [day, month] = await Promise.all([readSpend(keys.day), readSpend(keys.month)]);
+  spendCache = { at: Date.now(), day, month, keys };
+  return spendCache;
+}
+export async function addSpend(usd) {
+  if (!(usd > 0)) return;
+  const keys = jstKeys();
+  if (spendCache.keys?.day === keys.day) { spendCache.day += usd; spendCache.month += usd; }
+  if (process.env.MEMORY_STORE === '1') {
+    for (const k of [keys.day, keys.month]) memorySpend.set(k, (memorySpend.get(k) || 0) + usd);
+    return;
+  }
+  const project = process.env.GOOGLE_CLOUD_PROJECT;
+  const base = `projects/${project}/databases/(default)/documents/trialBudget/`;
+  // increment は書類が無ければ作って足す(同時に来ても数え間違えない)
+  const writes = [keys.day, keys.month].map(id => ({
+    transform: { document: base + id, fieldTransforms: [{ fieldPath: 'usd', increment: { doubleValue: usd } }] }
+  }));
+  const r = await fetch(`https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents:commit`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await googleToken()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ writes })
+  });
+  if (!r.ok) console.error('budget write failed', r.status);
+}
+/** 上限を超えていたら理由を返す(超えていなければ null) */
+export async function overBudget() {
+  let s;
+  try { s = await currentSpend(); } catch { return null; } // 読めないときは止めない(記録は中継のあとで足す)
+  if (s.day >= DAILY_LIMIT_USD) return 'day';
+  if (s.month >= MONTHLY_LIMIT_USD) return 'month';
+  return null;
+}
+const pausedMessage = why => why === 'day'
+  ? '無料体験の本日の受付は終了しました。明日もう一度お試しください(「Claudeに送る指示文をコピー」からチャットで読む方法は今も使えます)。'
+  : '無料体験の今月の受付は終了しました。来月もう一度お試しください(「Claudeに送る指示文をコピー」からチャットで読む方法は今も使えます)。';
+
 // ---------- 受付 ----------
 async function trialStatus(req, res) {
   let p;
@@ -169,6 +268,9 @@ async function trialStart(req, res) {
   let p;
   try { p = JSON.parse((await readBody(req, 20000)).toString('utf8')); } catch { return json(res, 400, { error: 'bad_request' }); }
   if (!validInstall(p.installId)) return json(res, 400, { error: 'bad_install_id' });
+  // v5.0.64: 費用の上限を超えていたら、回数を使わずに断る
+  const over = await overBudget();
+  if (over) return json(res, 503, { error: 'trial_paused', reason: over, message: pausedMessage(over) });
   const dev = p.development === true;
   const device = await checkDevice(p.deviceToken, dev);
   if (!device.ok) return json(res, 403, { error: 'device_check_failed' });
@@ -193,6 +295,10 @@ async function relayMessages(req, res) {
   const token = req.headers['x-trial-session'];
   const session = readSession(token);
   if (!session) return json(res, 401, { type: 'error', error: { type: 'trial_session_invalid', message: '無料体験の受付の期限が切れました。もう一度読み取ってください' } });
+  const over = await overBudget();
+  if (over) {
+    return json(res, 503, { type: 'error', error: { type: 'trial_paused', message: pausedMessage(over) } });
+  }
   if (countCall(token) > CALLS_PER_SESSION) {
     return json(res, 429, { type: 'error', error: { type: 'trial_session_limit', message: '無料体験の1回分の送信回数を超えました' } });
   }
@@ -220,15 +326,22 @@ async function relayMessages(req, res) {
     'Cache-Control': 'no-store'
   });
   if (!upstream.body) return res.end();
+  // v5.0.64: 流しながら答えを控えておき、終わったら使用量から費用を足す
+  const dec = new TextDecoder();
+  let text = '';
   try {
-    for await (const chunk of upstream.body) res.write(chunk);
+    for await (const chunk of upstream.body) {
+      res.write(chunk);
+      if (text.length < 4_000_000) text += dec.decode(chunk, { stream: true });
+    }
   } catch {}
   res.end();
+  try { await addSpend(usageUSD(body.model, usageFromResponse(text))); } catch (e) { console.error('budget', e); }
 }
 
 export const server = http.createServer(async (req, res) => {
   try {
-    if (req.method === 'GET' && req.url === '/health') return json(res, 200, { ok: true, service: 'sheet-master-trial-relay', trialSessions: TRIAL_SESSIONS });
+    if (req.method === 'GET' && req.url === '/health') return json(res, 200, { ok: true, service: 'sheet-master-trial-relay', trialSessions: TRIAL_SESSIONS, dailyLimitUSD: DAILY_LIMIT_USD, monthlyLimitUSD: MONTHLY_LIMIT_USD });
     if (req.method === 'POST' && req.url === '/v1/trial/status') return await trialStatus(req, res);
     if (req.method === 'POST' && req.url === '/v1/trial/start') return await trialStart(req, res);
     if (req.method === 'POST' && req.url === '/v1/messages') return await relayMessages(req, res);

@@ -312,6 +312,9 @@ enum TrialRelay {
             throw AIAccessError.needPlan
         case 403:
             throw AIAccessError.server("この端末を確かめられませんでした。App Store から入れたアプリでお試しください。")
+        case 503 where (obj["error"] as? String) == "trial_paused":
+            // v5.0.64: 中継サーバーの費用の上限(1日・1か月)に達した
+            throw AIAccessError.server((obj["message"] as? String) ?? "無料体験の受付は、ただいま休止しています。しばらくしてからお試しください。")
         default:
             throw AIAccessError.server("無料体験の受付でエラーが起きました(\(code))。しばらくしてからもう一度押してください。")
         }

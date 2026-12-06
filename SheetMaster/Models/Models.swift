@@ -363,6 +363,8 @@ struct DrawingRecord: Codable, Hashable, Identifiable {
     /// v4.2: 選んだ種類が図面と合わないとき、アプリが勧める種類(ReadKind の rawValue)と、その説明。nil = 提案なし
     var kindSuggestion: String? = nil
     var kindSuggestionNote: String? = nil
+    /// v5.0.64: AIが読んだ直後の部品の要点(部品の記号ごと)。DXFを作るときに、作業者が直した所を「お手本」として記録するのに使う
+    var aiSummary: [String: PartSummary]? = nil
 
     var kind: ReadKind { ReadKind(rawValue: readKind ?? "") ?? .assembly }
 }
@@ -432,7 +434,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.63"
+    static let version = "5.0.64"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

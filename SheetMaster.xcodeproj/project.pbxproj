@@ -26,6 +26,8 @@
 		6EEEE39B1AB4355FA617C29C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 926215B008EBBA578C8620F6 /* Assets.xcassets */; };
 		5A0000000000000000000001 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000011 /* Plan.swift */; };
 		5A0000000000000000000002 /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000012 /* PlanViews.swift */; };
+		5A0000000000000000000003 /* Extras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* Extras.swift */; };
+		5A0000000000000000000004 /* ExtrasViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000014 /* ExtrasViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -50,6 +52,8 @@
 		8B4DC3F4470964BD6CCFAEE2 /* SheetMaster.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SheetMaster.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000011 /* Plan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plan.swift; sourceTree = "<group>"; };
 		5A0000000000000000000012 /* PlanViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanViews.swift; sourceTree = "<group>"; };
+		5A0000000000000000000013 /* Extras.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extras.swift; sourceTree = "<group>"; };
+		5A0000000000000000000014 /* ExtrasViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtrasViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -138,6 +142,7 @@
 			isa = PBXGroup;
 			children = (
 				C1EA77443FFC544FABFEEE49,
+				5A0000000000000000000013,
 			);
 			path = Support; sourceTree = "<group>";
 		};
@@ -151,6 +156,7 @@
 				374AAE2621A54A5AF25BCF19,
 				D2DF00811DAD3073C7EC8C1E,
 				5A0000000000000000000012,
+				5A0000000000000000000014,
 			);
 			path = Views; sourceTree = "<group>";
 		};
@@ -242,6 +248,8 @@
 				1E1E98D4F21C91D955E191DD /* SettingsViews.swift in Sources */,
 				5A0000000000000000000001 /* Plan.swift in Sources */,
 				5A0000000000000000000002 /* PlanViews.swift in Sources */,
+				5A0000000000000000000003 /* Extras.swift in Sources */,
+				5A0000000000000000000004 /* ExtrasViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -314,7 +322,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.0.63;
+				MARKETING_VERSION = 5.0.64;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -349,7 +357,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.0.63;
+				MARKETING_VERSION = 5.0.64;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
