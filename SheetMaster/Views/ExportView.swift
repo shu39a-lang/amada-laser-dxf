@@ -1268,6 +1268,8 @@ struct DXFFinderView: View {
     @State private var note: String?
     @State private var viewing: DXFFileRef?
     @State private var showLimit = 50
+    /// v5.0.57: 下の「送るファイル」の中身を開いているか(ふだんは閉じて1行だけ)
+    @State private var showBasket = false
 
     private var recipients: [String] { MailSettings.parse(mailRecipientsText) }
     private var byID: [String: SavedDXF] { Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
@@ -1302,7 +1304,22 @@ struct DXFFinderView: View {
     var body: some View {
         let hits = found
         let chosenFiles = chosen
+        let hitIDs = Set(hits.map(\.id))
+        let hiddenCount = chosenFiles.filter { !hitIDs.contains($0.id) }.count
         List {
+            // v5.0.57: 選ぶ前に分かるように、使い方を一番上に出す
+            Section {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "lightbulb.fill").foregroundStyle(Theme.gold)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("条件を変えて探し直しても、選んだファイルは消えません。")
+                            .font(.subheadline.bold())
+                        Text("例: t1.5で3件選ぶ → 板厚をt2に変えて2件選ぶ → 5件まとめて送れます。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             // 1. 条件
             Section {
                 HStack {
@@ -1349,6 +1366,12 @@ struct DXFFinderView: View {
                 } else if hits.isEmpty {
                     Text("条件に合うDXFはありません。条件をゆるめてください。").font(.footnote)
                 } else {
+                    // v5.0.57: 選んだ数(ほかの条件で選んだ分も)を一覧の上に金色で出す
+                    if !chosenFiles.isEmpty {
+                        Text("選んだファイル: \(chosenFiles.count)件" + (hiddenCount > 0 ? "(ほかの条件で選んだ\(hiddenCount)件を含む)" : ""))
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Theme.gold)
+                    }
                     Button {
                         for f in hits where !basket.contains(f.id) { basket.append(f.id) }
                         note = nil
@@ -1365,34 +1388,50 @@ struct DXFFinderView: View {
             } header: {
                 Text("見つかったDXF(\(hits.count)件)")
             } footer: {
-                Text("行をタップすると、下の「送るファイル」に入ります(もう一度タップで外れます)。条件を変えて探し、何回でも足せます。")
+                Text("行をタップすると選ばれます(もう一度タップで外れます)。選んだものは、いちばん下の「送るファイル」を押すと確かめられます。")
             }
 
-            // 3. 送るファイル
+            // 3. 送るファイル(v5.0.57: ふだんは閉じて1行だけ。押すと中身を確かめて外せる)
             Section {
                 if chosenFiles.isEmpty {
-                    Text("まだ選んでいません").font(.footnote).foregroundStyle(.secondary)
+                    Text("送るファイル: まだ選んでいません").font(.footnote).foregroundStyle(.secondary)
                 } else {
-                    ForEach(chosenFiles) { f in
+                    Button {
+                        withAnimation { showBasket.toggle() }
+                    } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(f.name).font(.caption.monospaced()).lineLimit(2)
-                                Text("\(f.company) / \(f.material) / \(f.thickness)").font(.caption2).foregroundStyle(.secondary)
+                                Text("送るファイル(\(chosenFiles.count)件)").font(.subheadline.bold())
+                                Text(showBasket ? "押すと閉じます" : "押すと中身を確認・外せます")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button {
-                                basket.removeAll { $0 == f.id }
-                            } label: {
-                                Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
-                            }
-                            .buttonStyle(.borderless)
+                            Image(systemName: showBasket ? "chevron.up.circle.fill" : "chevron.down.circle.fill")
+                                .font(.title3).foregroundStyle(Theme.gold)
                         }
+                        .contentShape(Rectangle())
                     }
-                    Button("送るファイルをすべて外す", role: .destructive) { basket.removeAll() }
-                        .font(.subheadline)
+                    .buttonStyle(.borderless)
+                    if showBasket {
+                        ForEach(chosenFiles) { f in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(f.name).font(.caption.monospaced()).lineLimit(2)
+                                    Text("\(f.company) / \(f.material) / \(f.thickness)").font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button {
+                                    basket.removeAll { $0 == f.id }
+                                } label: {
+                                    Image(systemName: "minus.circle.fill").font(.title3).foregroundStyle(.red)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        Button("送るファイルをすべて外す", role: .destructive) { basket.removeAll() }
+                            .font(.subheadline)
+                    }
                 }
-            } header: {
-                Text("送るファイル(\(chosenFiles.count)件)")
             }
 
             Color.clear.frame(height: 120).listRowBackground(Color.clear)
