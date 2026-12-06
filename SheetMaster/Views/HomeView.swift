@@ -130,16 +130,8 @@ struct HomeView: View {
                 if photoCountPrev > 0 {
                     Text("先月: \(photoCountPrev)枚").font(.caption).foregroundStyle(.secondary)
                 }
-                // v5.0.64: 今月のAI費用(目安)
-                HomeCostRow()
-                // v5.0.64: 撮らなくても試せる見本の図面
-                Button { showSample = true } label: {
-                    Label("見本の図面で試す(無料)", systemImage: "doc.richtext")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.smRaised)
-                .disabled(running)
+                // v5.0.64: 今月のAI費用(目安)と、撮らなくても試せる見本の図面(別の小さな画面部品)
+                HomeSampleAndCost(showSample: $showSample, disabled: running)
             }
 
             // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
@@ -207,19 +199,7 @@ struct HomeView: View {
                     if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
                 }
                 // v5.0.64: 読み取りを待たずに次の図面へ(順番待ちに入れて、1件ずつ自動で読む)
-                Button {
-                    enqueue()
-                } label: {
-                    Label(ReadQueue.shared.activeCount > 0 ? "順番待ちに入れる(今 \(ReadQueue.shared.activeCount)件)" : "順番待ちに入れて、次の図面を撮る",
-                          systemImage: "tray.and.arrow.down")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.smRaised)
-                .disabled(running)
-                if let q = queueMessage {
-                    Text(q).font(.caption.bold()).foregroundStyle(Theme.goldText)
-                }
+                QueueEnqueueButton(message: queueMessage, disabled: running) { enqueue() }
                 if let e = errorText {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
@@ -424,23 +404,11 @@ struct HomeView: View {
         .sheet(isPresented: $showPlan) {
             NavigationStack { PlanView(showsClose: true) }
         }
-        .sheet(isPresented: $showSample) {
-            SampleDrawingSheet(onOpen: { id in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { openID = id }
-            }, onUsePhoto: { img in
-                images = [img]
-                kindRaw = ReadKind.flat.rawValue
-            })
-        }
-        .alert("図面の写真をAIに送ります", isPresented: $askQueueConsent) {
-            Button("同意して順番待ちに入れる") {
-                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-                enqueue()
-            }
-            Button("やめる", role: .cancel) {}
-        } message: {
-            Text(AIAccess.consentText)
-        }
+        // v5.0.64: 見本の図面・順番待ちの同意(別の小さな部品にして、この画面の式を軽くする)
+        .modifier(HomeExtrasSheets(showSample: $showSample, askQueueConsent: $askQueueConsent,
+                                   onOpen: { id in openID = id },
+                                   onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue },
+                                   onQueueConsent: { enqueue() }))
         .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
             Button("同意して読み取る") {
                 UserDefaults.standard.set(true, forKey: AIAccess.consentKey)

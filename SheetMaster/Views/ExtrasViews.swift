@@ -403,3 +403,70 @@ struct SupportButton: View {
         }
     }
 }
+
+
+// MARK: - 最初の画面の小さな部品(HomeView の式を軽くするため分けた)
+
+struct HomeSampleAndCost: View {
+    @Binding var showSample: Bool
+    let disabled: Bool
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HomeCostRow()
+            Button { showSample = true } label: {
+                Label("見本の図面で試す(無料)", systemImage: "doc.richtext")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.smRaised)
+            .disabled(disabled)
+        }
+    }
+}
+
+struct QueueEnqueueButton: View {
+    let message: String?
+    let disabled: Bool
+    let action: () -> Void
+    var body: some View {
+        let n = ReadQueue.shared.activeCount
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: action) {
+                Label(n > 0 ? "順番待ちに入れる(今 \(n)件)" : "順番待ちに入れて、次の図面を撮る", systemImage: "tray.and.arrow.down")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.smRaised)
+            .disabled(disabled)
+            if let message {
+                Text(message).font(.caption.bold()).foregroundStyle(Theme.goldText)
+            }
+        }
+    }
+}
+
+struct HomeExtrasSheets: ViewModifier {
+    @Binding var showSample: Bool
+    @Binding var askQueueConsent: Bool
+    let onOpen: (UUID) -> Void
+    let onUsePhoto: (UIImage) -> Void
+    let onQueueConsent: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $showSample) {
+                SampleDrawingSheet(onOpen: { id in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { onOpen(id) }
+                }, onUsePhoto: onUsePhoto)
+            }
+            .alert("図面の写真をAIに送ります", isPresented: $askQueueConsent) {
+                Button("同意して順番待ちに入れる") {
+                    UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+                    onQueueConsent()
+                }
+                Button("やめる", role: .cancel) {}
+            } message: {
+                Text(AIAccess.consentText)
+            }
+    }
+}
