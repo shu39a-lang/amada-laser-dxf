@@ -354,6 +354,27 @@ struct BurringTableView: View {
     }
 }
 
+struct TransferGuideView: View {
+    var body: some View {
+        List {
+            Section("iPhone → 会社のパソコン") {
+                Label("「DXFファイルを作る」→「まとめて送る・保存する」", systemImage: "1.circle")
+                Label("OneDrive / Googleドライブ / メール などを選んで保存", systemImage: "2.circle")
+                Label("会社のパソコンで同じ場所からDXFを取り出す(USBメモリ経由でも可)", systemImage: "3.circle")
+                Label("アマダのソフトでDXFを読み込み、割付・加工条件を設定", systemImage: "4.circle")
+            }
+            Section("DXFの中身") {
+                Text("・形式: AutoCAD R12、単位mm、原点は左下\n・切る線はすべて CUT レイヤー(線・円弧・円)\n・曲げ線は設定でONのときだけ BEND レイヤー\n・勝手違いは _MIRROR 付きの別ファイル\n・ファイル名の _x2 は必要枚数")
+                    .font(.footnote)
+            }
+        }
+        .smScreen() // v3.9: アマダの赤の背景
+        .navigationTitle("送り方")
+    }
+}
+
+// MARK: - 共通部品
+
 struct NumField: View {
     let label: String
     @Binding var value: Double
