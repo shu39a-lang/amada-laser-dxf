@@ -213,6 +213,10 @@ struct PlateWall: Codable, Hashable {
     var up: Bool = false
     /// v5.0.46: 側壁の先端の返し(折り返し)の外寸。nil・0 なら返しなし(古い保存データにも無いので Optional)
     var lip: Double? = nil
+    /// v5.0.69: 返しを両端で短くする量(例: 側壁799に返し779 → 10)。nil・0 なら側壁と同じ長さ
+    var lipInset: Double? = nil
+    /// v5.0.69: 返しの先端の角のR(例: 4-R5)。nil・0 なら角のまま
+    var lipCornerR: Double? = nil
 }
 
 /// 側壁の上の穴
@@ -223,7 +227,11 @@ struct PlateWallHole: Codable, Hashable {
     /// 側壁の先端(前板から遠い方の縁)からの距離
     var fromFree: Double
     /// 丸穴(径 d、要確認 check、写真の位置 photo… をそのまま使う)
+    ///  v5.0.69: type = rect / slot の開口・長穴もよい。そのときは
+    ///   hole.w = 辺に沿った長さ、hole.h = 奥行の向きの長さ(先端から離れる向き)、hole.cornerR = 角のR(長穴は自動で半円)
     var hole: Hole
+    /// v5.0.69: true なら側壁の先端の返しの上の穴。fromFree は返しの先端(いちばん外の縁)から測る
+    var onLip: Bool? = nil
 }
 
 struct PlateModel: Codable, Hashable {
@@ -434,7 +442,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.68"
+    static let version = "5.0.69"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

@@ -407,18 +407,7 @@ struct DrawingReader {
     ///     曲げ線の上に外形の頂点が2つ以上(面がつながっている)
     static func simpleCheck(_ o: [String: Any], _ f: FlatPattern, kind: ReadKind) -> [String] {
         var probs: [String] = []
-        let callouts = J.strs(o["hole_callouts"])
-        if !callouts.isEmpty {
-            var expected = 0
-            for c in callouts { expected += calloutCount(c) }
-            var actual = f.holes.count
-            if let fm = f.faces { actual += fm.features.filter { $0.kind == "hole" }.count }
-            // v5.0.46: 前板+側壁の穴
-            if let pm = f.plate { actual += pm.holes.count + pm.wallHoles.count }
-            if expected != actual {
-                probs.append("穴の数(指示 \(callouts.joined(separator: "、")) で\(expected)個 / 答えは\(actual)個)")
-            }
-        }
+        if let m = featureMismatch(o, f) { probs.append(m.text) }
         guard kind == .bent, f.developedBy == .outerDims else { return probs }
         let sec: [Double] = J.arr(o["section"]).compactMap { J.num($0["outer_length"]) }
         let bends = f.bends
@@ -479,6 +468,30 @@ struct DrawingReader {
     }
 
     /// "2-M6" → 2、"4×φ5.5" → 4、"φ8" → 1
+    /// v5.0.69: 穴・開口の数の検算。指示(hole_callouts)+開口の一覧(opening_callouts)の数と、答えの穴・開口の数
+    ///  missing = 答えの方が少ない(どこかのビューの穴・開口を落としている)
+    static func featureMismatch(_ o: [String: Any], _ f: FlatPattern) -> (text: String, missing: Bool)? {
+        let callouts = J.strs(o["hole_callouts"])
+        let openings = J.strs(o["opening_callouts"])
+        guard !callouts.isEmpty || !openings.isEmpty else { return nil }
+        let expHoles = callouts.reduce(0) { $0 + calloutCount($1) }
+        let expOpen = openings.reduce(0) { $0 + calloutCount($1) }
+        var all: [Hole] = f.holes
+        if let fm = f.faces { all += fm.features.filter { $0.kind == "hole" }.map(\.hole) }
+        // v5.0.46: 前板+側壁の穴
+        if let pm = f.plate { all += pm.holes + pm.wallHoles.map(\.hole) }
+        let actual = all.count
+        let expected = expHoles + expOpen
+        guard expected != actual else { return nil }
+        let actOpen = all.filter { $0.type == .rect || $0.type == .polygon }.count
+        var t = "穴・開口の数(指示 \(callouts.joined(separator: "、"))"
+        if !openings.isEmpty { t += "、開口 \(openings.joined(separator: "、"))" }
+        t += " で\(expected)個 / 答えは\(actual)個"
+        if !openings.isEmpty && actOpen < expOpen { t += "。開口・角穴が\(expOpen - actOpen)個足りません" }
+        t += ")"
+        return (t, actual < expected)
+    }
+
     static func calloutCount(_ s: String) -> Int {
         let t = s.trimmingCharacters(in: .whitespaces)
         var digits = ""
@@ -487,7 +500,19 @@ struct DrawingReader {
         }
         guard let n = Int(digits), n > 0 else { return 1 }
         let rest = t.dropFirst(digits.count).trimmingCharacters(in: .whitespaces)
-        if let first = rest.first, "-−‐ー×xX*".contains(first) { return n }
+        guard let first = rest.first else { return 1 }
+        // v5.0.69: 「2×6-φ5」= 2か所 × 6個 = 12個(5.0.68 までは 2 と数えていた)
+        if "×xX*".contains(first) {
+            let after = rest.dropFirst().trimmingCharacters(in: .whitespaces)
+            var d2 = ""
+            for ch in after { if ch.isASCII && ch.isNumber { d2.append(ch) } else { break } }
+            if let m = Int(d2), m > 0 {
+                let tail = after.dropFirst(d2.count).trimmingCharacters(in: .whitespaces)
+                if let f2 = tail.first, "-−‐ー".contains(f2) { return n * m }
+            }
+            return n
+        }
+        if "-−‐ー".contains(first) { return n }
         return 1
     }
 
@@ -810,8 +835,12 @@ extension DrawingReader {
             }
             // v5.0.46: 側壁の先端の返し(外寸)
             let lip = J.num(w["lip"]).flatMap { $0 > 0 ? $0 : nil }
+            // v5.0.69: 返しの両端の逃げ・先端の角のR
+            let lipInset = J.num(w["lip_inset"]).flatMap { $0 > 0 ? $0 : nil }
+            let lipR = J.num(w["lip_corner_r"]).flatMap { $0 > 0 ? $0 : nil }
             for i in edges where !m.walls.contains(where: { $0.edge == i }) {
-                m.walls.append(PlateWall(edge: i, depth: depth, angleDeg: angle, up: up, lip: lip))
+                m.walls.append(PlateWall(edge: i, depth: depth, angleDeg: angle, up: up, lip: lip,
+                                         lipInset: lip == nil ? nil : lipInset, lipCornerR: lip == nil ? nil : lipR))
             }
         }
         for h in J.arr(o["holes"]) {
@@ -829,14 +858,37 @@ extension DrawingReader {
             m.holes.append(hole)
         }
         for h in J.arr(o["wall_holes"]) {
-            guard let i = edgeIndex(h["edge"]), let along = J.num(h["along"]),
-                  let from = J.num(h["from_free"]), let dia = J.num(h["dia"]), dia > 0 else { continue }
-            var hole = Hole(type: .circle)
-            hole.d = dia
+            guard let along = J.num(h["along"]), let from = J.num(h["from_free"]) else { continue }
+            // v5.0.69: 「両側の側壁」に同じ穴があるとき、edge に辺の番号の配列を書いてもよい
+            var targets: [Int] = []
+            if let list = h["edge"] as? [Any] { targets = list.compactMap { edgeIndex($0) } }
+            else if let i = edgeIndex(h["edge"]) { targets = [i] }
+            guard !targets.isEmpty else { continue }
+            // v5.0.69: 側壁の開口(角穴)・長穴も読む。w = 辺に沿った長さ、h = 奥行の向きの長さ
+            let type = J.str(h["type"]).lowercased()
+            var hole: Hole
+            if type == "rect" || type == "slot" {
+                let w = J.num(h["w"]) ?? J.num(h["length"]) ?? 0
+                let hh = J.num(h["h"]) ?? J.num(h["width"]) ?? 0
+                guard w > 0, hh > 0 else { continue }
+                hole = Hole(type: type == "rect" ? .rect : .slot)
+                hole.w = w
+                hole.h = hh
+                hole.cornerR = type == "rect" ? (J.num(h["corner_r"]) ?? 0) : min(w, hh) / 2
+            } else {
+                guard let dia = J.num(h["dia"]) ?? J.num(h["d"]), dia > 0 else { continue }
+                hole = Hole(type: .circle)
+                hole.d = dia
+            }
             hole.note = J.str(h["note"])
             hole.check = J.str(h["check"]).isEmpty ? nil : J.str(h["check"])
             parsePhoto(h, into: &hole)
-            m.wallHoles.append(PlateWallHole(edge: i, along: along, fromFree: from, hole: hole))
+            let onLip = J.str(h["on"]).lowercased() == "lip" || (h["on_lip"] as? Bool) == true
+            for i in targets {
+                var hc = hole
+                hc.id = UUID()
+                m.wallHoles.append(PlateWallHole(edge: i, along: along, fromFree: from, hole: hc, onLip: onLip ? true : nil))
+            }
         }
         return m
     }
@@ -1790,8 +1842,30 @@ extension DrawingReader {
             out = try await other.callPlainJSON(system: system, content: content, maxTokens: 20000,
                                                 thinkingBudget: budget, onProgress: onProgress)
         }
-        let data = try JSONSerialization.data(withJSONObject: out)
+        var data = try JSONSerialization.data(withJSONObject: out)
+        // v5.0.69: 穴・開口が図面の指示より少ない(側面図・下面図の窓や穴を落とした)ときだけ、足りない所を伝えて1回だけ読み直す
+        var lookAgainNote: String? = nil
+        let miss1 = Self.missingFeatures(out)
+        if !miss1.isEmpty {
+            await progress("側面図・下面図の穴・開口が足りないので、見直し中…(1分ほど)")
+            var again = content
+            let prev = String(data: data, encoding: .utf8) ?? ""
+            again.append(["type": "text", "text": Prompts.missingFeaturesRequest(previousJSON: prev, problems: miss1)])
+            if let out2 = try? await main.callPlainJSON(system: system, content: again, maxTokens: 20000,
+                                                        thinkingBudget: budget, onProgress: onProgress),
+               let d2 = try? JSONSerialization.data(withJSONObject: out2),
+               (try? Self.importPasted(String(data: d2, encoding: .utf8) ?? "")) != nil {
+                let miss2 = Self.missingFeatures(out2)
+                if Self.featureTotal(out2) > Self.featureTotal(out) || miss2.count < miss1.count {
+                    data = d2
+                    lookAgainNote = "穴・開口が足りなかったため、AIに見直してもらいました(2回分の費用): " + miss1.joined(separator: " / ")
+                } else {
+                    lookAgainNote = "穴・開口が足りないため見直しましたが、増えませんでした。図面と見比べて足してください: " + miss1.joined(separator: " / ")
+                }
+            }
+        }
         var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
+        if let n = lookAgainNote { r.notes.insert(n, at: 0) }
         r.id = base.id
         r.createdAt = base.createdAt
         r.imageFiles = base.imageFiles
@@ -1802,6 +1876,34 @@ extension DrawingReader {
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
         if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました(2回分の費用)") }
         return r
+    }
+}
+
+// MARK: - v5.0.69 穴・開口の落としの見つけ方
+
+extension DrawingReader {
+    /// 答え(sheetmaster-1)の部品ごとに、穴・開口が指示より少ない所の説明
+    static func missingFeatures(_ out: [String: Any]) -> [String] {
+        var list: [String] = []
+        for (i, p) in J.arr(out["parts"]).enumerated() {
+            let f = parseFlat(p)
+            if let m = featureMismatch(p, f), m.missing {
+                let name = J.str(p["part_name"])
+                list.append("部品\(i + 1)\(name.isEmpty ? "" : "(\(name))"): " + m.text)
+            }
+        }
+        return list
+    }
+
+    /// 答えの穴・開口の数の合計(見直しで増えたかを比べる)
+    static func featureTotal(_ out: [String: Any]) -> Int {
+        J.arr(out["parts"]).reduce(0) { (acc: Int, p: [String: Any]) -> Int in
+            let f = parseFlat(p)
+            var n = f.holes.count
+            if let fm = f.faces { n += fm.features.filter { $0.kind == "hole" }.count }
+            if let pm = f.plate { n += pm.holes.count + pm.wallHoles.count }
+            return acc + n
+        }
     }
 }
 

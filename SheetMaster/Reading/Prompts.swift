@@ -209,6 +209,8 @@ report_inventory ツールで返す。最初に analysis に、どのビュー�
 - plate.walls: 側壁のある辺。edge=辺の番号(1から。頂点Nから頂点N+1への辺、最後の辺は最後の頂点から頂点1へ)、depth=側壁の奥行の外寸、angle_deg=90。全部の辺にあるなら edge="all" の1行でよい。
 - plate.holes: 前板の穴(前板の外寸の座標)。
 - plate.wall_holes: 側壁の穴。edge=辺の番号、along=辺に沿った位置(前板と同じ座標。横の辺ならX、縦の辺ならY)、from_free=側壁の先端(前板から遠い縁)からの距離、dia=径。
+  側壁の開口(×印・「開口」)は type="rect"、w=辺に沿った長さ、h=奥行の向きの長さ、corner_r。返しの上の穴は on="lip"(from_free は返しの先端から)。側面図・下面図の穴・開口も必ず入れる。
+- plate.walls の lip=先端の返しの外寸、lip_inset=返しの両端の逃げ(片側)、lip_corner_r=返しの先の角のR。
 - 内角(へこんだ角)で重なる側壁の切り分け(短い方を別部品の帯板にする)、逃げの切込み、外角の切り欠き、控除はアプリが計算する。あなたは図面の寸法どおりに書くだけでよい。
 - outline・holes・bends は空の配列にする。
 例) 前板: 左の部分 幅125×高さ195、中央の出っ張り 幅80×高さ237、右の部分 幅96×高さ178(全幅301、上端がそろう)、全周に奥行30の側壁、左の部分の下の側壁に 2-φ7(左端から20と106、側壁の先端から22):
@@ -318,6 +320,7 @@ outline・holes・bends・faces は配列・オブジェクトのまま返す(JS
     "walls": {"type": "array", "items": {"type": "object", "properties": {
       "edge": {"type": ["integer", "string"], "description": "辺の番号(1から)、全周なら文字列 all"},
       "depth": {"type": "number"}, "angle_deg": {"type": "number"},
+      "lip": {"type": "number"}, "lip_inset": {"type": "number"}, "lip_corner_r": {"type": "number"},
       "direction": {"type": "string", "enum": ["up", "down"]}}, "required": ["edge", "depth"]}},
     "holes": {"type": "array", "items": {"type": "object", "properties": {
       "type": {"type": "string", "enum": ["circle", "slot", "rect"]},
@@ -328,10 +331,13 @@ outline・holes・bends・faces は配列・オブジェクトのまま返す(JS
       "photo": {"type": "object", "properties": {"no": {"type": "integer"}, "px": {"type": "number"}, "py": {"type": "number"}}, "required": ["no", "px", "py"]}
      }, "required": ["type"]}},
     "wall_holes": {"type": "array", "items": {"type": "object", "properties": {
-      "edge": {"type": "integer"}, "along": {"type": "number"}, "from_free": {"type": "number"}, "dia": {"type": "number"},
+      "edge": {"type": ["integer", "array"], "items": {"type": "integer"}, "description": "辺の番号。向かい合う側壁に同じ穴があれば [2, 4]"}, "along": {"type": "number"}, "from_free": {"type": "number"}, "dia": {"type": "number"},
+      "type": {"type": "string", "enum": ["circle", "rect", "slot"]},
+      "w": {"type": "number"}, "h": {"type": "number"}, "corner_r": {"type": "number"},
+      "on": {"type": "string", "enum": ["wall", "lip"]},
       "check": {"type": "string"},
       "photo": {"type": "object", "properties": {"no": {"type": "integer"}, "px": {"type": "number"}, "py": {"type": "number"}}, "required": ["no", "px", "py"]}
-     }, "required": ["edge", "along", "from_free", "dia"]}}
+     }, "required": ["edge", "along", "from_free"]}}
    },
    "required": ["outline", "walls"]
   },
@@ -669,12 +675,34 @@ extension Prompts {
 - plate.walls: 側壁のある辺ごとに {"edge": 辺の番号, "depth": 側壁の外寸, "angle_deg": 90, "lip": 先端の返しの外寸(無ければ0)}。辺の番号は1から(頂点1→2が辺1、最後の頂点→頂点1が最後の辺)。全部の辺が同じなら {"edge":"all", ...} の1行でよい。
 - plate.holes: 前板の穴(前板の外寸の座標。前板の左下が原点)。穴は、その穴が正面に描かれた面に置く。前板の図に描かれた穴は前板の穴。
 - plate.wall_holes: 側壁の穴 {"edge", "along"(前板と同じ座標。横の辺ならX、縦の辺ならY), "from_free"(側壁の先端からの距離), "dia"}。
+  ・(v5.0.69)側壁の開口(窓)・角穴は {"edge", "type":"rect", "along"(開口の中心), "from_free"(開口の中心まで), "w"(辺に沿った長さ), "h"(奥行の向きの長さ), "corner_r"}。長穴は type="slot"(w・h は端から端まで)。
+  ・左右(上下)の向かい合う側壁に同じ穴・開口があるときは、"edge": [1, 3] のように辺の番号を並べてよい(アプリが両方に置く)。
+  ・返しの上の穴は "on":"lip" を付け、from_free は返しの先端(いちばん外の縁)から測る。
+- 返しが側壁より短い(両端が逃げてある)ときは walls に "lip_inset"(片側の逃げ。例: 側壁の長さ420・返し400 → 10)、返しの先の角にRがあれば "lip_corner_r"。
 例) 前板 200×100、4辺に奥行60の側壁、各側壁の先端に返し8、前板に 4-φ5(左右の端から20、上下の端から15):
  "plate": {"outline": [{"x":0,"y":0},{"x":200,"y":0},{"x":200,"y":100},{"x":0,"y":100}],
   "walls": [{"edge":"all","depth":60,"angle_deg":90,"lip":8}],
   "holes": [{"type":"circle","cx":20,"cy":15,"d":5},{"type":"circle","cx":180,"cy":15,"d":5},{"type":"circle","cx":20,"cy":85,"d":5},{"type":"circle","cx":180,"cy":85,"d":5}],
   "wall_holes": []}
+例2) 前板 300×450、長い2辺(辺2・辺4)に奥行150の側壁で先端に返し20(返しの長さ430 → 両端10逃げ、先の角R4)、短い2辺(辺1・辺3)に奥行25の側壁。
+ 側面図に、側壁の開口(×印と「開口」)が 2×4-R8 で 400×60(側壁の先端から開口の中心まで 80)、2×3-φ6、下面図の返しに 4-φ6(返しの先端から8):
+ "walls": [{"edge":2,"depth":150,"angle_deg":90,"lip":20,"lip_inset":10,"lip_corner_r":4},{"edge":4,"depth":150,"angle_deg":90,"lip":20,"lip_inset":10,"lip_corner_r":4},{"edge":1,"depth":25,"angle_deg":90,"lip":0},{"edge":3,"depth":25,"angle_deg":90,"lip":0}],
+ "wall_holes": [{"edge":[2,4],"type":"rect","along":225,"from_free":80,"w":400,"h":60,"corner_r":8}, {"edge":[2,4],"along":60,"from_free":40,"dia":6}, …,
+  {"edge":[2,4],"on":"lip","along":30,"from_free":8,"dia":6}, {"edge":[2,4],"on":"lip","along":420,"from_free":8,"dia":6}]
 - 前板が縦横の辺だけで表せない(斜めの辺・円弧)・側壁の先にさらに側壁が続く、などの部品だけ outer_dims で外形を描く。
+
+【すべてのビューの穴・開口を落とさない(v5.0.69。必須)】
+正面図の穴だけを拾って、側面図・下面図・上面図の穴や窓を落とす間違いが多い。次の順で必ず確かめる:
+1. 図面のビューを1つずつ全部見る(正面図・側面図・下面図・上面図・補助図・詳細図)。ビューごとに、そこに描かれた
+   ・丸穴の指示(8-φ5、2×6-φ5 など)
+   ・開口・窓・角穴・切り抜き(「開口」の文字、対角線の×印、R付きの長方形、□の寸法)
+   を数える。×印の付いた長方形は「抜く開口」。見落としやすいので、小さな側面図・下面図ほど念入りに見る。
+2. それぞれ、どの面の穴かを決めて置く: 前板の図 → plate.holes、側壁が正面に見える図(側面図など) → wall_holes、返しが正面に見える図(下面図など) → wall_holes の "on":"lip"。
+   曲げ板(outer_dims・faces)でも同じく、その面の位置に置く。
+3. 「2×6-φ5」は「2か所(2面)× 各6個 = 12個」、「2×4-R10」は「2つの開口の角 各4か所のR10」(開口2つ)。Rの指示を穴として数えない。
+4. 検算用に、hole_callouts に丸穴・長穴の指示を書かれたとおりに(例: "8-φ5", "2×6-φ5", "4-φ5")、opening_callouts に開口・角穴を1つずつ(同じ開口が2つなら "2×開口 400×60" か2行)書く。
+   アプリは「hole_callouts と opening_callouts の数の合計 = 答えの穴・開口の数」を確かめ、足りなければ読み直しになる。
+5. 返す前に、ビューごとの数と答えの数を数え直す。notes に「穴・開口: 正面図 8-φ5・開口1、側面図 2×6-φ5・開口2、下面図 4-φ5」のように書く。
 
 \(legPairRule)
 【座標の決まり】
@@ -716,12 +744,32 @@ extension Prompts {
    "holes": [{"type": "circle", "cx": 0, "cy": 0, "d": 0, "check": "推定した穴だけ。理由"}],
    "bends": [{"axis": "y", "position": 0, "angle_deg": 90, "start": null, "end": null}],
    "plate": "箱形・トレー形(developed_by=plate_walls)のときだけ。上の【箱形・トレー形】の形",
-   "hole_callouts": ["図面の穴の指示を書かれたとおりに(例: 2-M5)"],
+   "hole_callouts": ["図面の穴の指示を書かれたとおりに(例: 2-M5)。すべてのビューから"],
+   "opening_callouts": ["開口・窓・角穴を1つずつ(例: 開口 350×200)。すべてのビューから。無ければ空"],
    "key_dimensions": [{"label": "全体の横", "value": 0, "axis": "x"}, {"label": "全体の縦(外寸の合計)", "value": 0, "axis": "y"}],
    "uncertain": [], "confidence": 0.9
   }
  ]
 }
+"""
+    }
+}
+
+// MARK: - v5.0.69 穴・開口が足りないときの見直しの依頼
+
+extension Prompts {
+    static func missingFeaturesRequest(previousJSON: String, problems: [String]) -> String {
+        let prev = previousJSON.count > 30000 ? String(previousJSON.prefix(30000)) : previousJSON
+        return """
+【見直しの依頼】あなたの前回の答えは、穴・開口の数が図面の指示より少なくなっています:
+\(problems.map { "- " + $0 }.joined(separator: "\n"))
+
+前回の答え:
+\(prev)
+
+図面のビューを1つずつ全部(正面図・側面図・下面図・上面図・補助図)見直し、落とした穴・開口(×印の付いた「開口」・窓・角穴を含む)を、その穴が正面に見える面に足してください。
+箱形(plate_walls)なら、側面図の穴・開口は wall_holes(開口は type="rect")、下面図の返しの穴は wall_holes の "on":"lip"。
+合っている所は変えずに、足した JSON 全体(format sheetmaster-1)を1つだけ返してください。
 """
     }
 }

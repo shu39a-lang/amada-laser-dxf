@@ -721,6 +721,7 @@ struct PlateEditor: View {
     var body: some View {
         Section {
             ForEach($plate.walls, id: \.edge) { $w in
+              VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(edgeLabel(w.edge)).font(.caption.bold())
                     NumField(label: "奥行", value: $w.depth)
@@ -730,6 +731,15 @@ struct PlateEditor: View {
                         RowCheckButton(key: "wall:\(w.edge)", print: CheckRows.print(w), checks: checks)
                     }
                 }
+                // v5.0.69: 返しの両端の逃げ・先の角のR(返しがあるときだけ)
+                if (w.lip ?? 0) > 0 {
+                    HStack {
+                        Text("返し").font(.caption2).foregroundStyle(.secondary)
+                        NumField(label: "両端の逃げ", value: Binding(get: { w.lipInset ?? 0 }, set: { w.lipInset = $0 > 0 ? $0 : nil }))
+                        NumField(label: "先の角R", value: Binding(get: { w.lipCornerR ?? 0 }, set: { w.lipCornerR = $0 > 0 ? $0 : nil }))
+                    }
+                }
+              }
             }
             .onDelete { plate.walls.remove(atOffsets: $0) }
         } header: {
@@ -747,11 +757,20 @@ struct PlateEditor: View {
         Section {
             ForEach(plate.wallHoles.indices, id: \.self) { i in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("側壁の穴 \(edgeLabel(plate.wallHoles[i].edge))").font(.caption.bold()).foregroundStyle(.red)
+                    Text("\(plate.wallHoles[i].onLip == true ? "返し" : "側壁")の\(wallHoleKind(plate.wallHoles[i].hole.type)) \(edgeLabel(plate.wallHoles[i].edge))").font(.caption.bold()).foregroundStyle(.red)
                     HStack {
                         NumField(label: "位置", value: $plate.wallHoles[i].along)
                         NumField(label: "先端から", value: $plate.wallHoles[i].fromFree)
-                        NumField(label: "φ", value: $plate.wallHoles[i].hole.d)
+                        if plate.wallHoles[i].hole.type == .rect || plate.wallHoles[i].hole.type == .slot {
+                            // v5.0.69: 側壁の開口・長穴
+                            NumField(label: "長さ", value: $plate.wallHoles[i].hole.w)
+                            NumField(label: "幅", value: $plate.wallHoles[i].hole.h)
+                            if plate.wallHoles[i].hole.type == .rect {
+                                NumField(label: "R", value: $plate.wallHoles[i].hole.cornerR)
+                            }
+                        } else {
+                            NumField(label: "φ", value: $plate.wallHoles[i].hole.d)
+                        }
                         if let checks {
                             RowCheckButton(key: "wallhole:\(i)", print: CheckRows.print(plate.wallHoles[i]), checks: checks)
                         }
@@ -766,7 +785,15 @@ struct PlateEditor: View {
         } header: {
             Text("側壁の穴(\(plate.wallHoles.count)個)")
         } footer: {
-            Text("位置 = 辺に沿った位置(前板と同じ座標)、先端から = 側壁の先端(前板から遠い縁)からの距離。")
+            Text("位置 = 辺に沿った位置(前板と同じ座標)、先端から = 側壁の先端(前板から遠い縁)からの距離(返しの穴は返しの先端から)。開口は 長さ = 辺に沿った長さ、幅 = 奥行の向きの長さ。")
+        }
+    }
+
+    private func wallHoleKind(_ t: HoleType) -> String {
+        switch t {
+        case .rect: return "開口"
+        case .slot: return "長穴"
+        default: return "穴"
         }
     }
 }

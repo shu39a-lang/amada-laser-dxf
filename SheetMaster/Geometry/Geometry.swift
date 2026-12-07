@@ -1040,6 +1040,43 @@ enum FaceBuilder {
 enum PlateBuilder {
     static let relief = 1.0
 
+    /// v5.0.69: 側壁・返しの穴を、展開の座標の穴にする(中心 c、辺が横なら alongIsX = true)
+    ///  丸穴はそのまま。rect / slot は hole.w = 辺に沿った長さ、hole.h = 奥行の向きの長さ
+    static func placedWallHole(_ wh: PlateWallHole, center c: P2, alongIsX: Bool) -> Hole {
+        var h = wh.hole
+        let along = h.w, across = h.h
+        switch h.type {
+        case .rect:
+            h.cx = c.x; h.cy = c.y
+            h.w = alongIsX ? along : across
+            h.h = alongIsX ? across : along
+            h.angle = 0
+        case .slot:
+            let sx = alongIsX ? along : across, sy = alongIsX ? across : along
+            let width = min(sx, sy)
+            let half = max(0, (max(sx, sy) - width) / 2)
+            h.width = width
+            if sx >= sy {
+                h.x1 = c.x - half; h.x2 = c.x + half; h.y1 = c.y; h.y2 = c.y
+            } else {
+                h.x1 = c.x; h.x2 = c.x; h.y1 = c.y - half; h.y2 = c.y + half
+            }
+            h.cx = c.x; h.cy = c.y
+        default:
+            h.type = .circle
+            h.cx = c.x; h.cy = c.y
+        }
+        return h
+    }
+
+    /// 穴の、奥行の向きの半分の大きさ(曲げ線に近すぎないかの確かめ用)
+    static func halfAcross(_ wh: PlateWallHole) -> Double {
+        switch wh.hole.type {
+        case .rect, .slot: return wh.hole.h / 2
+        default: return wh.hole.d / 2
+        }
+    }
+
     struct Strip: Hashable {
         var edge: Int
         var length: Double
@@ -1110,12 +1147,8 @@ enum PlateBuilder {
             let horizontal = abs(a.y - b.y) < 0.01
             let lo = horizontal ? min(a.x, b.x) : min(a.y, b.y)
             var holes: [Hole] = []
-            for wh in pm.wallHoles where wh.edge == i {
-                var h = wh.hole
-                h.type = .circle
-                h.cx = wh.along - lo
-                h.cy = wh.fromFree
-                holes.append(h)
+            for wh in pm.wallHoles where wh.edge == i && wh.onLip != true {
+                holes.append(placedWallHole(wh, center: P2(x: wh.along - lo, y: wh.fromFree), alongIsX: true))
             }
             return Strip(edge: i, length: Geometry.dist(a, b), depth: w.depth, holes: holes)
         }
@@ -1180,6 +1213,8 @@ enum PlateBuilder {
 
         // 2) 側壁(長方形)と曲げ線
         var wallRects: [(Int, FaceBuilder.Rect)] = []
+        /// v5.0.69: 返しの先端の角(R を付ける頂点)
+        var lipTips: [(P2, Double)] = []
         for i in kept.keys.sorted() {
             guard let w = kept[i] else { continue }
             // v5.0.46: 先端に返しがあれば、側壁の帯は「側壁 + 返し」の長さにし、間に曲げ線を入れる
@@ -1193,11 +1228,29 @@ enum PlateBuilder {
             // 内角で、隣の辺に側壁が無い(外した)ときは逃げを空ける
             if isConcave(pts, i) && kept[(i - 1 + n) % n] == nil { s = Geometry.add(s, Geometry.mul(u, relief)) }
             if isConcave(pts, (i + 1) % n) && kept[(i + 1) % n] == nil { e = Geometry.sub(e, Geometry.mul(u, relief)) }
-            let s2 = Geometry.sub(s, Geometry.mul(nn, L)), e2 = Geometry.sub(e, Geometry.mul(nn, L))
-            let all = [s, e, s2, e2]
-            let r = FaceBuilder.Rect(x0: all.map(\.x).min()!, y0: all.map(\.y).min()!,
-                                     x1: all.map(\.x).max()!, y1: all.map(\.y).max()!)
-            wallRects.append((i, r))
+            func rect(_ pts: [P2]) -> FaceBuilder.Rect {
+                FaceBuilder.Rect(x0: pts.map(\.x).min()!, y0: pts.map(\.y).min()!,
+                                 x1: pts.map(\.x).max()!, y1: pts.map(\.y).max()!)
+            }
+            // v5.0.69: 返しが側壁より短い(両端に逃げがある)ときは、側壁と返しを別の長方形にする
+            let inset = lip > 0 ? max(0, w.lipInset ?? 0) : 0
+            let segLen = Geometry.dist(s, e)
+            let lipInsetOK = inset > 0.05 && inset * 2 < segLen - 1
+            if lip > 0 && (w.lipInset ?? 0) > 0.05 && !lipInsetOK {
+                warnings.append("辺\(i + 1)の返しの逃げ(\(Fmt.num(inset)))が長すぎるため、返しを側壁と同じ長さにしました")
+            }
+            if lipInsetOK {
+                let s2 = Geometry.sub(s, Geometry.mul(nn, Lw)), e2 = Geometry.sub(e, Geometry.mul(nn, Lw))
+                wallRects.append((i, rect([s, e, s2, e2])))
+                let ls = Geometry.add(s2, Geometry.mul(u, inset)), le = Geometry.sub(e2, Geometry.mul(u, inset))
+                let ls2 = Geometry.sub(ls, Geometry.mul(nn, L - Lw)), le2 = Geometry.sub(le, Geometry.mul(nn, L - Lw))
+                wallRects.append((i, rect([ls, le, ls2, le2])))
+                if let r = w.lipCornerR, r > 0 { lipTips.append((ls2, r)); lipTips.append((le2, r)) }
+            } else {
+                let s2 = Geometry.sub(s, Geometry.mul(nn, L)), e2 = Geometry.sub(e, Geometry.mul(nn, L))
+                wallRects.append((i, rect([s, e, s2, e2])))
+                if lip > 0, let r = w.lipCornerR, r > 0 { lipTips.append((s2, r)); lipTips.append((e2, r)) }
+            }
             var bend = Bend()
             bend.axis = horizontal(i) ? .y : .x
             bend.position = line(i)
@@ -1213,20 +1266,33 @@ enum PlateBuilder {
                 b2.angleDeg = 90
                 b2.position = horizontal(i) ? line(i) - nn.y * Lw : line(i) - nn.x * Lw
                 b2.note = "先端の返し"
+                if lipInsetOK {
+                    b2.from = b2.from.map { $0 + inset }
+                    b2.to = b2.to.map { $0 - inset }
+                }
                 res.bends.append(b2)
             }
             // 側壁の穴
             for wh in pm.wallHoles where wh.edge == i {
                 let base = horizontal(i) ? P2(x: wh.along, y: line(i)) : P2(x: line(i), y: wh.along)
-                let c = Geometry.sub(base, Geometry.mul(nn, (lip > 0 ? w.depth - ded(w) / 2 : L) - wh.fromFree))
-                var h = wh.hole
-                h.type = .circle
-                h.cx = c.x
-                h.cy = c.y
-                if wh.fromFree > (lip > 0 ? Lw : L) - h.d / 2 - t {
-                    warnings.append("辺\(i + 1)の側壁の穴が曲げ線に近すぎます(曲げで穴が変形するおそれ)")
+                let c: P2
+                if wh.onLip == true {
+                    // v5.0.69: 返しの穴。返しの先端(帯の一番外)から測る
+                    guard lip > 0 else {
+                        warnings.append("辺\(i + 1)に返しが無いのに、返しの穴があります(返しの欄を確かめてください)")
+                        continue
+                    }
+                    c = Geometry.sub(base, Geometry.mul(nn, L - wh.fromFree))
+                    if wh.fromFree > (L - Lw) - halfAcross(wh) - t {
+                        warnings.append("辺\(i + 1)の返しの穴が曲げ線に近すぎます(曲げで穴が変形するおそれ)")
+                    }
+                } else {
+                    c = Geometry.sub(base, Geometry.mul(nn, (lip > 0 ? w.depth - ded(w) / 2 : L) - wh.fromFree))
+                    if wh.fromFree > (lip > 0 ? Lw : L) - halfAcross(wh) - t {
+                        warnings.append("辺\(i + 1)の側壁の穴が曲げ線に近すぎます(曲げで穴が変形するおそれ)")
+                    }
                 }
-                res.holes.append(h)
+                res.holes.append(placedWallHole(wh, center: c, alongIsX: horizontal(i)))
             }
         }
         // 側壁どうし・前板との重なり(読み取りの誤りの目安)
@@ -1245,6 +1311,14 @@ enum PlateBuilder {
         // 3) 外形 = 前板 ∪ 側壁
         let loop = FaceBuilder.union(plateRects + wallRects.map { $0.1 }, minus: [], warnings: &warnings)
         res.outline = loop.map { OutlineVertex(x: $0.x, y: $0.y) }
+        // v5.0.69: 返しの先端の角に R
+        for k in res.outline.indices {
+            let v = res.outline[k]
+            if let tip = lipTips.first(where: { abs($0.0.x - v.x) < 0.01 && abs($0.0.y - v.y) < 0.01 }) {
+                res.outline[k].cornerType = .radius
+                res.outline[k].cornerSize = tip.1
+            }
+        }
         // 4) 前板の穴(座標はそのまま)
         res.holes = pm.holes + res.holes
         return res
