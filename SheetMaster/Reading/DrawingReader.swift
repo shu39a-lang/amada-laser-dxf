@@ -320,6 +320,7 @@ struct DrawingReader {
         Self.normalizePhotos(&f, images: prepared)
         f.rawJSON = J.pretty(out)
         part.flat = f
+        part.viewHint = Self.parseViewHint(out)  // v5.0.76
 
         // 表題欄(読めた所だけ上書き)
         let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
@@ -1560,6 +1561,7 @@ extension DrawingReader {
             if !problems.isEmpty { f.uncertain = problems.map { "検算が合いません: " + $0 } + f.uncertain }
             f.rawJSON = J.pretty(p)
             part.flat = f
+            part.viewHint = Self.parseViewHint(p)  // v5.0.76
             rec.parts.append(part)
         }
         rec.readKind = rec.parts.count > 1 ? ReadKind.assembly.rawValue
@@ -1635,6 +1637,7 @@ extension DrawingReader {
         }
         f.rawJSON = J.pretty(out)
         part.flat = f
+        part.viewHint = Self.parseViewHint(out)  // v5.0.76
 
         let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
         if let sc = Self.parseScale(J.str(out["drawing_scale"])) { rec.drawingScale = sc }
@@ -1887,6 +1890,20 @@ extension DrawingReader {
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
         if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました(2回分の費用)") }
         return r
+    }
+}
+
+// MARK: - v5.0.76 図の場所の手がかり
+
+extension DrawingReader {
+    /// "view_hint": {"photo":1, "x":0.42, "y":0.63} → [1, 0.42, 0.63]。x・y が 1 より大きければ % とみなす
+    static func parseViewHint(_ o: [String: Any]) -> [Double]? {
+        guard let v = o["view_hint"] as? [String: Any],
+              var x = J.num(v["x"]), var y = J.num(v["y"]) else { return nil }
+        if x > 1 || y > 1 { x /= 100; y /= 100 }
+        guard x >= 0, x <= 1, y >= 0, y <= 1 else { return nil }
+        let photo = max(1, J.num(v["photo"]) ?? 1)
+        return [photo, x, y]
     }
 }
 

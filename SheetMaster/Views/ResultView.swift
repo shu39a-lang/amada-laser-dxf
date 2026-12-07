@@ -198,7 +198,7 @@ struct ResultView: View {
                                     loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                     savedAlign: p.manualAlign,
                                     onSaveAlign: { saveAlign(p.id, $0) },
-                                    drawingScale: d.drawingScale)
+                                    drawingScale: d.drawingScale, viewHint: p.viewHint)
                 }
             }
             .sheet(isPresented: $addingPart) {
@@ -224,7 +224,7 @@ struct ResultView: View {
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                  savedAlign: p.manualAlign,
                                  onSaveAlign: { saveAlign(p.id, $0) },
-                                 drawingScale: d.drawingScale)
+                                 drawingScale: d.drawingScale, viewHint: p.viewHint)
                 }
             }
             .navigationDestination(isPresented: $showExport) {

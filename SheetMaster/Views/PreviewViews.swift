@@ -118,6 +118,8 @@ struct FullPreviewView: View {
     var onSaveAlign: (([Double]?) -> Void)? = nil
     /// v5.0.73: 図面の尺度の分母(見比べで図の大きさを探す範囲を絞る)
     var drawingScale: Double? = nil
+    /// v5.0.76: AIが答えた図の場所
+    var viewHint: [Double]? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var showCompare = false
     @State private var showPositions = true
@@ -167,7 +169,8 @@ struct FullPreviewView: View {
             .padding(.vertical)
             .navigationDestination(isPresented: $showCompare) {
                 CompareView(title: title, built: built, loadImages: loadImages ?? { [] },
-                            savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale)
+                            savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale,
+                            viewHint: viewHint)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -194,12 +197,15 @@ struct CompareSheet: View {
     var onConfirm: (() -> Void)? = nil
     /// v5.0.73: 図面の尺度の分母
     var drawingScale: Double? = nil
+    /// v5.0.76: AIが答えた図の場所
+    var viewHint: [Double]? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             CompareView(title: title, built: built, loadImages: loadImages,
-                        savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale)
+                        savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale,
+                        viewHint: viewHint)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
                 .safeAreaInset(edge: .bottom) {
                     if let onConfirm {
@@ -714,6 +720,8 @@ struct CompareView: View {
     var onSaveAlign: (([Double]?) -> Void)? = nil
     /// v5.0.73: 図面の尺度の分母(1:8 → 8)。nil = 分からない
     var drawingScale: Double? = nil
+    /// v5.0.76: AIが答えた、この部品の一番大きい面が描かれた図の場所 [写真番号(1から), x(0〜1), y(0〜1)]
+    var viewHint: [Double]? = nil
 
     @State private var images: [UIImage] = []
     @State private var loaded = false
@@ -885,6 +893,18 @@ struct CompareView: View {
         .navigationTitle("見比べる")
         .navigationBarTitleDisplayMode(.inline)
         .task { await start() }
+        // v5.0.76: 図を合わせ直すときは、全画面で写真を拡大し、真ん中の十字を図に合わせて「ここで合わせる」を押す
+        //  (今までの「タップ」は、写真が小さいと正確に押せず、拡大した状態ではタップが効かなかった)
+        .fullScreenCover(isPresented: $picking) {
+            PhotoPickView(images: images, startIndex: photoIndex,
+                          title: "\(faceName)が描かれている図の真ん中に、赤い十字を合わせてください",
+                          note: pickNote, working: working,
+                          onPick: { idx, px in
+                              photoIndex = idx
+                              rematch(at: px)
+                          },
+                          onCancel: { picking = false; pickNote = nil })
+        }
     }
 
     // MARK: 面ごとに自動で合わせる
@@ -899,9 +919,10 @@ struct CompareView: View {
         working = true
         let b = built
         let ds = drawingScale
+        let vh = viewHint
         let result: (FaceSplit?, [FaceMatch]) = await Task.detached(priority: .userInitiated) { () -> (FaceSplit?, [FaceMatch]) in
             guard let sp = FaceMatcher.split(b) else { return (nil, []) }
-            return (sp, FaceMatcher.matchAll(sp, images: imgs, drawingScale: ds))
+            return (sp, FaceMatcher.matchAll(sp, images: imgs, drawingScale: ds, viewHint: vh))
         }.value
         split = result.0
         var ms = result.1
@@ -923,11 +944,12 @@ struct CompareView: View {
         guard let sp = split, faces.indices.contains(faceIndex), let img = shownImage, !working else { return }
         let no = (images.firstIndex(of: img) ?? photoIndex) + 1
         let fi = faceIndex
+        let ds = drawingScale
         working = true
         pickNote = nil
         Task { @MainActor in
             let m = await Task.detached(priority: .userInitiated) {
-                FaceMatcher.rematch(sp, face: fi, image: img, photoNo: no, tap: px)
+                FaceMatcher.rematch(sp, face: fi, image: img, photoNo: no, tap: px, radiusFrac: 0.08, drawingScale: ds)
             }.value
             working = false
             if let m, m.align != nil {
@@ -939,7 +961,7 @@ struct CompareView: View {
                 overlay = true
                 resetZoom()
             } else {
-                pickNote = "タップした所の近くで、この面と同じ形が見つかりませんでした。図の真ん中あたりをタップし直してください"
+                pickNote = "十字の近くで、この面と同じ形が見つかりませんでした。図の真ん中に十字を合わせ直してください"
             }
         }
     }
@@ -1123,9 +1145,11 @@ struct CompareView: View {
                         picking = true
                         resetZoom()
                     } label: {
-                        Label("図をタップして選び直す", systemImage: "hand.tap")
+                        // v5.0.76: 自信の無い面では、これが一番の手順になるので目立たせる
+                        Label("図を拡大して合わせる", systemImage: "scope")
+                            .font(current?.level == .good ? .caption : .headline)
                     }
-                    .font(.caption).buttonStyle(.smRaised)
+                    .buttonStyle(.smRaised)
                 }
             }
         }
@@ -2041,12 +2065,35 @@ enum FaceMatcher {
     }
 
     /// すべての面を、写真(最大3枚)の中から探す
-    static func matchAll(_ sp: FaceSplit, images: [UIImage], drawingScale: Double? = nil) -> [FaceMatch] {
+    static func matchAll(_ sp: FaceSplit, images: [UIImage], drawingScale: Double? = nil, viewHint: [Double]? = nil) -> [FaceMatch] {
         let imgs = Array(images.prefix(3))
         let fs = imgs.map { fields($0) }
         let ds = drawingScale
-        var out: [FaceMatch] = sp.faces.map { f in
-            f.small ? FaceMatch(level: .small, align: nil) : searchFace(f, fs, imgs, scale: nil, drawingScale: ds)
+        // v5.0.76: AIが答えた「一番大きい面が描かれた図の場所」があれば、その面はまずそこだけで探す
+        var hinted: Int? = nil
+        var hintMatch: FaceMatch? = nil
+        if let vh = viewHint, vh.count >= 3 {
+            let ii = Int(vh[0].rounded()) - 1
+            if imgs.indices.contains(ii) {
+                let big = sp.faces.indices.filter { !sp.faces[$0].small }
+                    .max { a, b in sp.faces[a].size.width * sp.faces[a].size.height < sp.faces[b].size.width * sp.faces[b].size.height }
+                if let bi = big {
+                    let sz = imgs[ii].size
+                    let c = CGPoint(x: min(max(vh[1], 0), 1) * Double(sz.width), y: min(max(vh[2], 0), 1) * Double(sz.height))
+                    let near = (image: ii, center: c, radius: 0.15 * Double(max(sz.width, sz.height)))
+                    var m = searchFace(sp.faces[bi], fs, imgs, scale: nil, near: near, drawingScale: ds)
+                    if m.align != nil, m.imageIndex == ii, hypot(m.center.x - c.x, m.center.y - c.y) < near.radius {
+                        // 形と、AIが答えた図の場所の両方が合った
+                        if m.level == .unsure { m.level = .good }
+                        hinted = bi
+                        hintMatch = m
+                    }
+                }
+            }
+        }
+        var out: [FaceMatch] = sp.faces.enumerated().map { (i, f) -> FaceMatch in
+            if i == hinted, let hm = hintMatch { return hm }
+            return f.small ? FaceMatch(level: .small, align: nil) : searchFace(f, fs, imgs, scale: nil, drawingScale: ds)
         }
         // 同じ図面の図は同じ縮尺。縮尺が大きく違う面は「自信なし」にする
         let goods = out.filter { $0.level == .good }.map { $0.scale }.sorted()
@@ -2204,14 +2251,21 @@ enum FaceMatcher {
     }
 
     /// タップした所の近くで、1つの面を探し直す
-    static func rematch(_ sp: FaceSplit, face fi: Int, image: UIImage, photoNo: Int, tap: CGPoint) -> FaceMatch? {
+    static func rematch(_ sp: FaceSplit, face fi: Int, image: UIImage, photoNo: Int, tap: CGPoint,
+                        radiusFrac: Float = 0.2, drawingScale: Double? = nil) -> FaceMatch? {
         guard sp.faces.indices.contains(fi), let pair = fields(image) else { return nil }
         let f = sp.faces[fi]
         let co = pair.coarse
-        let near = SIMD3<Float>(Float(Double(tap.x) * co.k), Float(Double(tap.y) * co.k), 0.2 * Float(max(co.w, co.h)))
+        // v5.0.76: 十字で合わせたときは、十字の近く(写真の長い辺の8%)だけを探す
+        let near = SIMD3<Float>(Float(Double(tap.x) * co.k), Float(Double(tap.y) * co.k), radiusFrac * Float(max(co.w, co.h)))
         let ratio = Float(pair.full.k / co.k)
         let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
-        let ref = coarseSearch(f, co, near: near)
+        var sr: ClosedRange<Float>? = nil
+        if let n = drawingScale, n > 0 {
+            let P = Double(max(image.size.width, image.size.height))
+            sr = Float(P * 0.55 / 594 / n * co.k)...Float(P * 2.0 / 297 / n * co.k)
+        }
+        let ref = coarseSearch(f, co, near: near, scaleRange: sr)
             .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
             .sorted { $0.score < $1.score }
         guard let b = ref.first, b.score < 0.32 else { return nil }
@@ -2407,4 +2461,140 @@ extension FaceMatcher {
         }
         return FaceCheck(verdict: verdict, ratio: ratio, emphasis: img, bad: bad, image: al.image, cluttered: cluttered)
     }
+}
+
+
+// MARK: - v5.0.76 十字で図を合わせる画面
+
+/// 写真を指で広げて動かし、画面の真ん中の赤い十字を図の真ん中に合わせて「ここで合わせる」を押す。
+///  拡大した状態で正確に場所を決められる(タップの位置ずれ・拡大中にタップが効かない、の対策)
+struct PhotoPickView: View {
+    let images: [UIImage]
+    let startIndex: Int
+    let title: String
+    var note: String?
+    var working: Bool
+    let onPick: (Int, CGPoint) -> Void
+    let onCancel: () -> Void
+
+    @State private var index = 0
+    @State private var scale: CGFloat = 1
+    @State private var lastScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var lastOffset: CGSize = .zero
+    @State private var started = false
+
+    private var image: UIImage? { images.indices.contains(index) ? images[index] : images.first }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Text(title)
+                .font(.headline).foregroundStyle(.orange)
+                .multilineTextAlignment(.center).padding(.horizontal).padding(.top, 8)
+            if images.count > 1 {
+                Picker("写真", selection: $index) {
+                    ForEach(images.indices, id: \.self) { Text("写真\($0 + 1)").tag($0) }
+                }
+                .pickerStyle(.segmented).padding(.horizontal)
+                .onChange(of: index) { _, _ in reset() }
+            }
+            if let img = image {
+                GeometryReader { geo in
+                    let W = geo.size.width, H = geo.size.height
+                    let iw = max(img.size.width, 1), ih = max(img.size.height, 1)
+                    let fitK = min(W / iw, H / ih)
+                    ZStack {
+                        Color.black
+                        Image(uiImage: img)
+                            .resizable()
+                            .frame(width: iw * fitK, height: ih * fitK)
+                            .scaleEffect(scale)
+                            .offset(offset)
+                        crosshair.position(x: W / 2, y: H / 2).allowsHitTesting(false)
+                    }
+                    .frame(width: W, height: H)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .gesture(
+                        MagnifyGesture()
+                            .onChanged { v in
+                                let s = min(max(lastScale * v.magnification, 1), 30)
+                                // 十字の所を中心に拡大する
+                                offset = CGSize(width: lastOffset.width * s / lastScale, height: lastOffset.height * s / lastScale)
+                                scale = s
+                            }
+                            .onEnded { _ in lastScale = scale; lastOffset = offset }
+                            .simultaneously(with: DragGesture(minimumDistance: 2)
+                                .onChanged { v in
+                                    offset = CGSize(width: lastOffset.width + v.translation.width,
+                                                    height: lastOffset.height + v.translation.height)
+                                }
+                                .onEnded { _ in lastOffset = offset })
+                    )
+                    // 2回タップした所を十字の所へ持ってきて、2倍に拡大する
+                    .onTapGesture(count: 2) { loc in
+                        let dx = loc.x - W / 2, dy = loc.y - H / 2
+                        let ns = min(scale * 2, 30)
+                        offset = CGSize(width: (offset.width - dx) * ns / scale, height: (offset.height - dy) * ns / scale)
+                        scale = ns
+                        lastScale = scale; lastOffset = offset
+                    }
+                    .overlay(alignment: .bottom) {
+                        VStack(spacing: 8) {
+                            if let note {
+                                Text(note).font(.caption.bold()).foregroundStyle(.red)
+                                    .padding(6).background(.black.opacity(0.7)).clipShape(RoundedRectangle(cornerRadius: 6))
+                            }
+                            HStack(spacing: 14) {
+                                Button { zoom(by: 0.5) } label: { Image(systemName: "minus.magnifyingglass").font(.title2) }
+                                Button { zoom(by: 2) } label: { Image(systemName: "plus.magnifyingglass").font(.title2) }
+                                Button {
+                                    // 十字の下の写真の位置(写真のポイント)
+                                    let k = fitK * scale
+                                    let px = CGPoint(x: iw / 2 - offset.width / k, y: ih / 2 - offset.height / k)
+                                    guard px.x >= 0, px.y >= 0, px.x <= iw, px.y <= ih else { return }
+                                    onPick(index, px)
+                                } label: {
+                                    Label(working ? "合わせています…" : "ここで合わせる", systemImage: "scope")
+                                        .font(.headline).padding(.horizontal, 6)
+                                }
+                                .buttonStyle(.borderedProminent).tint(.red)
+                                .disabled(working)
+                            }
+                            .padding(10).background(.black.opacity(0.6)).clipShape(Capsule())
+                        }
+                        .padding(.bottom, 12)
+                    }
+                }
+            }
+            Text("2本の指で広げて拡大、1本の指で動かします。2回タップした所が十字の所に来ます")
+                .font(.caption).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).padding(.horizontal)
+            Button("やめる") { onCancel() }.font(.subheadline).padding(.bottom, 8)
+        }
+        .background(Color(white: 0.1).ignoresSafeArea())
+        .onAppear {
+            guard !started else { return }
+            started = true
+            index = images.indices.contains(startIndex) ? startIndex : 0
+        }
+    }
+
+    private var crosshair: some View {
+        ZStack {
+            Rectangle().fill(Color.red).frame(width: 2, height: 60)
+            Rectangle().fill(Color.red).frame(width: 60, height: 2)
+            Circle().stroke(Color.red, lineWidth: 2).frame(width: 26, height: 26)
+        }
+        .shadow(color: .white, radius: 1)
+    }
+
+    private func zoom(by f: CGFloat) {
+        let ns = min(max(scale * f, 1), 30)
+        offset = CGSize(width: offset.width * ns / scale, height: offset.height * ns / scale)
+        scale = ns
+        lastScale = scale; lastOffset = offset
+    }
+
+    private func reset() { scale = 1; lastScale = 1; offset = .zero; lastOffset = .zero }
 }

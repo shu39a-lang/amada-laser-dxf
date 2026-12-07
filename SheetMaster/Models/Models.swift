@@ -296,6 +296,8 @@ struct Part: Codable, Hashable, Identifiable {
     var addedBy: String? = nil
     /// v3.1: 見比べ画面で手で合わせた写真の位置 [写真番号, ar, ai, br, bi, 写真の幅]
     var manualAlign: [Double]? = nil
+    /// v5.0.76: AIが答えた、この部品の一番大きい面が描かれた図の場所 [写真番号(1から), x(0〜1), y(0〜1)]。見比べで最初にそこを探す
+    var viewHint: [Double]? = nil
     /// v3.6: 「形から部品を作る」で作った部品の形の種類(ShapeKind の rawValue)。nil = 図面から読んだ部品
     ///  この部品は展開を読みに行かない(作業者が入れた寸法で展開済み)
     var shapeKind: String? = nil
@@ -444,7 +446,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.0.75"
+    static let version = "5.0.76"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)
