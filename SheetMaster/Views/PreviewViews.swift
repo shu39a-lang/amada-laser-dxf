@@ -1971,6 +1971,10 @@ enum FaceMatcher {
             var ref = coarseSearch(f, pair.coarse, near: nearC, scaleRange: range, innerWeight: near == nil ? 1 : 0.5)
                 .map { refine($0, edge, inner, pair.full, ratio: ratio, bend: bend, arcs: f.arcPts) }
             if let fr = fullRange { ref = ref.filter { fr.contains($0.s) } }
+            // v5.0.72: 表題欄・改訂欄・注記のように文字や線の多い所には置かない(判定でも「要確認」になる所)。
+            //  2面のL字の板で、正しい図が見つからず、改訂欄の△の列に大きく拡大して合っていた
+            let fullField = pair.full
+            ref = ref.filter { clutterFraction($0, f.inner, fullField) <= 0.45 }
             // v5.0.51: ほかの面が自信を持って合った場所には置かない(左右同じ形のツバが、裏返して反対側のツバに合っていた)
             if !avoid.isEmpty {
                 let fk = pair.full.k
@@ -2114,6 +2118,34 @@ enum FaceMatcher {
             m.level = .good
             out[j] = m
         }
+    }
+
+    /// v5.0.72: 候補の場所で、面の内側の点のうち、すぐ近く(約1.2mm)に図面の線・文字がある割合(0〜1)。
+    ///  正しい図なら内側はほとんど白い。FaceCheck.check の「文字や線が多い所」と同じ考え方
+    static func clutterFraction(_ c: Cand, _ inner: [SIMD2<Float>], _ fd: PhotoField) -> Double {
+        let pts = pick(inner, 80)
+        guard pts.count >= 10 else { return 0 }
+        let cs = Float(cos(Double(c.th))), sn = Float(sin(Double(c.th)))
+        let rr = max(2, Int((1.2 * c.s).rounded()))
+        let W = fd.w, H = fd.h
+        var hit = 0, tot = 0
+        fd.dark.withUnsafeBufferPointer { K in
+            for p in pts {
+                let zr = p.x, zi = c.flip ? p.y : -p.y
+                let xi = Int((c.cx + c.s * (cs * zr - sn * zi)).rounded())
+                let yi = Int((c.cy + c.s * (sn * zr + cs * zi)).rounded())
+                guard xi >= 0, yi >= 0, xi < W, yi < H else { continue }
+                tot += 1
+                var found = false
+                outer: for yy in max(0, yi - rr)...min(H - 1, yi + rr) {
+                    for xx in max(0, xi - rr)...min(W - 1, xi + rr) where K[yy * W + xx] != 0 {
+                        found = true; break outer
+                    }
+                }
+                if found { hit += 1 }
+            }
+        }
+        return tot >= 10 ? Double(hit) / Double(tot) : 0
     }
 
     /// v5.0.51: その場所(写真のポイント)に、ほかの面が自信を持って合っているか
