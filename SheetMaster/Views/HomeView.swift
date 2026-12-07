@@ -49,10 +49,6 @@ struct HomeView: View {
     @State private var searchText = ""
     @State private var pendingLimit = 10
     @State private var doneLimit = 10
-    /// v3.9: 今月読み取った写真の枚数(月が変わると0に戻る)
-    @AppStorage("photoCountMonth") private var photoCountMonth = ""
-    @AppStorage("photoCount") private var photoCount = 0
-    @AppStorage("photoCountPrev") private var photoCountPrev = 0
     /// v5.0.0: プランの画面
     @State private var showPlan = false
     /// v5.0.56: 容量が少なくなったときの案内(3日に1回まで)と、写真を移す画面
@@ -119,18 +115,7 @@ struct HomeView: View {
                 }
                 Text("図面全体を真上から撮ってください。数字が小さい図面は、部分のアップ写真を足すと精度が上がります(最大4枚)。以前に抜いた実物の板の写真があれば一緒に入れると、板の分け方が正確になります。")
                     .font(.footnote).foregroundStyle(.secondary)
-                // v3.9: 今月読み取った写真の枚数(1日〜月末。月が変わると0から数え直す)
-                HStack {
-                    Image(systemName: "photo.stack")
-                    Text("今月(\(monthRangeText))の読み取り")
-                    Spacer()
-                    Text("\(photoCount)枚").font(.headline.monospacedDigit())
-                }
-                .font(.footnote)
-                if photoCountPrev > 0 {
-                    Text("先月: \(photoCountPrev)枚").font(.caption).foregroundStyle(.secondary)
-                }
-                // v5.0.64: 今月のAI費用(目安)と、撮らなくても試せる見本の図面(別の小さな画面部品)
+                // v5.0.65: 今日の読み取り枚数と、撮らなくても試せる見本の図面(金額・今月/先月の枚数は設定に移した)
                 HomeSampleAndCost(showSample: $showSample, disabled: running)
             }
 
@@ -189,6 +174,9 @@ struct HomeView: View {
                 }
                 .buttonStyle(.smPress)
                 .padding(.vertical, 6)   // v5.0.12: ほかの2つのボタンと同じ幅・高さ(カードの中)
+                // v5.0.64: 読み取りを待たずに次の図面へ(順番待ちに入れて、1件ずつ自動で読む)
+                // v5.0.65: 「読み取る」のすぐ下に、同じ金色・同じ大きさで置く
+                QueueEnqueueButton(message: queueMessage, disabled: running) { enqueue() }
                 // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
                 Toggle(isOn: $chimeOn) {
                     Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
@@ -198,8 +186,6 @@ struct HomeView: View {
                 .onChange(of: chimeOn) { _, on in
                     if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
                 }
-                // v5.0.64: 読み取りを待たずに次の図面へ(順番待ちに入れて、1件ずつ自動で読む)
-                QueueEnqueueButton(message: queueMessage, disabled: running) { enqueue() }
                 if let e = errorText {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
@@ -365,7 +351,7 @@ struct HomeView: View {
                     .accessibilityLabel("設定")
             }
         }
-        .onAppear { rollPhotoMonth(); checkStorage() }
+        .onAppear { PhotoTally.roll(); checkStorage() }
         .alert("\(StorageCheck.deviceName)の空きが少なくなっています", isPresented: Binding(
             get: { storageWarning != nil }, set: { if !$0 { storageWarning = nil } })) {
             Button("写真を移す") { storageWarning = nil; showDataMove = true }
@@ -556,23 +542,6 @@ struct HomeView: View {
         openID = rec.id
     }
 
-    // MARK: v3.9 今月の読み取り枚数
-
-    private static func monthKey(_ d: Date) -> String {
-        let c = Calendar.current.dateComponents([.year, .month], from: d)
-        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
-    }
-
-    /// 例: 「11月1日〜30日」
-    private var monthRangeText: String {
-        let cal = Calendar.current
-        let now = Date()
-        let m = cal.component(.month, from: now)
-        let last = cal.range(of: .day, in: .month, for: now)?.count ?? 30
-        return "\(m)月1日〜\(last)日"
-    }
-
-    /// 月が変わっていたら、今月の枚数を0に戻す(先月の分は「先月」に残す)
     /// v5.0.56: 端末の空きが少ない・アプリのデータが多いときに、写真の移動を案内する(3日に1回まで)
     private func checkStorage() {
         let now = Date().timeIntervalSince1970
@@ -582,15 +551,6 @@ struct HomeView: View {
         storageWarning = StorageCheck.warningText(s)
     }
 
-    private func rollPhotoMonth() {
-        let now = Date()
-        let key = Self.monthKey(now)
-        guard photoCountMonth != key else { return }
-        let prevKey = Calendar.current.date(byAdding: .month, value: -1, to: now).map(Self.monthKey) ?? ""
-        photoCountPrev = (photoCountMonth == prevKey) ? photoCount : 0
-        photoCount = 0
-        photoCountMonth = key
-    }
 
     /// v4.2.4: 選んだDXFファイルで、新しい図面を1件作って開く(材質・板厚はファイル名から分かれば入れる)
     @MainActor private func importDXF(_ result: Result<[URL], Error>) {
@@ -716,8 +676,7 @@ struct HomeView: View {
             return
         }
         if chimeOn { DoneChime.shared.requestPermission() }
-        rollPhotoMonth()
-        photoCount += images.count
+        PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
         ReadQueue.shared.add(images: images, kind: kind, hints: hints, store: store)
         queueMessage = "順番待ちに入れました(\(ReadQueue.shared.activeCount)件)。続けて次の図面を撮れます。"
         images = []
@@ -735,8 +694,7 @@ struct HomeView: View {
         }
         running = true
         // v3.9: 「読み取る」を押した写真の枚数を今月の分に足す(読み取りに失敗しても数える)
-        rollPhotoMonth()
-        photoCount += images.count
+        PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
         let keep = KeepAwake()
         keep.begin()
         defer { running = false; keep.end() }
@@ -944,7 +902,7 @@ struct HelpView: View {
             "会社名ごとにフォルダを分けて保存します。会社名が違うときや無いときは、DXFを作る画面で会社名を直して「この会社名で保存し直す」を押します",
             "同じ名前のファイルは上書きされます(古いデータは残りません)",
             "加工の前に、加工機のソフトで寸法を確かめ、必要なら試し切りをしてください",
-            "アプリの自動読み取りの費用の目安は、歯車 →「AIの費用(目安)」で見られます。今月読み取った写真の枚数は、最初の画面の「① 図面を入れる」の下に出ます",
+            "アプリの自動読み取りの費用の目安は、歯車 →「AIの費用(目安)」で見られます。今日読み取った写真の枚数は最初の画面の「① 図面を入れる」の下に、今月・先月の枚数は歯車 →「AIの費用(目安)」に出ます",
         ]),
         Topic(title: "データを送るときの注意", icon: "paperplane", items: [
             "DXFを作る画面の「まとめて送る・保存する」から、OneDrive・Googleドライブ・メールなどを選べます",

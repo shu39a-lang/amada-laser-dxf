@@ -600,6 +600,10 @@ struct AICostSettingsSection: View {
             LabeledContent("今月", value: CostLedger.text(CostLedger.shared.usdThisMonth()))
             LabeledContent("図面1枚あたり平均",
                            value: avg.count == 0 ? "まだ記録なし" : CostLedger.text(avg.usd) + "・\(avg.count)枚")
+            // v5.0.65: 最初の画面から移した、読み取った写真の枚数
+            LabeledContent("読み取った写真(今日)", value: "\(PhotoTally.today)枚")
+            LabeledContent("読み取った写真(今月)", value: "\(PhotoTally.thisMonth)枚")
+            LabeledContent("読み取った写真(先月)", value: "\(PhotoTally.lastMonth)枚")
             Stepper("1ドル = \(Int(rate))円", value: $rate, in: 80...250, step: 1)
                 .onChange(of: rate) { _, v in
                     CostLedger.yenPerDollar = v
@@ -610,7 +614,7 @@ struct AICostSettingsSection: View {
                     Button("消す", role: .destructive) { CostLedger.shared.clear() }
                 }
         } header: {
-            Text("AIの費用(目安)")
+            Text("AIの費用・読み取り枚数(目安)")
         } footer: {
             Text("AIの答えに付いてくる使用量から、このiPhoneで計算した目安です。読み直し・写真合わせの分も、その図面に足します。正確な請求額は Claude Console の「コスト」で確かめてください(日付は世界標準時)。この版より前の読み取り分は記録されていません。")
         }

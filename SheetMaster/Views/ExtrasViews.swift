@@ -412,7 +412,8 @@ struct HomeSampleAndCost: View {
     let disabled: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HomeCostRow()
+            // v5.0.65: 金額(今月のAI費用など)は設定の「AIの費用(目安)」だけに出す
+            TodayPhotoRow()
             Button { showSample = true } label: {
                 Label("見本の図面で試す(無料)", systemImage: "doc.richtext")
                     .font(.subheadline.bold())
@@ -431,17 +432,97 @@ struct QueueEnqueueButton: View {
     var body: some View {
         let n = ReadQueue.shared.activeCount
         VStack(alignment: .leading, spacing: 4) {
+            // v5.0.65: 「読み取る」と同じ金色・同じ大きさのボタンにして目立たせる
             Button(action: action) {
-                Label(n > 0 ? "順番待ちに入れる(今 \(n)件)" : "順番待ちに入れて、次の図面を撮る", systemImage: "tray.and.arrow.down")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 10) {
+                    Image(systemName: "tray.and.arrow.down.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                    Text(n > 0 ? "順番待ちに入れる(今 \(n)件)" : "順番待ちに入れる")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                }
+                .goldWideButton()
             }
-            .buttonStyle(.smRaised)
+            .buttonStyle(.smPress)
             .disabled(disabled)
+            .opacity(disabled ? 0.5 : 1)
+            .padding(.vertical, 6)
+            Text("読み取りを待たずに、続けて次の図面を撮れます(1件ずつ自動で読みます)")
+                .font(.caption).foregroundStyle(.secondary)
             if let message {
                 Text(message).font(.caption.bold()).foregroundStyle(Theme.goldText)
             }
         }
+    }
+}
+
+/// v5.0.65: 読み取った写真の枚数(今日・今月・先月)。最初の画面は「今日」だけ、設定に全部を出す
+enum PhotoTally {
+    static let dayKey = "photoCountDay"
+    static let todayKey = "photoCountToday"
+    static let monthKey = "photoCountMonth"
+    static let monthCountKey = "photoCount"
+    static let prevKey = "photoCountPrev"
+
+    private static var d: UserDefaults { .standard }
+
+    static func dayString(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+    static func monthString(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    /// 日・月が変わっていたら数え直す(先月の分は「先月」に残す)
+    static func roll() {
+        let now = Date()
+        let today = dayString(now)
+        if d.string(forKey: dayKey) != today {
+            d.set(today, forKey: dayKey)
+            d.set(0, forKey: todayKey)
+        }
+        let key = monthString(now)
+        let saved = d.string(forKey: monthKey) ?? ""
+        if saved != key {
+            let prevKeyStr = Calendar.current.date(byAdding: .month, value: -1, to: now).map(monthString) ?? ""
+            d.set(saved == prevKeyStr ? d.integer(forKey: monthCountKey) : 0, forKey: prevKey)
+            d.set(0, forKey: monthCountKey)
+            d.set(key, forKey: monthKey)
+        }
+    }
+
+    /// 「読み取る」「順番待ちに入れる」を押した写真の枚数を足す
+    static func add(_ n: Int) {
+        roll()
+        d.set(d.integer(forKey: todayKey) + n, forKey: todayKey)
+        d.set(d.integer(forKey: monthCountKey) + n, forKey: monthCountKey)
+    }
+
+    static var today: Int { d.string(forKey: dayKey) == dayString(Date()) ? d.integer(forKey: todayKey) : 0 }
+    static var thisMonth: Int { d.string(forKey: monthKey) == monthString(Date()) ? d.integer(forKey: monthCountKey) : 0 }
+    static var lastMonth: Int {
+        let now = Date()
+        let saved = d.string(forKey: monthKey) ?? ""
+        if saved == monthString(now) { return d.integer(forKey: prevKey) }
+        let prev = Calendar.current.date(byAdding: .month, value: -1, to: now).map(monthString) ?? ""
+        return saved == prev ? d.integer(forKey: monthCountKey) : 0
+    }
+}
+
+/// v5.0.65: 最初の画面に出す「今日の読み取り枚数」
+struct TodayPhotoRow: View {
+    @AppStorage(PhotoTally.todayKey) private var todayCount = 0
+    @AppStorage(PhotoTally.dayKey) private var day = ""
+    var body: some View {
+        HStack {
+            Image(systemName: "photo.stack")
+            Text("今日の読み取り")
+            Spacer()
+            Text("\(day == PhotoTally.dayString(Date()) ? todayCount : 0)枚").font(.headline.monospacedDigit())
+        }
+        .font(.footnote)
     }
 }
 
