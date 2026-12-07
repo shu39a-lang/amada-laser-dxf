@@ -87,13 +87,12 @@ struct HomeView: View {
                             GoldTile(title: "撮 る", systemImage: "camera", step: "1")
                         }
                         .buttonStyle(.smPress)
-                        .disabled(images.count >= 4 || running)
+                        .disabled(images.count >= 4)   // v5.0.66: 読み取り中も次の図面を撮れる
                     }
                     PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
                         GoldTile(title: "写真を選ぶ", systemImage: "photo", step: "1")
                     }
                     .buttonStyle(.smPress)
-                    .disabled(running)
                 }
                 .padding(.vertical, 4)
                 if !images.isEmpty {
@@ -107,7 +106,6 @@ struct HomeView: View {
                                             Image(systemName: "xmark.circle.fill").font(.title3)
                                                 .foregroundStyle(.white, .red)
                                         }
-                                        .disabled(running)
                                     }
                             }
                         }
@@ -122,7 +120,6 @@ struct HomeView: View {
             // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
             Section {
                 ReadKindPicker(kindRaw: $kindRaw)
-                    .disabled(running)
                 // v5.0.10: 「自動・速い・正確」の切り替えは外した。どの種類も「正確」で読む(平板だけ速め)
             } header: {
                 Text("図面の種類")
@@ -136,10 +133,8 @@ struct HomeView: View {
                           ? "例: 部品は2種類。曲げ板1枚と、側面に付く三角のリブ1枚"
                           : "例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
                     .lineLimit(2...6)
-                    .disabled(running)
                 // v4.1: 定型文・よく使う文・見本
                 TemplateBar(set: .hints(kind), text: $hints)
-                    .disabled(running)
             } header: {
                 // v5.0.12: 説明は見出しのすぐ下に
                 VStack(alignment: .leading, spacing: 3) {
@@ -151,32 +146,36 @@ struct HomeView: View {
 
             Section {
                 // v5.0.11: 写真が無いときも薄くしない(押すと「先に写真を入れて」と出す)。金色の大きなボタン
-                Button {
-                    guard !running else { return }
-                    guard !images.isEmpty else {
-                        errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
-                        return
+                // v5.0.66: 「読み取る」は続けて押せる。読み取り中(または順番待ちがある)ときに押すと、
+                //  その写真は順番待ちに入り、終わった順に1件ずつ自動で読む(別の「順番待ち」ボタンは外した)
+                if running {
+                    HStack(spacing: 8) {
+                        SpinningGear(size: 18, color: Theme.gold)
+                        Text(progressText).font(.footnote.bold()).foregroundStyle(Theme.goldText)
+                            .lineLimit(2).minimumScaleFactor(0.7)
                     }
-                    Task { await run() }
+                }
+                Button {
+                    readPressed()
                 } label: {
                     HStack(spacing: 10) {
-                        if running {
-                            SpinningGear(size: 22, color: Theme.red)
-                        } else {
-                            // v5.0.20: 押す順の番号「3」(金のボタンの上はボルドーの丸)
-                            StepBadge(text: "3", style: .onGold)
-                        }
-                        Text(running ? progressText : "読み取る")
-                            .lineLimit(2)
+                        // v5.0.20: 押す順の番号「3」(金のボタンの上はボルドーの丸)
+                        StepBadge(text: "3", style: .onGold)
+                        Text(readButtonTitle)
+                            .lineLimit(1)
                             .minimumScaleFactor(0.6)
                     }
                     .goldWideButton()
                 }
                 .buttonStyle(.smPress)
                 .padding(.vertical, 6)   // v5.0.12: ほかの2つのボタンと同じ幅・高さ(カードの中)
-                // v5.0.64: 読み取りを待たずに次の図面へ(順番待ちに入れて、1件ずつ自動で読む)
-                // v5.0.65: 「読み取る」のすぐ下に、同じ金色・同じ大きさで置く
-                QueueEnqueueButton(message: queueMessage, disabled: running) { enqueue() }
+                if running || ReadQueue.shared.activeCount > 0 {
+                    Text("読み取りを待たずに、次の図面を撮って「読み取る」を押せます。終わった順に1件ずつ読みます。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let m = queueMessage {
+                    Text(m).font(.caption.bold()).foregroundStyle(Theme.goldText)
+                }
                 // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
                 Toggle(isOn: $chimeOn) {
                     Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
@@ -655,6 +654,27 @@ struct HomeView: View {
         return rec.id
     }
 
+    /// v5.0.66: 「読み取る」の文字(読み取り中・順番待ちがあるときは、押すと順番待ちに入る)
+    private var readButtonTitle: String {
+        let n = ReadQueue.shared.activeCount
+        if running || n > 0 { return "読み取る(順番待ち \(n + (running ? 1 : 0))件)" }
+        return "読み取る"
+    }
+
+    /// v5.0.66: 何も読んでいなければすぐ読む。読み取り中なら順番待ちに入れる
+    @MainActor private func readPressed() {
+        guard !images.isEmpty else {
+            errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
+            return
+        }
+        if running || ReadQueue.shared.activeCount > 0 {
+            enqueue()
+        } else {
+            queueMessage = nil
+            Task { await run() }
+        }
+    }
+
     /// v5.0.64: 今の写真を順番待ちに入れ、①を空にして次の図面を撮れるようにする
     @MainActor private func enqueue() {
         errorText = nil
@@ -678,7 +698,7 @@ struct HomeView: View {
         if chimeOn { DoneChime.shared.requestPermission() }
         PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
         ReadQueue.shared.add(images: images, kind: kind, hints: hints, store: store)
-        queueMessage = "順番待ちに入れました(\(ReadQueue.shared.activeCount)件)。続けて次の図面を撮れます。"
+        queueMessage = "順番待ちに入れました。続けて次の図面を撮れます。"
         images = []
         picks = []
         hints = ""
@@ -697,7 +717,8 @@ struct HomeView: View {
         PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
         let keep = KeepAwake()
         keep.begin()
-        defer { running = false; keep.end() }
+        ReadQueue.shared.directBusy = true   // v5.0.66: この読み取りが終わるまで順番待ちは待つ
+        defer { running = false; ReadQueue.shared.directBusy = false; keep.end() }
         // v4.2: 別のアプリを見ている間に終わったとき用に、通知の許可を求めておく(初回だけ確認が出る)
         if chimeOn { DoneChime.shared.requestPermission() }
         // v5.0.0: Gemini はプラン中(またはテスト版)で、自分のキーがあるときだけ使う
@@ -727,6 +748,13 @@ struct HomeView: View {
                 return
             }
         }
+        // v5.0.66: 今の写真・種類・前提を控えて①を空にする(読み取り中に次の図面を撮れるように)
+        let images = self.images
+        let hints = self.hints
+        let kind = self.kind
+        self.images = []
+        self.picks = []
+        self.hints = ""
         var rec = DrawingRecord()
         rec.imageFiles = images.compactMap { store.storeImage($0) }
         // v4.4.7: 読み取りにかかった時間を測る(写真の準備からAIの答えまで)
@@ -764,14 +792,22 @@ struct HomeView: View {
             }
             CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
             PlanStore.shared.countNewDrawing()
-            images = []
-            picks = []
-            hints = ""
-            openID = result.id
             DoneChime.shared.done(success: true, title: result.title)
+            // v5.0.66: 次の図面を撮っている途中・順番待ちがあるときは、結果を勝手に開かず一覧に載せる
+            if self.images.isEmpty && ReadQueue.shared.activeCount == 0 {
+                openID = result.id
+            } else {
+                ReadQueue.shared.addFinished(resultID: result.id, drawingNumber: result.drawingNumber, title: result.title)
+                queueMessage = "1件読み終わりました。下の「順番待ち」の一覧から開けます。"
+            }
         } catch {
             errorText = error.localizedDescription
             DoneChime.shared.done(success: false)
+            // v5.0.66: 失敗したら、まだ次の写真を入れていなければ写真と前提を①に戻す(そのまま読み直せる)
+            if self.images.isEmpty && ReadQueue.shared.activeCount == 0 {
+                self.images = images
+                if self.hints.isEmpty { self.hints = hints }
+            }
             for f in rec.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
         }
     }

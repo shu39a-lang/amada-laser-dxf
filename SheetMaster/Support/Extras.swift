@@ -684,6 +684,8 @@ final class ReadQueue {
 
     var jobs: [Job] = []
     private(set) var isRunning = false
+    /// v5.0.66: 「読み取る」ですぐ読んでいる間は、順番待ちを始めずに待つ(1件ずつ読むため)
+    var directBusy = false
 
     var waitingCount: Int { jobs.filter { $0.status == .waiting }.count }
     var activeCount: Int { jobs.filter { $0.status == .waiting || $0.status == .running }.count }
@@ -691,6 +693,16 @@ final class ReadQueue {
     func add(images: [UIImage], kind: ReadKind, hints: String, store: AppStore) {
         jobs.append(Job(images: images, kind: kind, hints: hints))
         start(store: store)
+    }
+
+    /// v5.0.66: 「読み取る」ですぐ読んだ分も、次の図面を撮っている間に終わったら一覧に載せる
+    func addFinished(resultID: UUID, drawingNumber: String, title: String) {
+        var j = Job(images: [], kind: .flat, hints: "")
+        j.status = .done
+        j.resultID = resultID
+        let t = [drawingNumber, title].filter { !$0.isEmpty }.joined(separator: " ")
+        j.title = t.isEmpty ? "(品名なし)" : t
+        jobs.insert(j, at: 0)
     }
 
     func removeFinished() { jobs.removeAll { $0.status == .done || $0.status == .failed } }
@@ -702,7 +714,9 @@ final class ReadQueue {
         Task { @MainActor [self] in
             let keep = KeepAwake()
             keep.begin()
+            while directBusy { try? await Task.sleep(nanoseconds: 1_000_000_000) }
             while let i = jobs.firstIndex(where: { $0.status == .waiting }) {
+                if directBusy { try? await Task.sleep(nanoseconds: 1_000_000_000); continue }
                 await process(jobID: jobs[i].id, store: store)
             }
             keep.end()
