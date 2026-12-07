@@ -116,6 +116,8 @@ struct FullPreviewView: View {
     /// v3.1: 手で合わせた写真の位置(部品ごとに保存)
     var savedAlign: [Double]? = nil
     var onSaveAlign: (([Double]?) -> Void)? = nil
+    /// v5.0.73: 図面の尺度の分母(見比べで図の大きさを探す範囲を絞る)
+    var drawingScale: Double? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var showCompare = false
     @State private var showPositions = true
@@ -165,7 +167,7 @@ struct FullPreviewView: View {
             .padding(.vertical)
             .navigationDestination(isPresented: $showCompare) {
                 CompareView(title: title, built: built, loadImages: loadImages ?? { [] },
-                            savedAlign: savedAlign, onSaveAlign: onSaveAlign)
+                            savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale)
             }
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -190,12 +192,14 @@ struct CompareSheet: View {
     /// v5.0.2: 確認済みか と「確認しました」を押したときの処理(nil なら確認のボタンを出さない)
     var confirmed: Bool = false
     var onConfirm: (() -> Void)? = nil
+    /// v5.0.73: 図面の尺度の分母
+    var drawingScale: Double? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             CompareView(title: title, built: built, loadImages: loadImages,
-                        savedAlign: savedAlign, onSaveAlign: onSaveAlign)
+                        savedAlign: savedAlign, onSaveAlign: onSaveAlign, drawingScale: drawingScale)
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
                 .safeAreaInset(edge: .bottom) {
                     if let onConfirm {
@@ -708,6 +712,8 @@ struct CompareView: View {
     let loadImages: () -> [UIImage]
     var savedAlign: [Double]? = nil
     var onSaveAlign: (([Double]?) -> Void)? = nil
+    /// v5.0.73: 図面の尺度の分母(1:8 → 8)。nil = 分からない
+    var drawingScale: Double? = nil
 
     @State private var images: [UIImage] = []
     @State private var loaded = false
@@ -892,9 +898,10 @@ struct CompareView: View {
         guard !imgs.isEmpty else { return }
         working = true
         let b = built
+        let ds = drawingScale
         let result: (FaceSplit?, [FaceMatch]) = await Task.detached(priority: .userInitiated) { () -> (FaceSplit?, [FaceMatch]) in
             guard let sp = FaceMatcher.split(b) else { return (nil, []) }
-            return (sp, FaceMatcher.matchAll(sp, images: imgs))
+            return (sp, FaceMatcher.matchAll(sp, images: imgs, drawingScale: ds))
         }.value
         split = result.0
         var ms = result.1
@@ -1947,7 +1954,8 @@ enum FaceMatcher {
     ///  そのときは粗く探す段階で内側の線の重みを半分にする(図の中の隠れ線・中心線・引出線で正しい場所が落ちないように)
     private static func searchFace(_ f: DataFace, _ fs: [(full: PhotoField, coarse: PhotoField)?], _ imgs: [UIImage],
                                    scale: Double?, near: (image: Int, center: CGPoint, radius: Double)? = nil,
-                                   avoid: [(image: Int, center: CGPoint, radius: Double)] = []) -> FaceMatch {
+                                   avoid: [(image: Int, center: CGPoint, radius: Double)] = [],
+                                   drawingScale: Double? = nil) -> FaceMatch {
         let edge = edgeSample(f, 200), inner = pick(f.inner, 120), bend = pick(f.bendEdge, 60)
         var best: Cand?
         var bestRef: [Cand] = []
@@ -1962,6 +1970,23 @@ enum FaceMatcher {
             if let sc = scale, sc > 0 {
                 range = Float(sc * pair.coarse.k * 0.92)...Float(sc * pair.coarse.k * 1.08)
                 fullRange = Float(sc * pair.full.k * 0.9)...Float(sc * pair.full.k * 1.1)
+            }
+            // v5.0.73: 図面の尺度が分かれば、写真の中の図の大きさはおよそ決まる。
+            //  紙は A4(297)〜A2(594)、写真の長い辺に紙の長い辺の 0.55〜2倍(紙の半分だけ撮ったときも)が写っているとして、
+            //  写真のポイント/部品のmm の範囲を出し、その範囲だけを探す(L字の板が表題欄・寸法の数字に大きく拡大して合っていた)
+            if let n = drawingScale, n > 0 {
+                let P = Double(max(imgs[i].size.width, imgs[i].size.height))
+                let lo = P * 0.55 / 594 / n, hi = P * 2.0 / 297 / n
+                let cr = Float(lo * pair.coarse.k)...Float(hi * pair.coarse.k)
+                let fr = Float(lo * pair.full.k * 0.95)...Float(hi * pair.full.k * 1.05)
+                if let r = range {
+                    guard let x = Self.intersect(r, cr) else { continue }
+                    range = x
+                } else { range = cr }
+                if let r = fullRange {
+                    guard let x = Self.intersect(r, fr) else { continue }
+                    fullRange = x
+                } else { fullRange = fr }
             }
             var nearC: SIMD3<Float>?
             if let nr = near {
@@ -2010,12 +2035,18 @@ enum FaceMatcher {
                          imageIndex: bestImg)
     }
 
+    static func intersect(_ a: ClosedRange<Float>, _ b: ClosedRange<Float>) -> ClosedRange<Float>? {
+        let lo = max(a.lowerBound, b.lowerBound), hi = min(a.upperBound, b.upperBound)
+        return lo <= hi ? lo...hi : nil
+    }
+
     /// すべての面を、写真(最大3枚)の中から探す
-    static func matchAll(_ sp: FaceSplit, images: [UIImage]) -> [FaceMatch] {
+    static func matchAll(_ sp: FaceSplit, images: [UIImage], drawingScale: Double? = nil) -> [FaceMatch] {
         let imgs = Array(images.prefix(3))
         let fs = imgs.map { fields($0) }
+        let ds = drawingScale
         var out: [FaceMatch] = sp.faces.map { f in
-            f.small ? FaceMatch(level: .small, align: nil) : searchFace(f, fs, imgs, scale: nil)
+            f.small ? FaceMatch(level: .small, align: nil) : searchFace(f, fs, imgs, scale: nil, drawingScale: ds)
         }
         // 同じ図面の図は同じ縮尺。縮尺が大きく違う面は「自信なし」にする
         let goods = out.filter { $0.level == .good }.map { $0.scale }.sorted()
@@ -2042,7 +2073,7 @@ enum FaceMatcher {
                             radius: 0.4 * Double(max(sz.width, sz.height)) * out[j].scale)
                 }
                 for i in out.indices where out[i].level == .unsure || out[i].level == .notFound {
-                    let m = searchFace(sp.faces[i], fs, imgs, scale: med, near: near, avoid: avoid)
+                    let m = searchFace(sp.faces[i], fs, imgs, scale: med, near: near, avoid: avoid, drawingScale: ds)
                     var farAway = false
                     if let nr = near, out[i].align != nil {
                         let dx = out[i].center.x - nr.center.x, dy = out[i].center.y - nr.center.y
@@ -2111,7 +2142,7 @@ enum FaceMatcher {
             guard scale > 0 else { continue }
             let radius = 0.35 * Double(max(fj.size.width, fj.size.height)) * scale + 12
             let near = (image: out[plan.g].imageIndex, center: CGPoint(x: px, y: py), radius: radius)
-            var m = searchFace(fj, fs, imgs, scale: scale, near: near)
+            var m = searchFace(fj, fs, imgs, scale: scale, near: near, drawingScale: nil)
             guard m.align != nil, m.imageIndex == near.image,
                   hypot(m.center.x - px, m.center.y - py) < radius else { continue }
             // 形と、隣の面からの位置の両方が合ったので「自信あり」にする

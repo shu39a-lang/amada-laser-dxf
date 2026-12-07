@@ -197,7 +197,8 @@ struct ResultView: View {
                     FullPreviewView(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                     loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                     savedAlign: p.manualAlign,
-                                    onSaveAlign: { saveAlign(p.id, $0) })
+                                    onSaveAlign: { saveAlign(p.id, $0) },
+                                    drawingScale: d.drawingScale)
                 }
             }
             .sheet(isPresented: $addingPart) {
@@ -222,7 +223,8 @@ struct ResultView: View {
                     CompareSheet(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
                                  savedAlign: p.manualAlign,
-                                 onSaveAlign: { saveAlign(p.id, $0) })
+                                 onSaveAlign: { saveAlign(p.id, $0) },
+                                 drawingScale: d.drawingScale)
                 }
             }
             .navigationDestination(isPresented: $showExport) {

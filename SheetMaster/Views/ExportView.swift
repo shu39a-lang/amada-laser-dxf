@@ -175,7 +175,7 @@ struct ExportView: View {
                 FullPreviewView(title: f.title, built: f.built, loadImages: {
                     guard let d = store.drawings.first(where: { $0.id == drawingID }) else { return [] }
                     return d.imageFiles.compactMap { store.loadImage($0) }
-                })
+                }, drawingScale: drawing?.drawingScale)
             }
         }
     }

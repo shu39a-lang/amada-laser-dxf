@@ -323,6 +323,7 @@ struct DrawingReader {
 
         // 表題欄(読めた所だけ上書き)
         let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
+        if let sc = Self.parseScale(J.str(out["drawing_scale"])) { rec.drawingScale = sc }
         let title = J.str(out["title"]); if !title.isEmpty { rec.title = title }
         let company = J.str(out["company"]); if !company.isEmpty { rec.company = company }
         let prod = J.str(out["product_number"]); if !prod.isEmpty { rec.productNumber = prod }
@@ -566,6 +567,7 @@ struct DrawingReader {
     private func apply(inventory o: [String: Any], to rec: inout DrawingRecord) {
         rec.analysis = J.str(o["analysis"])
         rec.drawingNumber = J.str(o["drawing_number"])
+        if let sc = Self.parseScale(J.str(o["drawing_scale"])) { rec.drawingScale = sc }
         rec.title = J.str(o["title"])
         if !J.str(o["company"]).isEmpty { rec.company = J.str(o["company"]) }
         rec.productNumber = J.str(o["product_number"])
@@ -1538,6 +1540,7 @@ extension DrawingReader {
         }
         var rec = DrawingRecord()
         rec.drawingNumber = J.str(o["drawing_number"])
+        if let sc = Self.parseScale(J.str(o["drawing_scale"])) { rec.drawingScale = sc }
         rec.title = J.str(o["title"])
         let company = J.str(o["company"])
         rec.company = company.isEmpty ? nil : company
@@ -1634,6 +1637,7 @@ extension DrawingReader {
         part.flat = f
 
         let num = J.str(out["drawing_number"]); if !num.isEmpty { rec.drawingNumber = num }
+        if let sc = Self.parseScale(J.str(out["drawing_scale"])) { rec.drawingScale = sc }
         let title = J.str(out["title"]); if !title.isEmpty { rec.title = title }
         let company = J.str(out["company"]); if !company.isEmpty { rec.company = company }
         let prod = J.str(out["product_number"]); if !prod.isEmpty { rec.productNumber = prod }
@@ -1886,6 +1890,19 @@ extension DrawingReader {
     }
 }
 
+// MARK: - v5.0.73 図面の尺度
+
+extension DrawingReader {
+    /// 「1:8」「1/8」「S=1:8」「2:1」→ 分母(8、0.5)。読めない・「NTS」「非比例」は nil
+    static func parseScale(_ s: String) -> Double? {
+        let t = s.replacingOccurrences(of: "：", with: ":").replacingOccurrences(of: "／", with: "/")
+        let nums = t.split(whereSeparator: { !($0.isASCII && ($0.isNumber || $0 == ".")) }).compactMap { Double($0) }
+        guard nums.count >= 2, nums[0] > 0, nums[1] > 0 else { return nil }
+        let n = nums[1] / nums[0]
+        return (n >= 0.1 && n <= 50) ? n : nil
+    }
+}
+
 // MARK: - v5.0.69 穴・開口の落としの見つけ方
 
 extension DrawingReader {
@@ -2113,6 +2130,7 @@ extension DrawingReader {
         let merged: [String: Any] = [
             "format": "sheetmaster-1",
             "drawing_number": J.str(plan["drawing_number"]), "title": J.str(plan["title"]),
+            "drawing_scale": J.str(plan["drawing_scale"]),
             "company": J.str(plan["company"]), "product_number": J.str(plan["product_number"]),
             "notes": notes,
             // 作業者に判断を返す質問は段1の2件まで(段2の質問は捨てる)

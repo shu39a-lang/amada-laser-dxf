@@ -96,6 +96,7 @@ report_inventory ツールで返す。最初に analysis に、どのビュー�
  "properties": {
   "analysis": {"type": "string", "description": "ビュー構成と部品の切り分けの考え方(先に書く)"},
   "drawing_number": {"type": "string"},
+  "drawing_scale": {"type": "string", "description": "表題欄の尺度(例 1:8)"},
   "title": {"type": "string", "description": "品名"},
   "company": {"type": "string", "description": "図面を出した会社名(表題欄の社名)"},
   "product_number": {"type": "string", "description": "製番(スタンプ)"},
@@ -582,6 +583,7 @@ report_flat_pattern ツールで1回だけ返す。analysis は100字以内、se
         let str: [String: Any] = ["type": "string"]
         let num: [String: Any] = ["type": ["number", "null"]]
         props["drawing_number"] = str
+        props["drawing_scale"] = str
         props["title"] = str
         props["company"] = str
         props["product_number"] = str
@@ -647,7 +649,7 @@ extension Prompts {
 添付の図面写真(板金の製作図・第三角法)を読み、レーザーで抜く展開板のデータを、最後に JSON で1つだけ返してください。
 
 【進め方】
-1. 表題欄・部品表・赤いスタンプ・手書きから、図番・品名・会社名・製番・材質・板厚・数量を読む。読めない所は空にし、推測で埋めない。
+1. 表題欄・部品表・赤いスタンプ・手書きから、図番・品名・会社名・製番・材質・板厚・数量・尺度(drawing_scale、例 "1:8")を読む。読めない所は空にし、推測で埋めない。
 2. 図面にある板を数える。曲げでつながった面は1枚の板。溶接で付く別の板は別の部品にする。ナットなどの購入品は入れない。
 3. 板ごとに、断面図(板が細い二重線で折れ線に見える図)から曲げの順と各面の外寸を決め、各面が平らに見える図から幅・形・穴を読む。
 4. 下の決まりで展開の座標を作る。控除はアプリが控除表で引くので、外寸を積み上げるだけにする。
@@ -736,7 +738,7 @@ extension Prompts {
 【返す JSON(この形だけ。```json で囲んでよい)】
 {
  "format": "sheetmaster-1",
- "drawing_number": "", "title": "", "company": "", "product_number": "",
+ "drawing_number": "", "title": "", "company": "", "product_number": "", "drawing_scale": "",
  "notes": [], "questions": [], "unused_dimensions": [],
  "parts": [
   {
@@ -789,7 +791,7 @@ extension Prompts {
 
 【返す JSON(この形だけ)】
 {
- "drawing_number": "", "title": "", "company": "", "product_number": "",
+ "drawing_number": "", "title": "", "company": "", "product_number": "", "drawing_scale": "",
  "material": "", "thickness_mm": 0, "quantity": 1, "mirror_pair": false,
  "faces": [{"name": "", "length": 0, "width": 0, "x": 0, "check": ""}],
  "bend_angles": [],
@@ -958,7 +960,7 @@ extension Prompts {
 この図面の板をすべて洗い出し、次の JSON を1つだけ返してください(sheetmaster-1 ではなく、この形)。座標・外形はまだ描かない(段2で描く)。
 {
  "format": "sheetmaster-plan",
- "drawing_number": "", "title": "", "company": "", "product_number": "",
+ "drawing_number": "", "title": "", "company": "", "product_number": "", "drawing_scale": "",
  "material": "", "thickness_mm": 0, "quantity": 1,
  "views": [{"name": "正面図", "where": "用紙の中央", "shows": "このビューに正面を向いて見える板・面"}],
  "box_faces": [{"face": "前・後・左・右・上・底・斜面・段の面など、立体の面を1つずつ", "plate": "その面を作る板の id"}],
