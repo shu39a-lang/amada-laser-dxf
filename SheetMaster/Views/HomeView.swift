@@ -100,17 +100,10 @@ struct HomeView: View {
                 .padding(.vertical, 4)
                 // v5.0.67: 1枚撮るごとに図面1件として順番待ちへ。何枚でも続けて撮れる
                 if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    // v5.0.68: 「撮る・写真を選ぶ」と同じボルドー×金の縁。高さは少しだけ厚く
                     Button { startContinuous() } label: {
-                        VStack(spacing: 2) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "camera.on.rectangle.fill")
-                                    .font(.system(size: 20, weight: .semibold))
-                                Text("連続で撮る")
-                            }
-                            Text("1枚 = 図面1件。撮った順に自動で読み取ります")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        .goldWideButton()
+                        GoldTile(title: "連続で撮る", systemImage: "camera.on.rectangle",
+                                 subtitle: "1枚 = 図面1件。撮った順に自動で読み取ります", wide: true)
                     }
                     .buttonStyle(.smPress)
                     .padding(.vertical, 4)
@@ -1506,20 +1499,47 @@ struct GoldTile: View {
     let systemImage: String
     /// v5.0.20: 左上に出す押す順の番号(無ければ出さない)
     var step: String? = nil
+    /// v5.0.68: 横長の形(連続で撮る用)。アイコンを左に、説明を文字の下に出す
+    var subtitle: String? = nil
+    var wide = false
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: systemImage)
-                .font(.system(size: 34, weight: .regular))
-            Text(title)
-                .font(.system(size: 18, weight: .heavy))
-                .tracking(1)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        Group {
+            if wide {
+                HStack(spacing: 14) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 30, weight: .regular))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(.system(size: 18, weight: .heavy))
+                            .tracking(1)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Theme.goldText)
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.7)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            } else {
+                VStack(spacing: 10) {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 34, weight: .regular))
+                    Text(title)
+                        .font(.system(size: 18, weight: .heavy))
+                        .tracking(1)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
+            }
         }
         .foregroundStyle(Theme.goldLight)
-        .frame(maxWidth: .infinity, minHeight: 128)
+        .frame(maxWidth: .infinity, minHeight: wide ? 88 : 128)
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(LinearGradient(colors: [Theme.tileTop, Theme.tileBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
