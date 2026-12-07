@@ -824,7 +824,7 @@ struct HomeView: View {
                 // v5.0.10: 平板・曲げ板・組立品のどれも「正確」(チャットと同じ指示文)で1回で読む。
                 //  不正確なまま速く出すより、正確に出す方を優先(作者の判断)。平板だけ考える量を減らして速め
                 result = try await reader.readChatStyle(kind: kind, images: images, into: rec, hints: hints,
-                                                        fast: kind == .flat) { text in progressText = text }
+                                                        fast: kind == .flat, previous: store.drawings) { text in progressText = text }
                 store.upsert(result)
             }
             CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)

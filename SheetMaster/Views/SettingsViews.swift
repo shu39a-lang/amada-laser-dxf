@@ -76,6 +76,15 @@ struct SettingsView: View {
             // v4.0.2: AIの費用の目安
             AICostSettingsSection()
 
+            // v5.0.77: 拡大した写真も送る
+            Section {
+                Toggle("細かい数字を拡大して読む", isOn: Binding(
+                    get: { store.settings.zoomTilesOn },
+                    set: { store.settings.zoomTiles = $0 }))
+            } footer: {
+                Text("写真の全体に加えて、4つに分けて拡大した写真もAIに送り、小さな寸法の数字を読みやすくします。1図面あたりのAI費用が少し(数円〜10円ほど)増えます。写真が3枚のときは全体だけを送ります。")
+            }
+
             // v5.0.64: 直した所をお手本として使う
             Section {
                 NavigationLink {

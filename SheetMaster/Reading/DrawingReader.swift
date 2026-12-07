@@ -1,5 +1,6 @@
 import UIKit
 import Observation
+import Vision
 
 /// 図面写真 → DrawingRecord(部品一覧+各部品の展開形状)
 struct DrawingReader {
@@ -731,7 +732,9 @@ struct DrawingReader {
         return f
     }
 
-    static func parseFlat(_ o: [String: Any]) -> FlatPattern {
+    static func parseFlat(_ o0: [String: Any]) -> FlatPattern {
+        // v5.0.77: 穴の位置が「寸法と起点」(x_ref・y_ref)で書かれていれば、ここで座標に直す
+        let o = resolveHoleRefs(o0)
         var f = FlatPattern()
         f.analysis = J.str(o["analysis"])
         switch J.str(o["developed_by"]) {
@@ -1798,7 +1801,17 @@ extension DrawingReader {
                        into base: DrawingRecord,
                        hints: String,
                        fast: Bool = false,
+                       previous: [DrawingRecord] = [],
                        progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
+        // v5.0.77: リピート品(同じ図番を前に確認してDXFまで作った図面)は、AIで読まずに前のデータを使う(費用0円・間違い無し)
+        if !previous.isEmpty {
+            await progress("同じ図番の図面が保存されていないか調べています…")
+            let imgs = images, prev = previous, myID = base.id
+            let old = await Task.detached(priority: .userInitiated) {
+                RepeatFinder.find(images: imgs, in: prev, excluding: myID)
+            }.value
+            if let old { return RepeatFinder.reuse(old, into: base, hints: hints) }
+        }
         // v5.0.64: 作業者がこれまでに直した所(お手本)を、前提の後ろに参考として足す。結果の「前提」には残さない
         let lessons = Lessons.promptBlock()
         let sendHints = lessons.isEmpty ? hints : (hints.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? lessons : hints + "\n\n" + lessons)
@@ -1823,7 +1836,9 @@ extension DrawingReader {
                                    fast: Bool,
                                    progress: @escaping @MainActor (String) -> Void) async throws -> DrawingRecord {
         await progress("写真を準備中…")
-        let prepared = ImagePreprocessor.prepareSimple(images, grid: 1)
+        // v5.0.77: 写真が1〜2枚なら、4つに分けて拡大した写真も送る(設定で切れる)。小さな寸法の数字の読み違いを減らす
+        let grid = settings.zoomTilesOn && images.count <= 2 ? 2 : 1
+        let prepared = ImagePreprocessor.prepareSimple(images, grid: grid)
         guard !prepared.isEmpty else { throw ClaudeError.noToolResult("画像を読み込めませんでした") }
         let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
         // v5.0.10: 平板は考える量を減らして速く読む(読み方は同じ「正確」)。曲げ板・組立品は今まで通り
@@ -1880,6 +1895,13 @@ extension DrawingReader {
         }
         var r = try Self.importPasted(String(data: data, encoding: .utf8) ?? "")
         if let n = lookAgainNote { r.notes.insert(n, at: 0) }
+        // v5.0.76/77: AIが答えた図の場所は「紙の所だけ切り出した全体の写真」での位置なので、元の写真での位置に直す
+        for i in r.parts.indices {
+            guard let vh = r.parts[i].viewHint, vh.count >= 3,
+                  let pi = prepared.first(where: { $0.photoNo == Int(vh[0].rounded()) && $0.crop != nil }),
+                  let c = pi.crop else { continue }
+            r.parts[i].viewHint = [vh[0], Double(c.minX) + vh[1] * Double(c.width), Double(c.minY) + vh[2] * Double(c.height)]
+        }
         r.id = base.id
         r.createdAt = base.createdAt
         r.imageFiles = base.imageFiles
@@ -1890,6 +1912,182 @@ extension DrawingReader {
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
         if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました(2回分の費用)") }
         return r
+    }
+}
+
+// MARK: - v5.0.77 リピート品(同じ図番)を見つけて前のデータを使う
+
+enum RepeatFinder {
+    /// 写真の中の文字(端末の文字認識。AIは使わない・無料)
+    static func texts(_ img: UIImage) -> [String] {
+        let im = ImagePreprocessor.resized(ImagePreprocessor.normalized(img), maxEdge: 3200)
+        guard let cg = im.cgImage else { return [] }
+        let req = VNRecognizeTextRequest()
+        req.recognitionLevel = .accurate
+        req.recognitionLanguages = ["ja-JP", "en-US"]
+        req.usesLanguageCorrection = false
+        try? VNImageRequestHandler(cgImage: cg, options: [:]).perform([req])
+        return (req.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    }
+
+    /// 比べるための形: 半角・大文字・英数字だけ。読み違えやすい O→0、I→1
+    static func norm(_ s: String) -> String {
+        let half = s.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? s
+        let t = half.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        return String(t.map { $0 == "O" ? "0" : ($0 == "I" ? "1" : $0) })
+    }
+
+    /// 写真の文字に、保存した図面(部品がすべて確認済み)の図番があれば、その図面を返す(いちばん新しいもの)
+    static func find(images: [UIImage], in drawings: [DrawingRecord], excluding id: UUID) -> DrawingRecord? {
+        let candidates = drawings.filter { d in
+            d.id != id && norm(d.drawingNumber).count >= 6 &&
+            !d.parts.filter(\.include).isEmpty &&
+            d.parts.filter(\.include).allSatisfy { $0.confirmed == true }
+        }
+        guard !candidates.isEmpty else { return nil }
+        let lines = images.prefix(2).flatMap { texts($0) }.map { norm($0) }
+        guard !lines.isEmpty else { return nil }
+        let joined = lines.joined()
+        let hits = candidates.filter { c in
+            let n = norm(c.drawingNumber)
+            return lines.contains { $0.contains(n) } || joined.contains(n)
+        }
+        return hits.max { $0.createdAt < $1.createdAt }
+    }
+
+    /// 前の図面のデータを、新しい図面の記録に写す。確認の印は外す(改訂で変わっていることがあるため)
+    static func reuse(_ old: DrawingRecord, into base: DrawingRecord, hints: String) -> DrawingRecord {
+        var r = base
+        r.drawingNumber = old.drawingNumber
+        r.title = old.title
+        r.productNumber = old.productNumber
+        r.company = old.company
+        r.drawingScale = old.drawingScale
+        r.readKind = old.readKind
+        r.parts = old.parts.map { p in
+            var q = p
+            q.id = UUID()
+            q.confirmed = nil
+            q.manualAlign = nil
+            q.viewHint = nil
+            return q
+        }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "M月d日"
+        r.notes = ["リピート: 図番 \(old.drawingNumber) は \(f.string(from: old.createdAt)) に確認済みのデータがあったため、AIで読まずにそのデータを使いました(AI費用 0円)。図面の改訂(△)が前回と同じかを確かめ、「確認・変更」で確認してください。違っていれば「読み直す」で新しく読んでください"]
+            + old.notes.filter { !$0.hasPrefix("リピート:") }
+        r.questions = old.questions
+        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        r.hints = h.isEmpty ? nil : h
+        r.aiSummary = nil      // AIが読んでいないので、お手本(直した所)の記録はしない
+        r.analysis = "リピート(\(old.drawingNumber))の前のデータを使用"
+        return r
+    }
+}
+
+// MARK: - v5.0.77 穴の位置を「図面の寸法と起点」から計算する
+//  AIは図面を見るのは得意だが、頭の中での座標の足し引き(どこから測った寸法か)を間違えやすい
+//  (テールフレームで、曲げの外側から15の穴を先端から15と取り違えた)。
+//  AIには寸法と起点だけを書かせ、足し算・引き算はアプリが行う
+
+extension DrawingReader {
+    /// "d": 25 / [24, 63](足す)/ "24+63" / "50-15" → 数
+    static func refDistance(_ v: Any?) -> Double? {
+        if let n = J.num(v) { return n }
+        if let a = v as? [Any] {
+            let ns = a.compactMap { J.num($0) }
+            return ns.isEmpty ? nil : ns.reduce(0, +)
+        }
+        guard let s0 = v as? String else { return nil }
+        let s = s0.replacingOccurrences(of: "＋", with: "+").replacingOccurrences(of: "−", with: "-")
+            .replacingOccurrences(of: "ー", with: "-").replacingOccurrences(of: " ", with: "")
+        var total = 0.0, cur = "", sign = 1.0, any = false
+        for ch in s + "+" {
+            if ch == "+" || ch == "-" {
+                if let n = Double(cur) { total += sign * n; any = true }
+                cur = ""
+                sign = ch == "-" ? -1 : 1
+            } else if ch.isNumber || ch == "." {
+                cur.append(ch)
+            }
+        }
+        return any ? total : nil
+    }
+
+    /// 穴の x_ref・y_ref を cx・cy(長穴は x1〜y2)に直した JSON を返す。無ければそのまま
+    static func resolveHoleRefs(_ o: [String: Any]) -> [String: Any] {
+        let holes = J.arr(o["holes"])
+        guard holes.contains(where: { $0["x_ref"] != nil || $0["y_ref"] != nil }) else { return o }
+        let xs = J.arr(o["outline"]).compactMap { J.num($0["x"]) }
+        let ys = J.arr(o["outline"]).compactMap { J.num($0["y"]) }
+        var cum: [Double] = [0]
+        for sec in J.arr(o["section"]) {
+            if let L = J.num(sec["outer_length"]), L > 0 { cum.append(cum[cum.count - 1] + L) }
+        }
+        let X0 = xs.min() ?? 0, X1 = xs.max() ?? 0
+        let Y0 = ys.min() ?? 0, Y1 = max(ys.max() ?? 0, cum.last ?? 0)
+        func xOf(_ r: [String: Any]) -> Double? {
+            guard let d = refDistance(r["d"]) else { return nil }
+            switch J.str(r["from"]).lowercased() {
+            case "right": return X1 > X0 ? X1 - d : nil
+            case "center": return X1 > X0 ? (X0 + X1) / 2 + d : nil
+            default: return X0 + d
+            }
+        }
+        func yOf(_ r: [String: Any]) -> Double? {
+            guard let d = refDistance(r["d"]) else { return nil }
+            let from = J.str(r["from"]).lowercased()
+            if let kf = J.num(r["face"]) {
+                let k = Int(kf.rounded())
+                guard k >= 1, k < cum.count else { return nil }
+                let a = cum[k - 1], b = cum[k]
+                let last = k == cum.count - 1
+                switch from {
+                case "next", "end": return b - d
+                case "center": return (a + b) / 2 + d
+                case "edge": return (last && k > 1) ? b - d : a + d
+                default: return a + d          // prev(1つ前の面との曲げの外側)
+                }
+            }
+            switch from {
+            case "top": return Y1 > Y0 ? Y1 - d : nil
+            case "center": return Y1 > Y0 ? (Y0 + Y1) / 2 + d : nil
+            default: return Y0 + d
+            }
+        }
+        func text(_ r: [String: Any]?, _ axis: String) -> String? {
+            guard let r, let d = refDistance(r["d"]) else { return nil }
+            let from = J.str(r["from"]).lowercased()
+            let names: [String: String] = ["left": "左の端", "right": "右の端", "bottom": "下の端", "top": "上の端",
+                                           "center": "真ん中", "prev": "前の曲げ", "next": "次の曲げ", "edge": "先端"]
+            var t = (names[from] ?? (axis == "x" ? "左の端" : "下の端")) + "から" + Fmt.num(d)
+            if let k = J.num(r["face"]) { t = "面\(Int(k.rounded()))の" + t }
+            return t
+        }
+        var out = o
+        out["holes"] = holes.map { h -> [String: Any] in
+            var h2 = h
+            let xr = J.obj(h["x_ref"]), yr = J.obj(h["y_ref"])
+            let cx = xr.flatMap { xOf($0) }, cy = yr.flatMap { yOf($0) }
+            if let cx { h2["cx"] = cx }
+            if let cy { h2["cy"] = cy }
+            if J.str(h["type"]) == "slot",
+               let x = cx ?? J.num(h["cx"]), let y = cy ?? J.num(h["cy"]),
+               let L = J.num(h["length"]), let w = J.num(h["width"]), L > w {
+                let half = (L - w) / 2
+                if J.str(h["dir"]).lowercased() == "y" {
+                    h2["x1"] = x; h2["x2"] = x; h2["y1"] = y - half; h2["y2"] = y + half
+                } else {
+                    h2["x1"] = x - half; h2["x2"] = x + half; h2["y1"] = y; h2["y2"] = y
+                }
+            }
+            if (cx != nil || cy != nil) && J.str(h["note"]).isEmpty {
+                h2["note"] = [text(xr, "x"), text(yr, "y")].compactMap { $0 }.joined(separator: "・")
+            }
+            return h2
+        }
+        return out
     }
 }
 

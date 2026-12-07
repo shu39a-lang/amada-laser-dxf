@@ -15,6 +15,10 @@ struct AppSettings: Codable {
     var tileMode: TileMode = .standard
     var includeBendLayer: Bool = false
     var asciiFileNames: Bool = true
+    /// v5.0.77: 読み取りのとき、写真の全体に加えて4つに分けて拡大した写真もAIに送る(小さな寸法の数字を読みやすくする)。
+    ///  古い設定ファイルにも無いので Optional。nil = オン
+    var zoomTiles: Bool? = nil
+    var zoomTilesOn: Bool { zoomTiles ?? true }
     /// v5.0.6: DXFの出し方(DXFStyle の rawValue)。古い設定ファイルにも無いので Optional。空なら国内大手(今まで通り)
     var dxfStyle: String? = nil
     var dxfStyleValue: DXFStyle { DXFStyle(rawValue: dxfStyle ?? "") ?? .standard }

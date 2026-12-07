@@ -788,7 +788,7 @@ final class ReadQueue {
         let reader = DrawingReader(apiKey: key, settings: store.settings)
         do {
             let result = try await reader.readChatStyle(kind: job.kind, images: job.images, into: rec, hints: job.hints,
-                                                        fast: job.kind == .flat) { [weak self] text in
+                                                        fast: job.kind == .flat, previous: store.drawings) { [weak self] text in
                 self?.update(jobID) { $0.progress = text }
             }
             store.upsert(result)
