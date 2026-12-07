@@ -61,6 +61,9 @@ struct HomeView: View {
     @State private var showSample = false
     @State private var askQueueConsent = false
     @State private var queueMessage: String?
+    /// v5.0.67: 連続で撮る(1枚 = 図面1件)
+    @State private var showContinuous = false
+    @State private var pendingContinuous = false
 
     var body: some View {
         List {
@@ -95,6 +98,23 @@ struct HomeView: View {
                     .buttonStyle(.smPress)
                 }
                 .padding(.vertical, 4)
+                // v5.0.67: 1枚撮るごとに図面1件として順番待ちへ。何枚でも続けて撮れる
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button { startContinuous() } label: {
+                        VStack(spacing: 2) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "camera.on.rectangle.fill")
+                                    .font(.system(size: 20, weight: .semibold))
+                                Text("連続で撮る")
+                            }
+                            Text("1枚 = 図面1件。撮った順に自動で読み取ります")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .goldWideButton()
+                    }
+                    .buttonStyle(.smPress)
+                    .padding(.vertical, 4)
+                }
                 if !images.isEmpty {
                     ScrollView(.horizontal) {
                         HStack {
@@ -393,7 +413,12 @@ struct HomeView: View {
         .modifier(HomeExtrasSheets(showSample: $showSample, askQueueConsent: $askQueueConsent,
                                    onOpen: { id in openID = id },
                                    onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue },
-                                   onQueueConsent: { enqueue() }))
+                                   onQueueConsent: {
+                                       if pendingContinuous { pendingContinuous = false; showContinuous = true } else { enqueue() }
+                                   }))
+        .fullScreenCover(isPresented: $showContinuous) {
+            ContinuousCameraView()
+        }
         .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
             Button("同意して読み取る") {
                 UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
@@ -659,6 +684,25 @@ struct HomeView: View {
         let n = ReadQueue.shared.activeCount
         if running || n > 0 { return "読み取る(順番待ち \(n + (running ? 1 : 0))件)" }
         return "読み取る"
+    }
+
+    /// v5.0.67: 連続で撮る画面を開く(初めてなら、写真をAIに送る同意を先に聞く)
+    @MainActor private func startContinuous() {
+        errorText = nil
+        guard PlanStore.shared.canCreateDrawing else {
+            errorText = AIAccessError.needPlan.localizedDescription
+            showPlan = true
+            return
+        }
+        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
+            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+        }
+        guard AIAccess.hasConsent else {
+            pendingContinuous = true
+            askQueueConsent = true
+            return
+        }
+        showContinuous = true
     }
 
     /// v5.0.66: 何も読んでいなければすぐ読む。読み取り中なら順番待ちに入れる

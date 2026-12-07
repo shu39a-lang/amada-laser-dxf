@@ -680,6 +680,9 @@ final class ReadQueue {
         var title = ""
         var error: String?
         var addedAt = Date()
+        /// v5.0.67: 一覧に出す小さな写真と、結果を開いたかどうか
+        var thumb: UIImage?
+        var opened = false
     }
 
     var jobs: [Job] = []
@@ -691,7 +694,43 @@ final class ReadQueue {
     var activeCount: Int { jobs.filter { $0.status == .waiting || $0.status == .running }.count }
 
     func add(images: [UIImage], kind: ReadKind, hints: String, store: AppStore) {
-        jobs.append(Job(images: images, kind: kind, hints: hints))
+        var j = Job(images: images, kind: kind, hints: hints)
+        j.thumb = images.first.flatMap(Self.thumbnail)
+        jobs.append(j)
+        start(store: store)
+    }
+
+    /// v5.0.67: 一覧用の小さな写真(長い辺 160px)
+    static func thumbnail(_ img: UIImage) -> UIImage? {
+        let w = img.size.width, h = img.size.height
+        guard w > 0, h > 0 else { return nil }
+        let k = 160 / max(w, h)
+        return img.preparingThumbnail(of: CGSize(width: max(1, w * k), height: max(1, h * k)))
+    }
+
+    var doneCount: Int { jobs.filter { $0.status == .done }.count }
+    var failedCount: Int { jobs.filter { $0.status == .failed }.count }
+
+    /// v5.0.67: まだ読み始めていない図面の、種類と前提を変える
+    func edit(_ id: UUID, kind: ReadKind, hints: String) {
+        update(id) { j in
+            guard j.status == .waiting else { return }
+            j.kind = kind
+            j.hints = hints
+        }
+    }
+
+    /// v5.0.67: 結果を開いた印
+    func markOpened(_ id: UUID) { update(id) { $0.opened = true } }
+
+    /// v5.0.67: 読み取れなかった図面を、もう一度順番待ちに入れる(一番後ろに回す)
+    func retry(_ id: UUID, store: AppStore) {
+        guard let i = jobs.firstIndex(where: { $0.id == id && $0.status == .failed }), !jobs[i].images.isEmpty else { return }
+        var j = jobs.remove(at: i)
+        j.status = .waiting
+        j.error = nil
+        j.progress = ""
+        jobs.append(j)
         start(store: store)
     }
 

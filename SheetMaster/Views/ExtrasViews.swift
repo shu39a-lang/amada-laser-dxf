@@ -243,10 +243,17 @@ struct ReadQueueSection: View {
     @Environment(AppStore.self) private var store
     let onOpen: (UUID) -> Void
     private var queue: ReadQueue { ReadQueue.shared }
+    /// v5.0.67: 種類・前提を変える図面
+    @State private var editing: ReadQueue.Job?
 
     var body: some View {
-        if !queue.jobs.isEmpty {
-            Section {
+        // v5.0.67: 「連続で撮る」「読み取る」で入れた図面を、待ち・読み取り中・できた まで1つの枠で見る
+        Section {
+            if queue.jobs.isEmpty {
+                Text("「連続で撮る」で撮った図面や、読み取り中に「読み取る」を押した図面が、撮った順にここへ並びます。上から順に1件ずつ読み、できたものから「開く」で確認できます。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                summary
                 ForEach(Array(queue.jobs.enumerated()), id: \.element.id) { pair in
                     row(number: pair.offset + 1, job: pair.element)
                 }
@@ -254,43 +261,351 @@ struct ReadQueueSection: View {
                     Button("終わった分を一覧から消す") { queue.removeFinished() }
                         .font(.footnote)
                 }
-            } header: {
-                Text("順番待ち(\(queue.activeCount)件読み取り中・待ち)")
-            } footer: {
-                Text("1件ずつ順に読み取り、終わるたびに音で知らせます(音がオンのとき)。読み取った図面は下の一覧にも入ります。読み取り中はアプリを閉じないでください(画面は消えないようにしています)。")
             }
+        } header: {
+            Text("順番待ち・できた図面")
+        } footer: {
+            if !queue.jobs.isEmpty {
+                Text("待っている図面は「変える」で種類・前提を直せます。読み取り中も、できた図面を開いて作業できます(下の図面は続けて読みます)。アプリは閉じないでください(画面は消えないようにしています)。")
+            }
+        }
+        .sheet(item: $editing) { job in
+            QueueJobEditSheet(job: job)
+        }
+    }
+
+    private var summary: some View {
+        let total = queue.jobs.count
+        let done = queue.doneCount
+        let failed = queue.failedCount
+        let active = queue.activeCount
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("全\(total)件").font(.subheadline.bold())
+                Spacer()
+                Text("できた \(done)・待ち \(active)" + (failed > 0 ? "・失敗 \(failed)" : ""))
+                    .font(.subheadline.monospacedDigit())
+            }
+            ProgressView(value: Double(done + failed), total: Double(max(total, 1)))
+                .tint(Theme.gold)
         }
     }
 
     @ViewBuilder
     private func row(number: Int, job: ReadQueue.Job) -> some View {
         HStack(spacing: 10) {
-            Text("\(number)").font(.headline.monospacedDigit()).frame(width: 24)
+            Text("\(number)").font(.headline.monospacedDigit()).frame(width: 26)
+            Group {
+                if let t = job.thumb {
+                    Image(uiImage: t).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "doc.text").foregroundStyle(Theme.goldText)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 2) {
                 switch job.status {
                 case .waiting:
-                    Text("待ち・\(job.kind.label)・写真\(job.images.count)枚").font(.subheadline)
+                    Text("待ち・\(job.kind.label)").font(.subheadline)
+                    if !job.hints.isEmpty {
+                        Text("前提: " + job.hints).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 case .running:
                     HStack(spacing: 6) {
                         SpinningGear(size: 16, color: Theme.gold)
                         Text(job.progress.isEmpty ? "読み取り中…" : job.progress).font(.subheadline).lineLimit(2)
                     }
                 case .done:
-                    Text("できました: \(job.title)").font(.subheadline.bold()).foregroundStyle(Color.green)
+                    Text(job.title).font(.subheadline.bold()).foregroundStyle(job.opened ? Color.secondary : Color.green)
+                        .lineLimit(1)
+                    Text(job.opened ? "開いた" : "できました").font(.caption).foregroundStyle(.secondary)
                 case .failed:
                     Text("読み取れませんでした").font(.subheadline.bold()).foregroundStyle(Color.red)
-                    Text(job.error ?? "").font(.caption).foregroundStyle(.secondary)
+                    Text(job.error ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
             }
-            Spacer()
-            if job.status == .done, let id = job.resultID {
-                Button("開く") { onOpen(id) }.buttonStyle(.smRaised).font(.footnote.bold())
-            } else if job.status == .waiting {
+            Spacer(minLength: 4)
+            switch job.status {
+            case .done:
+                if let id = job.resultID {
+                    Button("開く") { queue.markOpened(job.id); onOpen(id) }
+                        .buttonStyle(.smRaised).font(.footnote.bold())
+                }
+            case .waiting:
+                Button("変える") { editing = job }
+                    .buttonStyle(.smRaised).font(.footnote.bold())
                 Button { queue.remove(job.id) } label: { Image(systemName: "xmark.circle") }
                     .buttonStyle(.borderless)
                     .accessibilityLabel("順番待ちから外す")
+            case .failed:
+                Button("もう一度") { queue.retry(job.id, store: store) }
+                    .buttonStyle(.smRaised).font(.footnote.bold())
+                Button { queue.remove(job.id) } label: { Image(systemName: "xmark.circle") }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("一覧から外す")
+            case .running:
+                EmptyView()
             }
         }
+    }
+}
+
+/// v5.0.67: 待っている図面の、種類と前提を変える
+struct QueueJobEditSheet: View {
+    let job: ReadQueue.Job
+    @Environment(\.dismiss) private var dismiss
+    @State private var kindRaw: String
+    @State private var hints: String
+
+    init(job: ReadQueue.Job) {
+        self.job = job
+        _kindRaw = State(initialValue: job.kind.rawValue)
+        _hints = State(initialValue: job.hints)
+    }
+
+    private var kind: ReadKind { ReadKind(rawValue: kindRaw) ?? .flat }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let t = job.thumb {
+                    Section {
+                        Image(uiImage: t).resizable().scaledToFit().frame(maxHeight: 160)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                Section("図面の種類") {
+                    ReadKindPicker(kindRaw: $kindRaw)
+                }
+                Section("前提(わかれば・空でもOK)") {
+                    TextField("例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
+                        .lineLimit(2...6)
+                    TemplateBar(set: .hints(kind), text: $hints)
+                }
+            }
+            .smScreen()
+            .navigationTitle("この図面の読み方")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("やめる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("決める") {
+                        ReadQueue.shared.edit(job.id, kind: kind, hints: hints)
+                        dismiss()
+                    }
+                    .bold()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - v5.0.67 連続で撮る(1枚 = 図面1件。撮るたびに順番待ちへ)
+
+/// カメラを開いたまま、シャッターを押すたびに図面1件として順番待ちに入れる
+struct ContinuousCameraView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("readKind") private var kindRaw = ReadKind.flat.rawValue
+    @State private var hints = ""
+    @State private var count = 0
+    @State private var lastThumb: UIImage?
+    @State private var message: String?
+    @State private var showHints = false
+    @State private var flash = false
+    @State private var handle = CameraHandle()
+
+    private var kind: ReadKind { ReadKind(rawValue: kindRaw) ?? .flat }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            LiveCamera(handle: handle) { img in captured(img) }
+                .ignoresSafeArea()
+            Color.white.opacity(flash ? 0.6 : 0).ignoresSafeArea().allowsHitTesting(false)
+            VStack(spacing: 10) {
+                topBar
+                Spacer()
+                bottomBar
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        }
+        .sheet(isPresented: $showHints) { hintSheet }
+        .onAppear { DoneChime.shared.requestPermission() }
+    }
+
+    private var topBar: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("連続で撮る(1枚 = 図面1件)").font(.subheadline.bold()).foregroundStyle(Theme.goldLight)
+                Spacer()
+                Text("\(count)件").font(.headline.monospacedDigit()).foregroundStyle(Theme.goldLight)
+            }
+            // 図面の種類(撮る前に切り替えると、次の1枚からその種類で読む)
+            HStack(spacing: 6) {
+                ForEach(ReadKind.allCases) { k in
+                    let on = kindRaw == k.rawValue
+                    Button { kindRaw = k.rawValue } label: {
+                        Label(k.label, systemImage: k.icon)
+                            .font(.footnote.bold())
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .foregroundStyle(on ? Theme.red : Theme.goldLight)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(on ? AnyShapeStyle(Theme.goldGradient) : AnyShapeStyle(Color.black.opacity(0.55))))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.gold, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 6) {
+                Button { showHints = true } label: {
+                    HStack {
+                        Image(systemName: "text.badge.plus")
+                        Text(hints.isEmpty ? "前提を入れる(空でもOK)" : "前提: " + hints)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .font(.footnote.bold())
+                    .foregroundStyle(Theme.goldLight)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 34)
+                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.55)))
+                }
+                .buttonStyle(.plain)
+                if !hints.isEmpty {
+                    Button { hints = "" } label: {
+                        Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(Theme.goldLight)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("前提を消す")
+                }
+            }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            if let m = message {
+                Text(m).font(.footnote.bold()).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+            }
+            HStack {
+                // 最後に撮った写真
+                Group {
+                    if let t = lastThumb {
+                        Image(uiImage: t).resizable().scaledToFill()
+                    } else {
+                        Color.black.opacity(0.4)
+                    }
+                }
+                .frame(width: 56, height: 56)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.gold, lineWidth: 1))
+                Spacer()
+                // シャッター
+                Button { shoot() } label: {
+                    ZStack {
+                        Circle().fill(Theme.goldGradient).frame(width: 74, height: 74)
+                        Circle().strokeBorder(Color.white, lineWidth: 4).frame(width: 84, height: 84)
+                    }
+                }
+                .buttonStyle(.smPress)
+                .accessibilityLabel("撮る")
+                Spacer()
+                Button { dismiss() } label: {
+                    Text("終わる").font(.headline).foregroundStyle(Theme.red)
+                        .frame(width: 72, height: 44)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Theme.goldGradient))
+                }
+                .buttonStyle(.smPress)
+            }
+            Text("撮るたびに図面1件として順番待ちに入り、上から順に読み取ります。")
+                .font(.caption2).foregroundStyle(.white.opacity(0.8))
+        }
+    }
+
+    private var hintSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
+                        .lineLimit(2...6)
+                    TemplateBar(set: .hints(kind), text: $hints)
+                } footer: {
+                    Text("次に撮る図面から、この前提で読みます。図面ごとに変えたいときは、撮ったあと一覧の「変える」でも直せます。")
+                }
+            }
+            .smScreen()
+            .navigationTitle("前提(\(kind.label))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("決める") { showHints = false }.bold() }
+            }
+        }
+    }
+
+    private func shoot() {
+        guard !handle.busy, let p = handle.picker else { return }
+        guard PlanStore.shared.canCreateDrawing else {
+            message = AIAccessError.needPlan.localizedDescription
+            return
+        }
+        handle.busy = true
+        p.takePicture()
+        withAnimation(.easeOut(duration: 0.08)) { flash = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { withAnimation { flash = false } }
+    }
+
+    private func captured(_ img: UIImage?) {
+        handle.busy = false
+        guard let img else { return }
+        // 写真は JPEG にしてから持つ(20枚撮ってもメモリがあふれないように。細かさはそのまま)
+        let light = img.jpegData(compressionQuality: 0.9).flatMap { UIImage(data: $0) } ?? img
+        ReadQueue.shared.add(images: [light], kind: kind, hints: hints, store: store)
+        PhotoTally.add(1)
+        count += 1
+        lastThumb = ReadQueue.shared.jobs.last?.thumb
+        message = "\(count)件目を入れました(\(kind.label))"
+    }
+}
+
+/// 連続撮影のカメラを外から操作するための入れ物
+final class CameraHandle {
+    weak var picker: UIImagePickerController?
+    var busy = false
+}
+
+/// 標準のカメラ(ボタンは自前)。閉じずに何枚でも撮れる
+struct LiveCamera: UIViewControllerRepresentable {
+    let handle: CameraHandle
+    let onPick: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let p = UIImagePickerController()
+        p.sourceType = .camera
+        p.cameraCaptureMode = .photo
+        p.showsCameraControls = false
+        p.delegate = context.coordinator
+        handle.picker = p
+        return p
+    }
+
+    func updateUIViewController(_ vc: UIImagePickerController, context: Context) {
+        context.coordinator.onPick = onPick
+    }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        var onPick: (UIImage?) -> Void
+        init(onPick: @escaping (UIImage?) -> Void) { self.onPick = onPick }
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            onPick(info[.originalImage] as? UIImage)
+        }
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { onPick(nil) }
     }
 }
 
@@ -541,7 +856,7 @@ struct HomeExtrasSheets: ViewModifier {
                 }, onUsePhoto: onUsePhoto)
             }
             .alert("図面の写真をAIに送ります", isPresented: $askQueueConsent) {
-                Button("同意して順番待ちに入れる") {
+                Button("同意して進む") {
                     UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
                     onQueueConsent()
                 }
