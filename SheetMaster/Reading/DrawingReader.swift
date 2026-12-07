@@ -823,6 +823,13 @@ extension DrawingReader {
             let i = Int(v.rounded()) - 1
             return i >= 0 && i < n ? i : nil
         }
+        /// v5.0.70: 辺の番号を1つ・配列・"1,3"・"1と3" のどれで書かれても読む
+        func edgeList(_ a: Any?) -> [Int] {
+            if let list = a as? [Any] { return list.compactMap { edgeIndex($0) } }
+            if let i = edgeIndex(a) { return [i] }
+            let parts = J.str(a).split(whereSeparator: { !($0.isASCII && $0.isNumber) })
+            return parts.compactMap { Int($0) }.compactMap { edgeIndex($0) }
+        }
         for w in J.arr(o["walls"]) {
             guard let depth = J.num(w["depth"]), depth > 0 else { continue }
             let angle = J.num(w["angle_deg"]) ?? 90
@@ -830,8 +837,10 @@ extension DrawingReader {
             var edges: [Int] = []
             if J.str(w["edge"]).lowercased() == "all" || (w["all_edges"] as? Bool) == true {
                 edges = Array(0..<n)
-            } else if let i = edgeIndex(w["edge"]) {
-                edges = [i]
+            } else {
+                // v5.0.70: [1, 3] や "1,3" のように辺をまとめて書いた行も読む
+                //  (5.0.69 では配列の行を読み捨てていたため、上下の耳(短い辺の側壁)が消えた)
+                edges = edgeList(w["edge"])
             }
             // v5.0.46: 側壁の先端の返し(外寸)
             let lip = J.num(w["lip"]).flatMap { $0 > 0 ? $0 : nil }
@@ -860,9 +869,7 @@ extension DrawingReader {
         for h in J.arr(o["wall_holes"]) {
             guard let along = J.num(h["along"]), let from = J.num(h["from_free"]) else { continue }
             // v5.0.69: 「両側の側壁」に同じ穴があるとき、edge に辺の番号の配列を書いてもよい
-            var targets: [Int] = []
-            if let list = h["edge"] as? [Any] { targets = list.compactMap { edgeIndex($0) } }
-            else if let i = edgeIndex(h["edge"]) { targets = [i] }
+            let targets = edgeList(h["edge"])
             guard !targets.isEmpty else { continue }
             // v5.0.69: 側壁の開口(角穴)・長穴も読む。w = 辺に沿った長さ、h = 奥行の向きの長さ
             let type = J.str(h["type"]).lowercased()
