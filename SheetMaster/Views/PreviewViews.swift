@@ -2051,7 +2051,69 @@ enum FaceMatcher {
                 }
             }
         }
+        placeBesideAnchors(sp, &out, fs, imgs)
         return out
+    }
+
+    /// v5.0.71: 自信のある面(図面と重なった面)の正面図には、その面と平行な面(ハット形・Z形のツバ)が、
+    ///  間の直角の面(立ち上がり)をつぶした位置に並んで描かれる。そこをまず探す。
+    ///  インバータボックス取付板(ハット形)で、中央の面は OK なのに、左のツバが断面図の所に合っていた。
+    ///  並び: 自信のある面 → 直角の面 → 平行な面 → 直角の面 → … (間の面の数が奇数なら平行)
+    static func placeBesideAnchors(_ sp: FaceSplit, _ out: inout [FaceMatch],
+                                   _ fs: [(full: PhotoField, coarse: PhotoField)?], _ imgs: [UIImage]) {
+        let faces = sp.faces
+        guard faces.count >= 3 else { return }
+        func lo(_ f: DataFace, _ ax: Int) -> Double { (ax == 0 ? f.center.x : f.center.y) - Double(ax == 0 ? f.size.width : f.size.height) / 2 }
+        func hi(_ f: DataFace, _ ax: Int) -> Double { (ax == 0 ? f.center.x : f.center.y) + Double(ax == 0 ? f.size.width : f.size.height) / 2 }
+        func len(_ f: DataFace, _ ax: Int) -> Double { Double(ax == 0 ? f.size.width : f.size.height) }
+        func mid(_ f: DataFace, _ ax: Int) -> Double { ax == 0 ? f.center.x : f.center.y }
+        /// 直角の向き(ax と反対の向き)で、2つの面がどれだけ重なっているか(0〜1)
+        func sideOverlap(_ a: DataFace, _ b: DataFace, _ ax: Int) -> Double {
+            let o = 1 - ax
+            let ov = min(hi(a, o), hi(b, o)) - max(lo(a, o), lo(b, o))
+            return ov / max(1e-6, min(len(a, o), len(b, o)))
+        }
+        let anchors = out.indices.filter { out[$0].level == .good && out[$0].align != nil }
+        guard !anchors.isEmpty else { return }
+        for j in out.indices where out[j].level != .good && out[j].level != .small {
+            let fj = faces[j]
+            var bestPlan: (g: Int, center: P2, dist: Double)?
+            for g in anchors {
+                let fg = faces[g]
+                for ax in 0...1 where sideOverlap(fg, fj, ax) > 0.8 {
+                    let sgn: Double = mid(fj, ax) > mid(fg, ax) ? 1 : -1
+                    // 間にある面(同じ列で、中心が2つの面の間)
+                    let between = faces.indices.filter { k in
+                        k != g && k != j && sideOverlap(fg, faces[k], ax) > 0.5
+                            && (mid(faces[k], ax) - mid(fg, ax)) * sgn > 0
+                            && (mid(fj, ax) - mid(faces[k], ax)) * sgn > 0
+                    }.sorted { abs(mid(faces[$0], ax) - mid(fg, ax)) < abs(mid(faces[$1], ax) - mid(fg, ax)) }
+                    guard between.count % 2 == 1 else { continue }
+                    // 自信のある面の端から、平行な面の長さだけ進める(直角の面はつぶれて線になる)
+                    var cursor = sgn > 0 ? hi(fg, ax) : lo(fg, ax)
+                    for (n, k) in between.enumerated() where n % 2 == 1 { cursor += sgn * len(faces[k], ax) }
+                    let c = cursor + sgn * len(fj, ax) / 2
+                    let center = ax == 0 ? P2(x: c, y: fj.center.y) : P2(x: fj.center.x, y: c)
+                    let d = Double(between.count)
+                    if bestPlan == nil || d < bestPlan!.dist { bestPlan = (g, center, d) }
+                }
+            }
+            guard let plan = bestPlan, let al = out[plan.g].align else { continue }
+            // データの mm → 写真のポイント(PhotoAlignment: w = a·z + b、z = x ∓ i·y)
+            let zr = plan.center.x, zi = al.flip ? plan.center.y : -plan.center.y
+            let px = al.ar * zr - al.ai * zi + al.br
+            let py = al.ar * zi + al.ai * zr + al.bi
+            let scale = out[plan.g].scale
+            guard scale > 0 else { continue }
+            let radius = 0.35 * Double(max(fj.size.width, fj.size.height)) * scale + 12
+            let near = (image: out[plan.g].imageIndex, center: CGPoint(x: px, y: py), radius: radius)
+            var m = searchFace(fj, fs, imgs, scale: scale, near: near)
+            guard m.align != nil, m.imageIndex == near.image,
+                  hypot(m.center.x - px, m.center.y - py) < radius else { continue }
+            // 形と、隣の面からの位置の両方が合ったので「自信あり」にする
+            m.level = .good
+            out[j] = m
+        }
     }
 
     /// v5.0.51: その場所(写真のポイント)に、ほかの面が自信を持って合っているか
