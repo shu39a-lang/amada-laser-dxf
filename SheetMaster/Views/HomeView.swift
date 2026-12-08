@@ -257,15 +257,21 @@ struct HomeView: View {
                         }
                         importFromClipboard(text)
                     } label: {
-                        Label("ペースト", systemImage: "doc.on.clipboard")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(Color.black)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(Theme.gold))
-                            .fixedSize()
+                        // v5.0.79: Label だと文字が消えて縦長の形になったので、アイコンと文字を横に並べて形を固定した
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.on.clipboard")
+                            Text("ペースト").lineLimit(1)
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Color.black)
+                        .fixedSize()
+                        .padding(.horizontal, 16)
+                        .frame(height: 40)
+                        .background(Capsule().fill(Theme.gold))
                     }
                     .buttonStyle(.borderless)
+                    .fixedSize()
+                    .layoutPriority(1)
                 }
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
