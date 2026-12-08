@@ -814,7 +814,7 @@ final class ReadQueue {
 
 enum SupportConfig {
     /// 問い合わせの宛先(空なら、メール画面で宛先を入れてもらう)
-    static let email = ""
+    static let email = "agora39@outlook.jp"   // v5.0.82: 作者の受付アドレス
 }
 
 enum SupportMail {
