@@ -230,7 +230,7 @@ struct HomeView: View {
                 // v5.0.7: ①を金色の大きなボタンにして目立たせた
                 Button {
                     UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)  // v5.0.36: 組立品なら組立品の決まりも付ける
-                    pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、下の「ペースト」を押します。"
+                    pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、「B」の横の「ペースト」を押します。"
                 } label: {
                     // v5.0.20: 別の方法は A・B。金の縁だけのボタン(本流の 1→2→3 と見分ける)
                     HStack(spacing: 10) {
@@ -247,13 +247,25 @@ struct HomeView: View {
                         .font(.subheadline.bold())
                         .foregroundStyle(Theme.gold)
                     Spacer()
-                    PasteButton(payloadType: String.self) { strings in
-                        let text = strings.joined(separator: "\n")
-                        Task { @MainActor in importFromClipboard(text) }
+                    // v5.0.78: iOSの PasteButton は、この画面の色・重なりの条件で消えたり押せなくなったりしたので、普通のボタンに替えた。
+                    // 押すとiOSの「ペーストを許可」の確認が出る(設定 → SHEET MASTER →「ほかのAppからペースト」を「許可」にすると出なくなる)
+                    Button {
+                        guard let text = UIPasteboard.general.string,
+                              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                            pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
+                            return
+                        }
+                        importFromClipboard(text)
+                    } label: {
+                        Label("ペースト", systemImage: "doc.on.clipboard")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(Theme.gold))
+                            .fixedSize()
                     }
-                    .buttonBorderShape(.capsule)
-                    .labelStyle(.titleAndIcon)
-                    .tint(Theme.gold)
+                    .buttonStyle(.borderless)
                 }
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
