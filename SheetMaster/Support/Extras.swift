@@ -818,7 +818,8 @@ enum SupportConfig {
 }
 
 enum SupportMail {
-    struct Draft {
+    struct Draft: Identifiable {
+        let id = UUID()   // v5.0.81: sheet(item:) で開くため
         var subject: String
         var body: String
         var attachments: [URL]

@@ -687,34 +687,34 @@ struct SupportButton: View {
     @Environment(AppStore.self) private var store
     var drawingID: UUID? = nil
     var title = "問い合わせる"
-    @State private var draft: SupportMail.Draft?
-    @State private var showMail = false
-    @State private var showShare = false
+    // v5.0.81: sheet(isPresented:) だと、開いた瞬間に draft がまだ空で真っ暗な画面になることがあったので、
+    //  メール用・共有用それぞれ sheet(item:) で中身ごと渡して開く
+    @State private var mailDraft: SupportMail.Draft?
+    @State private var shareDraft: SupportMail.Draft?
     @State private var note: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button {
                 let d = drawingID.flatMap { id in store.drawings.first { $0.id == id } }
-                draft = SupportMail.make(drawing: d, store: store)
-                if MailSettings.canSendMail { showMail = true } else { showShare = true }
+                let made = SupportMail.make(drawing: d, store: store)
+                note = nil
+                if MailSettings.canSendMail { mailDraft = made } else { shareDraft = made }
             } label: {
                 Label(title, systemImage: "envelope.badge")
             }
             if let note { Text(note).font(.caption).foregroundStyle(.secondary) }
         }
-        .sheet(isPresented: $showMail) {
-            if let d = draft {
-                MailComposer(recipients: SupportConfig.email.isEmpty ? [] : [SupportConfig.email],
-                             subject: d.subject, body: d.body, attachments: d.attachments) { result in
-                    showMail = false
-                    note = MailSettings.resultText(result)
-                }
-                .ignoresSafeArea()
+        .sheet(item: $mailDraft) { d in
+            MailComposer(recipients: SupportConfig.email.isEmpty ? [] : [SupportConfig.email],
+                         subject: d.subject, body: d.body, attachments: d.attachments) { result in
+                mailDraft = nil
+                note = MailSettings.resultText(result)
             }
+            .ignoresSafeArea()
         }
-        .sheet(isPresented: $showShare) {
-            if let d = draft { ShareSheet(items: [d.subject + "\n\n" + d.body] + d.attachments) }
+        .sheet(item: $shareDraft) { d in
+            ShareSheet(items: [d.subject + "\n\n" + d.body] + d.attachments)
         }
     }
 }
