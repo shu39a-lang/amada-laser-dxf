@@ -920,8 +920,11 @@ struct CompareView: View {
         let b = built
         let ds = drawingScale
         let vh = viewHint
+        // v5.0.83: 見本の図面は、探さずに決まった位置で重ねる(絵をアプリが描いているので位置が正確に分かる)
+        let fixed = savedAlign == SampleDrawing.exactAlign ? PhotoAlignment.fromSaved(savedAlign, images: imgs) : nil
         let result: (FaceSplit?, [FaceMatch]) = await Task.detached(priority: .userInitiated) { () -> (FaceSplit?, [FaceMatch]) in
             guard let sp = FaceMatcher.split(b) else { return (nil, []) }
+            if let fixed, sp.faces.count <= 1 { return (sp, [FaceMatch(level: .good, align: fixed)]) }
             return (sp, FaceMatcher.matchAll(sp, images: imgs, drawingScale: ds, viewHint: vh))
         }.value
         split = result.0

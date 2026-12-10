@@ -313,7 +313,7 @@ struct ReadQueueSection: View {
                     }
                 case .running:
                     HStack(spacing: 6) {
-                        SpinningGear(size: 16, color: Theme.gold)
+                        SpinningGear(size: 26, color: Theme.gold)
                         Text(job.progress.isEmpty ? "読み取り中…" : job.progress).font(.subheadline).lineLimit(2)
                     }
                 case .done:

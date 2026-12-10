@@ -623,7 +623,7 @@ struct AddPartSheet: View {
                     } label: {
                         HStack {
                             Spacer()
-                            if running { SpinningGear(size: 20) }
+                            if running { SpinningGear(size: 28) }
                             Text(running ? (progressText.isEmpty ? "読み取り中…(数分かかります)" : progressText) : "追加して読む").bold()
                             Spacer()
                         }

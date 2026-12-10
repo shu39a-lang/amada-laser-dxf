@@ -437,14 +437,32 @@ enum SampleDrawing {
     @MainActor static func makeRecord(store: AppStore) -> DrawingRecord? {
         guard var rec = try? DrawingReader.importPasted(json) else { return nil }
         if let name = store.storeImage(image()) { rec.imageFiles = [name] }
-        rec.analysis = "見本の図面(AIは使っていません)"
+        rec.analysis = analysisMark
         rec.aiSummary = nil   // 見本はお手本に入れない
+        // v5.0.83: 見本の絵はアプリが描いているので、データとの重なり方は計算で正確に分かる。
+        //  自動で探させると文字や表題欄に合ってしまうことがあったため、決まった位置で重ねる
+        for i in rec.parts.indices { rec.parts[i].manualAlign = exactAlign }
         return rec
     }
 
+    static let analysisMark = "見本の図面(AIは使っていません)"
+
+    /// v5.0.83: 見本の絵の「1mm = 4.5px・左下の原点 (230, 760)」をそのまま使った重ね方
+    ///  [写真番号, ar, ai, br, bi, 写真の幅, 裏返し](PhotoAlignment.saved と同じ形)
+    static let exactAlign: [Double] = [1, Double(scale), 0, Double(originX), Double(originY), Double(canvas.width), 0]
+
+    /// v5.0.83: この図面が見本なら、決まった重ね方を返す(以前に作った見本にも効くように)
+    static func align(for d: DrawingRecord) -> [Double]? {
+        d.drawingNumber == drawingNumber && d.analysis == analysisMark ? exactAlign : nil
+    }
+
+    static let canvas = CGSize(width: 1600, height: 1130)
+    static let scale: CGFloat = 4.5
+    static let originX: CGFloat = 230, originY: CGFloat = 760
+
     /// 見本の図面の絵(写真の代わり。アプリの中で描く)
     static func image() -> UIImage {
-        let size = CGSize(width: 1600, height: 1130)
+        let size = canvas
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
         return UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
@@ -456,8 +474,8 @@ enum SampleDrawing {
             g.stroke(CGRect(x: 30, y: 30, width: size.width - 60, height: size.height - 60))
 
             // 正面図(1mm = 4.5px、左下が原点)
-            let s: CGFloat = 4.5
-            let ox: CGFloat = 230, oy: CGFloat = 760
+            let s: CGFloat = scale
+            let ox: CGFloat = originX, oy: CGFloat = originY
             func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy - y * s) }
             g.setLineWidth(3)
             let plate = UIBezierPath(roundedRect: CGRect(x: ox, y: oy - 120 * s, width: 200 * s, height: 120 * s), cornerRadius: 5 * s)

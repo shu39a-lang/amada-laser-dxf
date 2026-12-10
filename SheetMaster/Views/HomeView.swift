@@ -163,8 +163,8 @@ struct HomeView: View {
                 //  その写真は順番待ちに入り、終わった順に1件ずつ自動で読む(別の「順番待ち」ボタンは外した)
                 if running {
                     HStack(spacing: 8) {
-                        SpinningGear(size: 18, color: Theme.gold)
-                        Text(progressText).font(.footnote.bold()).foregroundStyle(Theme.goldText)
+                        SpinningGear(size: 36, color: Theme.gold)
+                        Text(progressText).font(.subheadline.bold()).foregroundStyle(Theme.goldText)
                             .lineLimit(2).minimumScaleFactor(0.7)
                     }
                 }

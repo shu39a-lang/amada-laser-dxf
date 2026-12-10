@@ -196,7 +196,7 @@ struct ResultView: View {
                 if let p = d.parts.first(where: { $0.id == ref.id }) {
                     FullPreviewView(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                     loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
-                                    savedAlign: p.manualAlign,
+                                    savedAlign: SampleDrawing.align(for: d) ?? p.manualAlign,
                                     onSaveAlign: { saveAlign(p.id, $0) },
                                     drawingScale: d.drawingScale, viewHint: p.viewHint)
                 }
@@ -222,7 +222,7 @@ struct ResultView: View {
                 if let p = d.parts.first(where: { $0.id == ref.id }) {
                     CompareSheet(title: p.name, built: Geometry.build(part: p, settings: store.settings),
                                  loadImages: { d.imageFiles.compactMap { store.loadImage($0) } },
-                                 savedAlign: p.manualAlign,
+                                 savedAlign: SampleDrawing.align(for: d) ?? p.manualAlign,
                                  onSaveAlign: { saveAlign(p.id, $0) },
                                  drawingScale: d.drawingScale, viewHint: p.viewHint)
                 }
@@ -312,7 +312,7 @@ struct PartCard: View {
             // v4.0: 裏で読み直している間・失敗したときの表示
             if let msg = BackgroundReads.shared.running[part.id] {
                 HStack(spacing: 8) {
-                    SpinningGear(size: 18)
+                    SpinningGear(size: 28)
                     Text("裏で読み直し中 " + msg).font(.caption.bold()).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -726,7 +726,7 @@ struct InventoryReviewView: View {
                 } label: {
                     HStack {
                         Spacer()
-                        if running { SpinningGear(size: 22) }
+                        if running { SpinningGear(size: 30) }
                         Text(running ? (progressText.isEmpty ? "展開を読み取り中…" : progressText) : "この部品で展開を読む")
                             .font(.title3.bold()).lineLimit(1).minimumScaleFactor(0.6)
                         Spacer()
@@ -1295,7 +1295,7 @@ struct ReadKindSwitchSection: View {
                 }
                 if running {
                     HStack {
-                        SpinningGear(size: 18)
+                        SpinningGear(size: 28)
                         Text(progressText.isEmpty ? "読み直し中…" : progressText).font(.footnote)
                     }
                     .foregroundStyle(.white)
@@ -1402,7 +1402,7 @@ struct KindSuggestionBanner: View {
                     .disabled(running)
                 if running {
                     HStack {
-                        SpinningGear(size: 18)
+                        SpinningGear(size: 28)
                         Text(progressText.isEmpty ? "読み直し中…" : progressText).font(.footnote)
                     }
                     .foregroundStyle(Color.white)
