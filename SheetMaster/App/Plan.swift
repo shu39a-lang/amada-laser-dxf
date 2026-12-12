@@ -203,7 +203,7 @@ enum AIAccessError: LocalizedError {
         case .needOwnKey:
             return "自動読み取りには、ご自分の Claude の APIキーが必要です。設定の「Claude APIキー」に入れてください(作り方は設定の「プラン」に書いてあります)。"
         case .trialUnavailable:
-            return "無料の自動読み取りは、ただいま準備中です。「Claudeに送る指示文をコピー」からチャットで読ませる方法をお使いください。"
+            return "無料の自動読み取りは、ただいま準備中です。「Claudeで読む」(Claudeのチャットで読ませる方法)をお使いください。"
         case .deviceNotSupported:
             return "この端末では無料の自動読み取りを使えません(実機の iPhone でお使いください)。"
         case .server(let m):

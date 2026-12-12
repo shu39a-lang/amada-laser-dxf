@@ -43,7 +43,7 @@ struct PlanView: View {
             } header: {
                 Text("ご利用の流れ")
             } footer: {
-                Text("Claudeのチャットで読む方法(「Claudeに送る指示文をコピー」)は、APIキーがなくてもプランの中で使えます。")
+                Text("Claudeのチャットで読む方法(「Claudeで読む」)は、APIキーがなくてもプランの中で使えます。")
             }
 
             Section {
@@ -107,7 +107,7 @@ struct PlanView: View {
             } header: {
                 Text("③ 自動読み取りに使う Claude の APIキー")
             } footer: {
-                Text("プラン中の自動読み取りは、ご自分の Anthropic アカウントのキーで行います。AIの利用料(1図面あたり数円〜数十円が目安)は Anthropic から直接請求され、このアプリの料金には含まれません。キーを入れなくても、「Claudeに送る指示文をコピー」でClaudeのチャットに読ませる方法や、手入力・パソコンで作ったDXFの取り込みは使えます。")
+                Text("プラン中の自動読み取りは、ご自分の Anthropic アカウントのキーで行います。AIの利用料(1図面あたり数円〜数十円が目安)は Anthropic から直接請求され、このアプリの料金には含まれません。キーを入れなくても、「Claudeで読む」でClaudeのチャットに読ませる方法や、手入力・パソコンで作ったDXFの取り込みは使えます。")
             }
 
             Section {
