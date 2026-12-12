@@ -993,7 +993,7 @@ struct PasteGuideHost: ViewModifier {
             Button("今後は表示しない", role: .destructive) { guide.neverShow() }
             Button("あとで", role: .cancel) {}
         } message: {
-            Text("iPhoneの「設定」→「SHEET MASTER」→「ほかのAppからペースト」を「許可」にすると、次から「ペーストを許可」の確認が出なくなります。\n「設定を開く」を押すと、SHEET MASTER の設定がすぐ開きます。")
+            Text("次の順に開いて「許可」を選ぶと、次から確認が出なくなります。\n\n①「設定」\n②「アプリ」(一番下の方)\n③「SHEET MASTER」\n④「ほかのAppからペースト」→「許可」\n\n「設定を開く」を押すと、③の画面がすぐ開きます。")
         }
     }
 }
