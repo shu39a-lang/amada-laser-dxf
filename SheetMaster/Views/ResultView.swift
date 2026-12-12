@@ -584,6 +584,7 @@ struct InventoryReviewView: View {
     @State private var reHints = ""
     @State private var showOriginal = false
     @State private var deleting: PartRef?
+    @State private var redo: ClaudeRedoRequest?   // v5.0.98
 
     private var drawing: DrawingRecord? { store.drawings.first { $0.id == drawingID } }
 
@@ -721,6 +722,7 @@ struct InventoryReviewView: View {
                 .listRowBackground(Color.clear)
             }
             .smScreen() // v3.9: アマダの赤の背景
+            .modifier(ClaudeRedoHost(drawingID: drawingID, request: $redo))   // v5.0.98
             .navigationTitle("部品を確かめる")
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaInset(edge: .bottom) {
@@ -856,6 +858,13 @@ struct InventoryReviewView: View {
     @MainActor private func readFlats() async {
         guard let d = drawing else { return }
         errorText = nil
+        // v5.0.98: アプリの中のAIを使わないときは、Claude のアプリで展開を読む(形から作った部品・取り込んだDXFだけなら読まなくてよい)
+        if !InAppAI.isOn, d.parts.contains(where: { $0.process == .laser && $0.shapeKind == nil && $0.flat == nil && $0.importedDXF == nil }) {
+            let names = d.parts.filter { $0.process == .laser && $0.include }.map { $0.name }.joined(separator: "・")
+            redo = ClaudeRedoRequest(title: "この部品で展開を読む",
+                                     request: "次の部品の分け方で、それぞれの展開を読んでください: \(names)。")
+            return
+        }
         running = true
         let keep = KeepAwake()
         keep.begin()
@@ -888,6 +897,14 @@ struct InventoryReviewView: View {
     @MainActor private func reInventory() async {
         guard let d = drawing else { return }
         errorText = nil
+        // v5.0.98: アプリの中のAIを使わないときは、Claude のアプリで読み直す
+        if !InAppAI.isOn {
+            let h = reHints.trimmingCharacters(in: .whitespacesAndNewlines)
+            redo = ClaudeRedoRequest(title: "部品一覧を読み直す",
+                                     request: "次の前提を足して、部品の分け方から読み直してください。" + (h.isEmpty ? "" : "\n前提: " + h),
+                                     kind: .assembly, includeCurrent: false)
+            return
+        }
         running = true
         let keep = KeepAwake()
         keep.begin()
@@ -1271,6 +1288,7 @@ struct AICostLine: View {
 struct ReadKindSwitchSection: View {
     @Environment(AppStore.self) private var store
     let drawingID: UUID
+    @State private var redo: ClaudeRedoRequest?   // v5.0.98
     @State private var running = false
     @State private var progressText = ""
     @State private var errorText: String?
@@ -1311,6 +1329,7 @@ struct ReadKindSwitchSection: View {
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
+            .modifier(ClaudeRedoHost(drawingID: drawingID, request: $redo))   // v5.0.98
             .confirmationDialog(asking.map { "\($0.label)として読み直しますか?" } ?? "",
                                 isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
                                 titleVisibility: .visible) {
@@ -1328,6 +1347,13 @@ struct ReadKindSwitchSection: View {
     @MainActor private func reread(as k: ReadKind) async {
         guard !running else { return }
         errorText = nil
+        // v5.0.98: アプリの中のAIを使わないとき(初期値)は、Claude のアプリで読み直す
+        if !InAppAI.isOn {
+            redo = ClaudeRedoRequest(title: "\(k.label)として読み直す",
+                                     request: "この図面を「\(k.label)(\(k.detail))」として、最初から読み直してください。前の答えの部品の分け方にこだわらず、図面にある板をすべて出してください。",
+                                     kind: k, includeCurrent: false)
+            return
+        }
         running = true
         let keep = KeepAwake()
         keep.begin()
@@ -1368,6 +1394,7 @@ struct ReadKindSwitchSection: View {
 struct KindSuggestionBanner: View {
     @Environment(AppStore.self) private var store
     let drawingID: UUID
+    @State private var redo: ClaudeRedoRequest?   // v5.0.98
     @State private var running = false
     @State private var progressText = ""
     @State private var errorText: String?
@@ -1418,12 +1445,20 @@ struct KindSuggestionBanner: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.yellow.opacity(0.12)))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.yellow, lineWidth: 1.5))
+            .modifier(ClaudeRedoHost(drawingID: drawingID, request: $redo))   // v5.0.98
         }
     }
 
     @MainActor private func reread(as k: ReadKind) async {
         guard !running else { return }
         errorText = nil
+        // v5.0.98: アプリの中のAIを使わないとき(初期値)は、Claude のアプリで読み直す
+        if !InAppAI.isOn {
+            redo = ClaudeRedoRequest(title: "\(k.label)として読み直す",
+                                     request: "この図面を「\(k.label)(\(k.detail))」として、最初から読み直してください。前の答えの部品の分け方にこだわらず、図面にある板をすべて出してください。",
+                                     kind: k, includeCurrent: false)
+            return
+        }
         running = true
         let keep = KeepAwake()
         keep.begin()
@@ -1740,6 +1775,176 @@ struct ClaudeCorrectionView: View {
         } catch {
             isError = true
             message = error.localizedDescription
+        }
+    }
+}
+
+// MARK: - v5.0.98 アプリの中のAIを使わないとき(初期値)の読み直し: Claudeに送って、答えをペーストで置き換える
+//  「○○として読み直す」「指示して読み直す」「板を追加して読む」「前提を足して部品一覧を読み直す」「この部品で展開を読む」は、
+//  アプリの中のAIがオフのとき、この画面で Claude のアプリに頼む(写真と指示文と今の答えを送る → 答えをペースト)。
+
+struct ClaudeRedoRequest: Identifiable {
+    let id = UUID()
+    /// 画面の題(例: 組立品として読み直す)
+    let title: String
+    /// Claudeに頼むこと(作業者の言葉や、決まった依頼文)
+    let request: String
+    /// 読み方を変えるとき(nil = 今の読み方のまま)
+    var kind: ReadKind? = nil
+    /// 今の答えを付けるか(最初から読み直すときは付けない)
+    var includeCurrent = true
+}
+
+enum ClaudeRedo {
+    static let marker = "【SHEET MASTER 読み直し依頼(sheetmaster-1)】"
+
+    static func text(_ d: DrawingRecord, _ r: ClaudeRedoRequest, settings: AppSettings) -> String {
+        let kind = r.kind ?? d.kind
+        var t = marker + "\n"
+        t += Prompts.chatPrompt(tapTable: settings.tapDrills, kind: kind, burring: settings.burringDrillsValue)
+        t += "\n\n━━━━━━━━━━━━━━━━━━━━\n【今回の依頼(この部分を優先)】\n"
+        t += r.request.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
+        t += "- ほかの部品も含めて、sheetmaster-1 の JSON 全体を出す(アプリは JSON 全体で置き換える)\n"
+        t += "- 説明は短くし、最後に JSON を1つだけ返す。図面の写真が付いていなければ、このチャットの前の写真を使う\n"
+        let h = (d.hints ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !h.isEmpty { t += "\n【前提(作業者から)】\n" + h + "\n" }
+        if r.includeCurrent && !d.parts.isEmpty {
+            t += "\n【今の答え(参考)】\n```json\n" + ClaudeCorrection.currentJSON(d) + "\n```\n"
+        }
+        t += Prompts.copyNotice
+        return t
+    }
+
+    /// Claudeの答えで、この図面の部品を置き換える(写真・図面の記録はそのまま)
+    static func apply(_ text: String, to d: DrawingRecord, kind: ReadKind?) throws -> DrawingRecord {
+        let fresh = try DrawingReader.importPasted(text)
+        var rec = d
+        // 形から作った部品・取り込んだDXFは残す
+        let keep = d.parts.filter { $0.shapeKind != nil || $0.importedDXF != nil }
+        rec.parts = fresh.parts + keep
+        if !fresh.drawingNumber.isEmpty { rec.drawingNumber = fresh.drawingNumber }
+        if !fresh.title.isEmpty { rec.title = fresh.title }
+        if let c = fresh.company, !c.isEmpty { rec.company = c }
+        if !fresh.productNumber.isEmpty { rec.productNumber = fresh.productNumber }
+        rec.notes = fresh.notes
+        rec.questions = fresh.questions
+        if let k = kind { rec.readKind = k.rawValue } else { rec.readKind = fresh.readKind }
+        return rec
+    }
+}
+
+struct ClaudeRedoView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let drawingID: UUID
+    let req: ClaudeRedoRequest
+    @State private var shareItems: [Any] = []
+    @State private var showShare = false
+    @State private var sent = false
+    @State private var message: String?
+    @State private var isError = false
+
+    private var drawing: DrawingRecord? { store.drawings.first { $0.id == drawingID } }
+
+    var body: some View {
+        List {
+            Section {
+                Text("Claude のアプリで読み直します(AI代なし)。")
+                    .font(.subheadline.bold())
+                Text(req.request).font(.footnote).foregroundStyle(Theme.goldText)
+            }
+            if let d = drawing {
+                Section {
+                    Button { send(d) } label: {
+                        GoldWideButtonLabel(title: "Claudeに送る(写真と一緒に)", systemImage: "paperplane.fill")
+                    }
+                    .buttonStyle(.smPress)
+                    .listRowBackground(Color.clear)
+                    Button { paste(d) } label: {
+                        GoldWideButtonLabel(title: "答えをペーストして置き換える", systemImage: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.smPress)
+                    .listRowBackground(Color.clear)
+                    .opacity(sent ? 1 : 0.6)
+                } footer: {
+                    Text("① 送る先の一覧から Claude を選んで送信 → ② 答えが最後まで出たら一番下のコピー(⧉)→ ③ ここに戻って「答えをペーストして置き換える」。部品が置き換わります(写真・形から作った部品・取り込んだDXFは残ります)。")
+                }
+                if let m = message {
+                    Section {
+                        Text(m).font(.caption.bold()).foregroundStyle(isError ? Color.orange : Theme.goldText)
+                    }
+                }
+            }
+        }
+        .smScreen()
+        .navigationTitle(req.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+        .sheet(isPresented: $showShare) {
+            ClaudeShareSheet(items: shareItems) { completed in
+                Task { @MainActor in
+                    showShare = false
+                    sent = true
+                    isError = false
+                    message = completed
+                        ? "Claude で送信してください。答えが最後まで出たらコピーして、「答えをペーストして置き換える」を押します。"
+                        : "共有の画面を閉じました。依頼文はコピーしてあるので、Claude のチャットに貼り付けても送れます。"
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func send(_ d: DrawingRecord) {
+        let t = ClaudeRedo.text(d, req, settings: store.settings)
+        UIPasteboard.general.string = t
+        let photos: [Any] = d.imageFiles.compactMap { store.loadImage($0) }.map { ClaudeAuto.sendable($0) as Any }
+        if photos.isEmpty {
+            isError = true
+            message = "この図面には写真がありません。依頼文はコピーしたので、Claude のチャットに貼り付け、図面の写真を付けて送ってください。"
+            sent = true
+            return
+        }
+        shareItems = [t as Any] + photos
+        showShare = true
+    }
+
+    private func paste(_ d: DrawingRecord) {
+        guard let text = PasteGuide.shared.readClipboard(), text.contains("{") else {
+            isError = true
+            message = "コピーされた答えがありません。Claude の答えの一番下のコピー(⧉)を押してから、もう一度押してください。"
+            return
+        }
+        if text.contains(ClaudeRedo.marker) || text.contains(ClaudeCorrection.marker) || text.contains(Prompts.chatPromptMarker) {
+            isError = true
+            message = "コピーされているのは依頼文です。Claude の答えをコピーしてから押してください。"
+            return
+        }
+        if PasteCheck.isCut(text) {
+            isError = true
+            message = PasteCheck.cutMessage
+            return
+        }
+        do {
+            let rec = try ClaudeRedo.apply(text, to: d, kind: req.kind)
+            store.upsert(rec)
+            isError = false
+            message = nil
+            dismiss()
+        } catch {
+            isError = true
+            message = error.localizedDescription
+        }
+    }
+}
+
+/// どの画面からでも付けられる「Claudeで読み直す」画面
+struct ClaudeRedoHost: ViewModifier {
+    let drawingID: UUID
+    @Binding var request: ClaudeRedoRequest?
+    func body(content: Content) -> some View {
+        content.sheet(item: $request) { r in
+            NavigationStack { ClaudeRedoView(drawingID: drawingID, req: r) }
         }
     }
 }

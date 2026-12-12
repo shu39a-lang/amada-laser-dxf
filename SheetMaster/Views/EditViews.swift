@@ -321,6 +321,7 @@ struct RereadSheet: View {
     @Environment(\.dismiss) private var dismiss
     let drawingID: UUID
     let partID: UUID
+    @State private var redo: ClaudeRedoRequest?   // v5.0.98
     @State private var hint = ""
     @State private var running = false
     @State private var errorText: String?
@@ -366,7 +367,7 @@ struct RereadSheet: View {
                     } label: {
                         HStack {
                             Spacer()
-                            Text("読み直す(裏で読む)").bold()
+                            Text(InAppAI.isOn ? "読み直す(裏で読む)" : "Claudeで読み直す").bold()   // v5.0.98
                             Spacer()
                         }
                     }
@@ -379,6 +380,7 @@ struct RereadSheet: View {
             .navigationTitle("指示して読み直す")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("閉じる") { dismiss() }.disabled(running) } }
+            .modifier(ClaudeRedoHost(drawingID: drawingID, request: $redo))   // v5.0.98
             .onAppear {
                 if let d = store.drawings.first(where: { $0.id == drawingID }),
                    let p = d.parts.first(where: { $0.id == partID }) {
@@ -398,6 +400,14 @@ struct RereadSheet: View {
         guard !store.drawings[di].imageFiles.isEmpty else { errorText = "元の写真がありません"; return }
         store.drawings[di].parts[pi].userHint = hint
         store.save()
+        // v5.0.98: アプリの中のAIを使わないときは、Claude のアプリで読み直す
+        if !InAppAI.isOn {
+            let name = store.drawings[di].parts[pi].name
+            let h = hint.trimmingCharacters(in: .whitespacesAndNewlines)
+            redo = ClaudeRedoRequest(title: "指示して読み直す",
+                                     request: "部品「\(name)」を読み直してください。" + (h.isEmpty ? "" : "\n直す所: " + h) + "\nほかの部品は今の答えのままでよい。")
+            return
+        }
         BackgroundReads.shared.reread(store: store, drawingID: drawingID, partID: partID, onlyFix: onlyFix && hasPrevious)
         dismiss()
     }
@@ -576,6 +586,7 @@ struct AddPartSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     let drawingID: UUID
+    @State private var redo: ClaudeRedoRequest?   // v5.0.98
     @State private var name = "妻板"
     @State private var hint = ""
     @State private var sameAsMain = true
@@ -619,12 +630,20 @@ struct AddPartSheet: View {
                 Section {
                     Button {
                         guard !running else { return }
+                        // v5.0.98: アプリの中のAIを使わないときは、Claude のアプリで足す
+                        if !InAppAI.isOn {
+                            var spec = "材質・板厚: 本体と同じ"
+                            if !sameAsMain { spec = "材質: \(material.isEmpty ? "図面のとおり" : material)、板厚: \(thicknessText.isEmpty ? "図面のとおり" : thicknessText)" }
+                            redo = ClaudeRedoRequest(title: "板を追加して読む",
+                                                     request: "図面に描かれているのに今の答えに無い板を1枚足してください。\n名前: \(name.isEmpty ? "追加の板" : name)\nどの板か: \(hint)\n\(spec)、数量: \(quantity)\n今の答えの部品は、そのまま全部残してください。")
+                            return
+                        }
                         Task { await run() }
                     } label: {
                         HStack {
                             Spacer()
                             if running { SpinningGear(size: 28) }
-                            Text(running ? (progressText.isEmpty ? "読み取り中…(数分かかります)" : progressText) : "追加して読む").bold()
+                            Text(running ? (progressText.isEmpty ? "読み取り中…(数分かかります)" : progressText) : (InAppAI.isOn ? "追加して読む" : "Claudeで追加して読む")).bold()
                             Spacer()
                         }
                     }
@@ -636,6 +655,7 @@ struct AddPartSheet: View {
             .navigationTitle("板を追加して読む")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("閉じる") { dismiss() }.disabled(running) } }
+            .modifier(ClaudeRedoHost(drawingID: drawingID, request: $redo))   // v5.0.98
         }
     }
 
