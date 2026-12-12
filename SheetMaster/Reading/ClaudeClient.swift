@@ -664,7 +664,9 @@ final class DoneChime {
     private var player: AVAudioPlayer?
 
     func done(success: Bool, title: String = "") {
-        guard Self.isOn else { return }
+        // v5.0.95: Claude のアプリで読むとき(初期値)は、アプリの音は鳴らさない(答えができたことは Claude の通知で知らせる)。
+        //  アプリの中のAIで読むときだけ鳴らす
+        guard InAppAI.isOn, Self.isOn else { return }
         if UIApplication.shared.applicationState == .active {
             play(success: success)
             UINotificationFeedbackGenerator().notificationOccurred(success ? .success : .error)

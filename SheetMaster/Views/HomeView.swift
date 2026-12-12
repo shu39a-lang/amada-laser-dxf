@@ -186,18 +186,7 @@ struct HomeView: View {
                         .goldWideButton()
                     }
                     .buttonStyle(.smPress)
-                    // v4.2: 読み取りが終わったら音で知らせる(v5.0.89: 横の小さなベルのボタンに)
-                    Button {
-                        chimeOn.toggle()
-                        if chimeOn { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
-                    } label: {
-                        Image(systemName: chimeOn ? "bell.fill" : "bell.slash")
-                            .frame(minHeight: 58)   // 横の金のボタンと同じ高さ
-                            .goldOutlineButton()
-                            .frame(width: 60)
-                    }
-                    .buttonStyle(.smPress)
-                    .accessibilityLabel(chimeOn ? "終わったら音で知らせる(オン)" : "終わっても音を出さない(オフ)")
+                    // v5.0.95: ベル(アプリの音)のボタンは外した。答えができたことは Claude のアプリの通知で知らせる
                 }
                 .padding(.vertical, 4)
                 if let m = queueMessage {
@@ -515,7 +504,9 @@ struct HomeView: View {
     private var readHelp: String {
         var t = readHint
         t += "\n読み取りを待たずに、次の図面を撮って押せます(順番待ちに入ります)。"
-        t += "\n右のベルのボタンで、終わったときの音のオン・オフを切り替えます(今は\(chimeOn ? "オン" : "オフ")。"
+        if !inAppAIOn {
+            t += "\n答えができたことは、Claude のアプリの通知で知らせます(Claude のアプリの設定 → 通知 →「応答の完了」をオン。iPhoneの設定 → Claude → 通知 も許可)。"
+        }
         return t
     }
 
@@ -1055,7 +1046,7 @@ struct HelpView: View {
             "Claude のアプリで送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。Claude は質問をせずに、最初の返事で JSON(データ)を出します",
             "答えが出終わったら、答えの下のコピーのボタン(四角が2つ重なったマーク)を押します。説明文ごとコピーして大丈夫です",
             "SHEET MASTER に戻り、「④ 答えを取り込む」の「ペースト」を押します。送った図面の写真は自動で付き、結果の画面が開きます",
-            "ベルのボタン(「Claudeで読む」の右)で、終わったときの音のオン・オフを切り替えます",
+            "答えができたことを知らせてほしいときは、Claude のアプリの設定 → 通知 →「応答の完了」(Response completions)をオンにし、iPhoneの設定 → Claude → 通知 を許可します。別のアプリを見ていても、答えができると Claude から通知(音)が届きます",
             "答えが合わないときは、Claude の同じチャットで違っている所を書いて送り(例:「部品2の右の穴は左端から50」「曲げは2カ所」)、新しい答えをコピーしてもう一度「ペースト」を押します。結果の画面の「数字で直してClaudeに送り直す」も使えます",
             "初めて「ペースト」を押すと、iOSの「ペーストを許可」が出ます。設定 → SHEET MASTER →「ほかのAppからペースト」を「許可」にすると出なくなります",
         ]),
@@ -1069,7 +1060,7 @@ struct HelpView: View {
         Topic(title: "アプリの中のAIで読む(設定でオンにしたときだけ)", icon: "camera.viewfinder", items: [
             "歯車 →「読み方」の「アプリの中のAIで読む」をオンにすると、③のボタンが「読み取る」に変わり、写真を入れて押すだけで読みます",
             "AIの費用(1図面 数円〜百数十円)が、APIキーの持ち主に Anthropic から請求されます。APIキーは歯車 →「Claude APIキー」に入れます",
-            "読み取りには、平板で1〜2分、曲げ板・組立品で2〜3分かかります。組立品は読み切れない所が出ることがあるので、Claude のアプリで読む方が正確です",
+            "読み取りには、平板で1〜2分、曲げ板・組立品で2〜3分かかります。終わるとアプリが控えめな音で知らせます。組立品は読み切れない所が出ることがあるので、Claude のアプリで読む方が正確です",
             "組立品のときは、先に部品の一覧が出ます。いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。よければ「この部品で展開を読む」を押します",
         ]),
         Topic(title: "パソコンで作ったDXFを取り込む", icon: "square.and.arrow.down", items: [
