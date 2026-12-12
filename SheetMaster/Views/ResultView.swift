@@ -1715,6 +1715,12 @@ struct ClaudeCorrectionView: View {
             message = "コピーされているのは訂正文(または指示文)です。Claudeが出し直した答えをコピーしてから押してください。"
             return
         }
+        // v5.0.96: 答えが出ている途中でコピーしたとき
+        if PasteCheck.isCut(text) {
+            isError = true
+            message = PasteCheck.cutMessage
+            return
+        }
         do {
             let fresh = try DrawingReader.importPasted(text)
             var rec = d

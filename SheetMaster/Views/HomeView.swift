@@ -222,6 +222,9 @@ struct HomeView: View {
                     // v5.0.93: 「指示文コピー」は外した(③の「Claudeで読む」で写真と指示文が一緒に送られるため)
                 }
                 .padding(.vertical, 4)
+                // v5.0.96: 答えの途中でコピーしてしまうことが多いので、ひとこと案内
+                Text("Claudeの答えが最後まで出てから、答えの一番下のコピーを押してください")
+                    .font(.caption).foregroundStyle(Theme.goldText)
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
@@ -563,6 +566,11 @@ struct HomeView: View {
     @MainActor private func importFromClipboard(_ text: String) {
         if text.contains(Prompts.chatPromptMarker) || text.contains(ClaudeCorrection.marker) {
             pasteMessage = "コピーされているのは指示文(または訂正文)です。Claudeの答えをコピーしてから「ペースト」を押してください。"
+            return
+        }
+        // v5.0.96: 答えが出ている途中でコピーしたとき
+        if PasteCheck.isCut(text) {
+            pasteMessage = PasteCheck.cutMessage
             return
         }
         // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
@@ -1044,7 +1052,7 @@ struct HelpView: View {
         Topic(title: "③ Claudeで読む → ④ 答えを取り込む", icon: "sparkles", items: [
             "「③ Claudeで読む」を押します。送る先の一覧が出るので、Claude を選びます(写真と指示文が一緒に入っています)",
             "Claude のアプリで送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。Claude は質問をせずに、最初の返事で JSON(データ)を出します",
-            "答えが出終わったら、答えの下のコピーのボタン(四角が2つ重なったマーク)を押します。説明文ごとコピーして大丈夫です",
+            "答えが最後まで出終わってから(データの終わりの「```」が出てから)、答えの一番下のコピーのボタン(四角が2つ重なったマーク)を押します。答えが出ている途中で上の方に出るコピーを押すと、途中までしかコピーされず取り込めません。説明文ごとコピーして大丈夫です",
             "SHEET MASTER に戻り、「④ 答えを取り込む」の「ペースト」を押します。送った図面の写真は自動で付き、結果の画面が開きます",
             "答えができたことを知らせてほしいときは、Claude のアプリの設定 → 通知 →「返信」をオンにし、iPhoneの設定 → 通知 → Claude で「通知を許可」と「サウンド」をオンにします。Claude に送ったら SHEET MASTER などほかの画面に移って待つと、答えができたときに Claude から通知(音)が届きます。Claude のアプリを開いて見ている間は通知が出ません。マナーモード中は音が出ず、振動だけになります",
             "答えが合わないときは、Claude の同じチャットで違っている所を書いて送り(例:「部品2の右の穴は左端から50」「曲げは2カ所」)、新しい答えをコピーしてもう一度「ペースト」を押します。結果の画面の「数字で直してClaudeに送り直す」も使えます",
@@ -1988,6 +1996,11 @@ final class ClaudeAutoCenter {
         guard let text = PasteGuide.shared.readClipboard(),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
+            return nil
+        }
+        // v5.0.96: 答えが出ている途中でコピーしたとき
+        if !text.contains(Prompts.chatPromptMarker) && !text.contains(ClaudeCorrection.marker) && PasteCheck.isCut(text) {
+            fail(PasteCheck.cutMessage)
             return nil
         }
         // v5.0.88: まとめて読んだ答え

@@ -997,3 +997,35 @@ struct PasteGuideHost: ViewModifier {
         }
     }
 }
+
+// MARK: - v5.0.96 Claudeの答えが途中までしかコピーされていないかを見分ける
+
+/// Claudeの答えが出ている途中で上のコピーのボタンを押すと、データの途中までしかコピーされない。
+/// 最初の { から数えて、括弧が閉じきっていなければ「途中まで」とみなし、分かりやすい案内を出す。
+enum PasteCheck {
+    static let cutMessage = "答えが途中までしかコピーされていません。Claudeの答えが最後まで出終わってから(データの終わりの「```」が出てから)、答えの一番下にあるコピーのボタンを押して、もう一度「ペースト」を押してください。"
+
+    static func isCut(_ text: String) -> Bool {
+        guard let start = text.firstIndex(of: "{") else { return false }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for ch in text[start...] {
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+                continue
+            }
+            switch ch {
+            case "\"": inString = true
+            case "{", "[": depth += 1
+            case "}", "]":
+                depth -= 1
+                if depth == 0 { return false }   // 最初のデータが閉じた = 最後まである
+            default: break
+            }
+        }
+        return true
+    }
+}
