@@ -256,22 +256,30 @@ struct HomeView: View {
             // ⑤ DXFを送る・まとめる
             Section {
                 StepRow(number: 5, title: "DXFを送る・まとめる", help: dxfHelp)
-                // v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
-                Button { showDailyMail = true } label: {
-                    Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
-                        .font(.headline)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                // v5.0.92: 緑・金・金の3つを1つの行にまとめ、間を詰めた(見た目は今まで通り)
+                VStack(spacing: 12) {
+                    // v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
+                    Button { showDailyMail = true } label: {
+                        Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
+                            .font(.headline)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.smRaisedProminent)
+                    .tint(MailColors.dark)
+                    .foregroundStyle(Color.white)
+                    // v5.0.32: 保存したDXFを条件で探して、まとめて送る(金のボタン)
+                    Button { showFinder = true } label: {
+                        GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
+                    }
+                    .buttonStyle(.smPress)
+                    // v5.0.92: パソコンで作ったDXFの取り込みも、上と同じ金のボタンに
+                    Button { importingDXF = true } label: {
+                        GoldWideButtonLabel(title: "DXFを取り込む", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.smPress)
                 }
-                .buttonStyle(.smRaisedProminent)
-                .tint(MailColors.dark)
-                .foregroundStyle(Color.white)
-                // v5.0.32: 保存したDXFを条件で探して、まとめて送る(金のボタン)
-                Button { showFinder = true } label: {
-                    GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
-                }
-                .buttonStyle(.smPress)
                 .padding(.vertical, 2)
                 // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る(2つ並べた)
                 HStack(spacing: 8) {
@@ -285,22 +293,17 @@ struct HomeView: View {
                     .buttonStyle(.smPress)
                 }
                 .padding(.vertical, 2)
-                // v4.2.4: パソコンで作ったDXFの取り込みと、メール送信の設定(小さなボタンを1行に)
-                HStack(spacing: 8) {
-                    Button { importingDXF = true } label: {
-                        Label("DXFを取り込む", systemImage: "square.and.arrow.down")
-                            .font(.subheadline.bold())
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.smRaised)
+                // v5.0.92: メール設定は今の立体のボタンのまま、真ん中に
+                HStack {
+                    Spacer()
                     Button { showMailSettings = true } label: {
                         Label("メール設定", systemImage: "envelope.fill")
                             .font(.subheadline.bold())
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity)
+                            .lineLimit(1)
+                            .padding(.horizontal, 20)
                     }
                     .buttonStyle(.smRaised)
+                    Spacer()
                 }
                 .padding(.vertical, 2)
                 if let m = dxfMessage {
