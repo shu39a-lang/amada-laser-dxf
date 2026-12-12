@@ -108,8 +108,13 @@ struct HomeView: View {
                     .buttonStyle(.smPress)
                     .padding(.vertical, 4)
                 }
-                // v5.0.84: 撮った写真をClaudeのアプリで読み、答えを自動で取り込む(ショートカット経由・AI代なし)
-                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan)
+                // v5.0.85: 撮った写真と指示文をClaudeのアプリへ送り、答えはペースト1回で取り込む(AI代なし)
+                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan) { id in
+                    images = []
+                    picks = []
+                    hints = ""
+                    openID = id
+                }
                 if !images.isEmpty {
                     ScrollView(.horizontal) {
                         HStack {
@@ -462,16 +467,6 @@ struct HomeView: View {
         }
         // v5.0.15: メールの添付などから「共有 → SHEET MASTER」で開かれたDXFを取り込む
         .onOpenURL { url in
-            // v5.0.84: 「Claudeで読む(自動)」のショートカットから戻ってきた
-            if url.scheme == ClaudeAuto.scheme {
-                if let id = ClaudeAutoCenter.shared.handle(url, store: store) {
-                    images = []
-                    picks = []
-                    hints = ""
-                    openID = id
-                }
-                return
-            }
             let ext = url.pathExtension.lowercased()
             if ext == "dxf" {
                 importDXFFiles([url], separate: false)
@@ -1656,15 +1651,14 @@ struct ChatGuideView: View {
     }
 }
 
-// MARK: - v5.0.84 Claudeで読む(自動)
-//  iPhoneの「ショートカット」アプリを間に挟み、Claudeのアプリ(利用者の月額プラン)で図面を読ませて、
-//  答えを自動でこのアプリに戻す。APIを使わないので、AI代はかからない。
-//  流れ: SHEET MASTER(写真をクリップボード・指示文をURLで渡す)
-//        → ショートカット「SHEET MASTER 読み取り」(クリップボードを取得 → Claudeに聞く → クリップボードにコピー → 出力を停止)
-//        → sheetmaster://claude-result?result=…(x-success。result が無いときはクリップボードから読む)
-//        → DrawingReader.importPasted(今までの「B ペースト」と同じ取り込み)→ 結果の画面
+// MARK: - v5.0.85 Claudeで読む(写真と指示文を送る → 答えをペースト1回)
+//  5.0.84 ではショートカットで全自動にしようとしたが、Claudeのショートカット(Claudeに質問する)は
+//  文しか渡せず、図面の写真を渡せなかったため、共有の画面で送る形に作り直した。
+//  流れ: 「Claudeで読む」→ 共有の画面で Claude を選ぶ(写真+指示文が入る)→ 送信 → 答えをコピー
+//        → SHEET MASTER に戻ると「Claudeの答えをペーストして取り込む」が出ている → 押すだけ(写真は自動で付く)
+//  APIを使わないので、AI代はかからない(利用者のClaudeの月額プランで読む)。
 
-/// 送った図面(答えが戻るまで覚えておく。アプリが裏で終了しても、写真と種類は残る)
+/// 送った図面(答えを取り込むまで覚えておく。アプリが裏で終了しても、写真と種類は残る)
 struct ClaudeAutoJob: Codable {
     var id: UUID
     var kindRaw: String
@@ -1673,10 +1667,6 @@ struct ClaudeAutoJob: Codable {
 }
 
 enum ClaudeAuto {
-    /// ショートカットの名前(利用者が作るショートカットと同じ名前にする)
-    static let shortcutName = "SHEET MASTER 読み取り"
-    static let scheme = "sheetmaster"
-    static let setupDoneKey = "claudeAutoSetupDone"
     private static let jobKey = "claudeAutoJob"
 
     static var pendingJob: ClaudeAutoJob? {
@@ -1693,19 +1683,22 @@ enum ClaudeAuto {
         }
     }
 
-    /// Claudeに渡す写真(長い辺 2400px・JPEG)。大きすぎると渡せないことがあるため
-    static func jpeg(_ img: UIImage) -> Data? {
+    /// Claudeに送る写真(長い辺 2400px・JPEG)。大きすぎると送れないことがあるため
+    static func sendable(_ img: UIImage) -> UIImage {
         let maxSide: CGFloat = 2400
         let side = max(img.size.width, img.size.height)
-        guard side > maxSide else { return img.jpegData(compressionQuality: 0.85) }
-        let scale = maxSide / side
-        let size = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            img.draw(in: CGRect(origin: .zero, size: size))
+        var out = img
+        if side > maxSide {
+            let scale = maxSide / side
+            let size = CGSize(width: (img.size.width * scale).rounded(), height: (img.size.height * scale).rounded())
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            out = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                img.draw(in: CGRect(origin: .zero, size: size))
+            }
         }
-        return small.jpegData(compressionQuality: 0.85)
+        if let d = out.jpegData(compressionQuality: 0.85), let j = UIImage(data: d) { return j }
+        return out
     }
 
     /// 指示文(今までの「A 指示文をコピー」と同じ)+前提+返し方
@@ -1715,113 +1708,68 @@ enum ClaudeAuto {
         if !h.isEmpty {
             p += "\n\n【前提(作業者から。図面と合わない所は questions に書く)】\n" + h
         }
-        p += "\n\n【返し方(自動取り込み)】\n答えはアプリが自動で取り込みます。説明は短くし、最後に JSON を1つだけ返してください。"
+        p += "\n\n【返し方】\n答えはアプリに貼り付けて取り込みます。説明は短くし、最後に JSON を1つだけ返してください。"
         return p
     }
-
-    /// URLの値に使える文字だけを残して、ほかは % で書き直す(& や = や : も必ず書き直す)
-    private static func enc(_ s: String) -> String {
-        // ASCIIの英数字と - . _ ~ だけ(alphanumerics には日本語の文字も入るので使わない)
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
-    }
-
-    /// ショートカットを動かすURL(終わったら sheetmaster:// に戻る)
-    static func runURL(prompt: String) -> URL? {
-        let q = [
-            "name=" + enc(shortcutName),
-            "input=text",
-            "text=" + enc(prompt),
-            "x-success=" + enc("\(scheme)://claude-result"),
-            "x-error=" + enc("\(scheme)://claude-error"),
-            "x-cancel=" + enc("\(scheme)://claude-cancel"),
-        ].joined(separator: "&")
-        return URL(string: "shortcuts://x-callback-url/run-shortcut?" + q)
-    }
-
-    /// 新しいショートカットを作る画面を開くURL
-    static let createShortcutURL = URL(string: "shortcuts://create-shortcut")!
 }
 
-/// 「Claudeで読む(自動)」の状態(最初の画面のボタンと、戻ってきたときの処理で共有する)
+/// 「Claudeで読む」の状態
 @MainActor
 @Observable
 final class ClaudeAutoCenter {
     static let shared = ClaudeAutoCenter()
     var message: String?
     var isError = false
-    var waiting = false
+    /// 答えを待っている図面があるか(ペーストのボタンを出す)
+    var hasJob = ClaudeAuto.pendingJob != nil
+    /// 共有の画面に渡すもの
+    var shareItems: [Any] = []
+    var showShare = false
 
-    /// 写真と指示文を渡して、ショートカットを動かす
-    func send(images: [UIImage], hints: String, kind: ReadKind, store: AppStore) {
+    /// 写真と指示文をそろえて、共有の画面を開く
+    func prepare(images: [UIImage], hints: String, kind: ReadKind, store: AppStore) {
         message = nil
         isError = false
-        // 前に送って戻ってこなかった図面の写真は消す(端末の容量のため)
+        // 前に送って取り込まなかった図面の写真は消す(端末の容量のため)
         if let old = ClaudeAuto.pendingJob {
             for f in old.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
         }
         let names = images.compactMap { store.storeImage($0) }
         ClaudeAuto.pendingJob = ClaudeAutoJob(id: UUID(), kindRaw: kind.rawValue, imageFiles: names, created: Date())
-        // 写真はクリップボードで渡す(ショートカットの「クリップボードを取得」で受け取る)
-        let datas = images.compactMap { ClaudeAuto.jpeg($0) }
-        UIPasteboard.general.items = datas.map { ["public.jpeg": $0] as [String: Any] }
+        hasJob = true
         let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
-        guard let url = ClaudeAuto.runURL(prompt: ClaudeAuto.prompt(base: base, hints: hints)) else {
-            fail("ショートカットを開くURLが作れませんでした。")
-            return
-        }
-        if DoneChime.isOn { DoneChime.shared.requestPermission() }
-        waiting = true
-        message = "Claudeで読み取り中です。答えが出ると、自動でこの画面に戻ります(1〜3分)。"
-        UIApplication.shared.open(url) { [weak self] ok in
-            guard !ok else { return }
-            Task { @MainActor in
-                self?.fail("「ショートカット」のアプリを開けませんでした。App Storeから「ショートカット」(Apple)を入れてください。")
-            }
-        }
+        let text = ClaudeAuto.prompt(base: base, hints: hints)
+        // 共有の画面で指示文が入らなかったときのために、指示文はコピーもしておく(Claudeの入力欄に貼れる)
+        UIPasteboard.general.string = text
+        shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
+        showShare = true
     }
 
-    private func fail(_ text: String) {
-        waiting = false
-        isError = true
-        message = text
-        DoneChime.shared.done(success: false)
-    }
-
-    /// sheetmaster:// で戻ってきたとき。図面を作れたら、その図面のIDを返す
-    func handle(_ url: URL, store: AppStore) -> UUID? {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        switch url.host {
-        case "claude-error":
-            let detail = value("errorMessage").map { "(\($0))" } ?? ""
-            fail("ショートカットが止まりました\(detail)。初めてのときは「初回の準備」の手順で、ショートカット「\(ClaudeAuto.shortcutName)」を作ってください。うまくいかないときは、下の「A・B」の方法で読めます。")
-            return nil
-        case "claude-cancel":
-            waiting = false
+    /// 共有の画面が閉じたとき
+    func shareFinished(completed: Bool) {
+        showShare = false
+        if completed {
             isError = false
-            message = "読み取りをやめました。"
-            return nil
-        case "claude-result":
-            var text = value("result") ?? value("text") ?? ""
-            // 答えがURLで届かなかったときは、ショートカットがコピーした答えを読む(「ペーストを許可」の確認が出る)
-            if !text.contains("{"), let clip = UIPasteboard.general.string, clip.contains("{") {
-                text = clip
-            }
-            return finish(text, store: store)
-        default:
-            return nil
+            message = "Claudeで送信してください。答えが出たら答えの下のコピーのボタンを押し、ここに戻って「Claudeの答えをペーストして取り込む」を押します。"
+        } else {
+            isError = false
+            message = "共有の画面を閉じました。もう一度「Claudeで読む」を押すか、Claudeのアプリで答えをコピーしてから下のボタンを押してください。(指示文はコピーしてあるので、Claudeの入力欄に貼り付けても送れます)"
         }
     }
 
-    /// 答えから図面を作って保存する(今までの「B ペースト」と同じ取り込み)
-    private func finish(_ text: String, store: AppStore) -> UUID? {
-        guard text.contains("{") else {
-            fail("Claudeの答えが受け取れませんでした。Claudeのアプリで答えをコピーし、下の「B」の横の「ペースト」を押してください。")
+    /// コピーした答えから図面を作る。作れたら、その図面のIDを返す
+    func importAnswer(store: AppStore) -> UUID? {
+        guard let text = UIPasteboard.general.string,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
             return nil
         }
         if text.contains(Prompts.chatPromptMarker) && !text.contains("\"parts\"") {
-            fail("戻ってきたのが指示文でした。ショートカットの「Claudeに聞く」の結果が、最後の「出力を停止」に入っているか確かめてください。")
+            fail("コピーされているのは指示文です。Claudeの答えをコピーしてから押してください。")
+            return nil
+        }
+        guard PlanStore.shared.canCreateDrawing else {
+            fail(AIAccessError.needPlan.localizedDescription)
             return nil
         }
         do {
@@ -1831,59 +1779,104 @@ final class ClaudeAutoCenter {
             store.upsert(rec)
             PlanStore.shared.countNewDrawing()
             ClaudeAuto.pendingJob = nil
-            UserDefaults.standard.set(true, forKey: ClaudeAuto.setupDoneKey)
-            waiting = false
+            hasJob = false
             isError = false
             message = nil
-            DoneChime.shared.done(success: true, title: rec.title)
             return rec.id
         } catch {
-            fail(error.localizedDescription + "\n(写真は覚えています。Claudeのアプリで答えをコピーして「B ペースト」でも作れます)")
+            fail(error.localizedDescription)
             return nil
         }
     }
+
+    /// 送った図面を取り消す(写真も消す)
+    func cancel(store: AppStore) {
+        if let old = ClaudeAuto.pendingJob {
+            for f in old.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
+        }
+        ClaudeAuto.pendingJob = nil
+        hasJob = false
+        isError = false
+        message = nil
+    }
+
+    private func fail(_ text: String) {
+        isError = true
+        message = text
+    }
 }
 
-/// 最初の画面の①の中に置く「Claudeで読む(自動)」のボタン
+/// 共有の画面(Claudeのアプリを選んで送る)
+struct ClaudeShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    let onFinish: (Bool) -> Void
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, completed, _, _ in onFinish(completed) }
+        return vc
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+/// 最初の画面の①の中に置く「Claudeで読む」のボタンと、答えを取り込むボタン
 struct ClaudeAutoButton: View {
     @Environment(AppStore.self) private var store
     let images: [UIImage]
     let hints: String
     let kind: ReadKind
     @Binding var showPlan: Bool
-    @State private var showSetup = false
+    let onImported: (UUID) -> Void
     @State private var localMessage: String?
-    private var center: ClaudeAutoCenter { ClaudeAutoCenter.shared }
+    @State private var center = ClaudeAutoCenter.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Button { start() } label: {
-                GoldTile(title: "Claudeで読む(自動)", systemImage: "sparkles",
-                         subtitle: "Claudeのアプリで読み、答えを自動で取り込みます(AI代なし)", wide: true)
+                GoldTile(title: "Claudeで読む", systemImage: "sparkles",
+                         subtitle: "写真と指示文をClaudeに送り、答えはペースト1回で取り込みます(AI代なし)", wide: true)
             }
             .buttonStyle(.smPress)
-            Button { showSetup = true } label: {
-                Label("初回の準備(ショートカットを作る)", systemImage: "wrench.and.screwdriver")
-                    .font(.caption.bold())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(Theme.goldText)
-            if let m = localMessage ?? center.message {
-                HStack(alignment: .top, spacing: 8) {
-                    if center.waiting && localMessage == nil { SpinningGear(size: 22, color: Theme.gold) }
-                    Text(m).font(.caption.bold())
-                        .foregroundStyle(center.isError || localMessage != nil ? Color.orange : Theme.goldText)
+            if center.hasJob {
+                Button {
+                    if let id = center.importAnswer(store: store) {
+                        onImported(id)
+                    } else if center.message == AIAccessError.needPlan.localizedDescription {
+                        showPlan = true
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "doc.on.clipboard")
+                        Text("Claudeの答えをペーストして取り込む").lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Color.black)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 46)
+                    .background(Capsule().fill(Theme.gold))
                 }
+                .buttonStyle(.borderless)
+                HStack {
+                    Text("送った写真は覚えています(取り込むと自動で付きます)")
+                        .font(.caption).foregroundStyle(Theme.goldText)
+                    Spacer()
+                    Button("やめる") { center.cancel(store: store) }
+                        .font(.caption.bold())
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Theme.goldText)
+                }
+            }
+            if let m = localMessage ?? center.message {
+                Text(m).font(.caption.bold())
+                    .foregroundStyle(center.isError || localMessage != nil ? Color.orange : Theme.goldText)
             }
         }
         .padding(.vertical, 4)
-        .sheet(isPresented: $showSetup) {
-            NavigationStack {
-                ClaudeShortcutSetupView {
-                    showSetup = false
-                    UserDefaults.standard.set(true, forKey: ClaudeAuto.setupDoneKey)
-                }
+        .sheet(isPresented: $center.showShare) {
+            ClaudeShareSheet(items: center.shareItems) { completed in
+                Task { @MainActor in ClaudeAutoCenter.shared.shareFinished(completed: completed) }
             }
+            .presentationDetents([.medium, .large])
         }
     }
 
@@ -1898,86 +1891,6 @@ struct ClaudeAutoButton: View {
             showPlan = true
             return
         }
-        // 初めてのときは、ショートカットの作り方を先に見せる
-        guard UserDefaults.standard.bool(forKey: ClaudeAuto.setupDoneKey) else {
-            showSetup = true
-            return
-        }
-        center.send(images: images, hints: hints, kind: kind, store: store)
-    }
-}
-
-/// ショートカット「SHEET MASTER 読み取り」の作り方(初回だけ)
-struct ClaudeShortcutSetupView: View {
-    @Environment(\.dismiss) private var dismiss
-    let onDone: () -> Void
-    @State private var copied = false
-
-    private let steps: [(String, String)] = [
-        ("Claudeのアプリにログインしておく", "App Store の「Claude」を入れて、ふだん使っているアカウントでログインします(月額プランの範囲で読むので、AI代はかかりません)。"),
-        ("ショートカットを新しく作る", "下の「ショートカットのアプリを開く」を押すと、新しいショートカットの画面が開きます。"),
-        ("名前を付ける", "上の名前の所を押して「名前を変更」を選び、「\(ClaudeAuto.shortcutName)」にします(下の「名前をコピー」で貼り付けられます)。1文字でも違うと動きません。"),
-        ("「クリップボードを取得」を足す", "下の検索欄に「クリップボード」と入れ、「クリップボードを取得」を押します。(SHEET MASTER が図面の写真をここに入れて渡します)"),
-        ("「Claudeに聞く」を足す", "検索欄に「Claude」と入れ、「Ask Claude(Claudeに聞く)」を押します。文を入れる欄を押して、上に出る「ショートカットの入力」を選びます。写真・ファイルを付ける欄があれば、そこに「クリップボード」を入れます。"),
-        ("「クリップボードにコピー」を足す", "検索欄に「コピー」と入れ、「クリップボードにコピー」を押します。中身が「Claudeに聞く」の答えになっていることを確かめます。"),
-        ("「出力を停止」を足す", "検索欄に「出力」と入れ、「出力を停止」を押します。中身を「Claudeに聞く」の答えにします。これで答えが自動で SHEET MASTER に戻ります。"),
-        ("右上の「完了」で保存", "保存したら SHEET MASTER に戻り、下の「準備ができた」を押します。図面を入れて「Claudeで読む(自動)」を押せば始まります。"),
-        ("初めて動かすときの確認", "「SHEET MASTERを開くことを許可しますか」「写真を送ることを許可しますか」などが出たら「常に許可」を押します。次からは出ません。"),
-    ]
-
-    var body: some View {
-        List {
-            Section {
-                Text("iPhoneの「ショートカット」アプリに、1回だけ小さな手順を作ります。作ったあとは、ボタン1つでClaudeが読み、答えが自動で戻ります。")
-                    .font(.subheadline)
-            }
-            Section {
-                ForEach(Array(steps.enumerated()), id: \.offset) { pair in
-                    HStack(alignment: .firstTextBaseline, spacing: 10) {
-                        Text("\(pair.offset + 1)")
-                            .font(.system(.headline, design: .serif).weight(.heavy))
-                            .foregroundStyle(Theme.red)
-                            .frame(width: 26, height: 26)
-                            .background(Circle().fill(Theme.goldGradient))
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(pair.element.0).font(.headline)
-                            Text(pair.element.1).font(.subheadline)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-            } header: {
-                Text("作り方")
-            }
-            Section {
-                Button {
-                    UIPasteboard.general.string = ClaudeAuto.shortcutName
-                    copied = true
-                } label: {
-                    Label(copied ? "名前をコピーしました" : "名前をコピー(\(ClaudeAuto.shortcutName))", systemImage: "doc.on.doc")
-                }
-                Button {
-                    UIApplication.shared.open(ClaudeAuto.createShortcutURL)
-                } label: {
-                    Label("ショートカットのアプリを開く", systemImage: "square.stack.3d.forward.dottedline")
-                }
-                Button {
-                    onDone()
-                    dismiss()
-                } label: {
-                    Label("準備ができた", systemImage: "checkmark.circle.fill").font(.headline)
-                }
-            }
-            Section {
-                Text("・「Claudeに聞く」に写真を付ける欄が無いときは、写真がClaudeに届かず、この方法は使えません。そのときは「A 指示文をコピー」「B ペースト」の方法で読めます。\n・答えが戻らなかったときは、Claudeのアプリで答えをコピーし、「B」の横の「ペースト」を押してください(送った写真は覚えています)。\n・難しい図面で時間がかかりすぎると、ショートカットが途中で止まることがあります。")
-                    .font(.footnote)
-            } header: {
-                Text("うまくいかないとき")
-            }
-        }
-        .smScreen()
-        .navigationTitle("Claudeで読む(自動)の準備")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+        center.prepare(images: images, hints: hints, kind: kind, store: store)
     }
 }

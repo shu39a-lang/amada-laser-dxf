@@ -36,22 +36,6 @@
 			</array>
 		</dict>
 	</array>
-	<!-- v5.0.84: 「Claudeで読む(自動)」のショートカットから答えを受け取る(sheetmaster://claude-result) -->
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>com.shu39a.sheetmaster.claude</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>sheetmaster</string>
-			</array>
-		</dict>
-	</array>
-	<key>LSApplicationQueriesSchemes</key>
-	<array>
-		<string>shortcuts</string>
-	</array>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>
