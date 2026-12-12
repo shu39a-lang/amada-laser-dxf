@@ -76,11 +76,10 @@ struct ResultView: View {
                     Button {
                         makingShape = true
                     } label: {
-                        Label("形から部品を作る", systemImage: "square.on.square.dashed")
-                            .frame(maxWidth: .infinity)
+                        // v5.0.96: 金のボタンにした
+                        GoldWideButtonLabel(title: "形から部品を作る", systemImage: "square.on.square.dashed")
                     }
-                    .buttonStyle(.smRaised)
-                    .controlSize(.large)
+                    .buttonStyle(.smPress)
                     Text("L字・コの字・門形などの形を選んで外寸を入れると、曲げ控除表で展開した部品ができます(AIは使いません)。")
                         .font(.caption).foregroundStyle(.secondary)
 
