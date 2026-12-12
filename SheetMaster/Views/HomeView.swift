@@ -207,7 +207,7 @@ struct HomeView: View {
                 }
                 // v5.0.85: Claudeへ送った図面の状態(やめる)。答えの取り込みは④の「ペースト」1つにまとめた
                 // v5.0.89: 出すものが無いときは、空の行を作らない
-                if inAppAIOn || claudeCenter.hasJob || claudeCenter.message != nil {
+                if inAppAIOn || claudeCenter.message != nil {
                 ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan,
                                  showTile: inAppAIOn, showPaste: false,
                                  onSent: { clearInput() },
@@ -449,13 +449,8 @@ struct HomeView: View {
                 importDXF(.success([url]))
             }
         }
-        // v5.0.7: ペーストしたあと、図面の写真を付けるか聞く(付けなければそのまま結果へ)
-        .confirmationDialog("図面の写真を付けますか?", isPresented: $askPastePhoto, titleVisibility: .visible) {
-            if !images.isEmpty {
-                Button("①に入れてある写真を付ける(\(images.count)枚)") {
-                    finishPasted(with: images)
-                }
-            }
+        // v5.0.91: 送った写真も①の写真も無いときだけ、図面の写真を選ぶ・撮る(写真は必ず付ける。付けずに進むは無し)
+        .confirmationDialog("図面の写真を付けてください", isPresented: $askPastePhoto, titleVisibility: .visible) {
             // 確認の表示が閉じきってから開く(すぐ開くと出ないことがある)
             Button("写真を選ぶ") {
                 Task { @MainActor in
@@ -471,10 +466,9 @@ struct HomeView: View {
                     }
                 }
             }
-            Button("付けずに進む") { finishPasted(with: []) }
             Button("やめる", role: .cancel) { pendingPasted = nil }
         } message: {
-            Text("写真を付けると、結果の画面で図面と見比べられます。付けなくても作れます。")
+            Text("この答えに付ける図面の写真が見つかりません。図面の写真を選ぶか撮ってください(結果の画面で見比べに使います)。")
         }
         .photosPicker(isPresented: $pastePhotoPicker, selection: $pastePhotoPick, matching: .images)
         .onChange(of: pastePhotoPick) { _, item in
@@ -489,7 +483,7 @@ struct HomeView: View {
             }
         }
         .onChange(of: pastePhotoPicker) { _, shown in
-            // 写真を選ばずに閉じたときは、写真なしで進む(選んだときは上で進む)
+            // 写真を選ばずに閉じたときは、取り込みをやめる(v5.0.91: 写真なしでは作らない)
             guard !shown else { return }
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 600_000_000)
@@ -597,9 +591,15 @@ struct HomeView: View {
         do {
             let rec = try DrawingReader.importPasted(text)
             pasteMessage = nil
-            // v5.0.7: 作る前に「図面の写真を付けますか?」と聞く
+            // v5.0.91: 写真は必ず付ける。①に写真があればそれを自動で付け、無いときだけ写真を選ぶ・撮る
             pendingPasted = rec
-            askPastePhoto = true
+            if !images.isEmpty {
+                let photos = images
+                finishPasted(with: photos)
+                clearInput()
+            } else {
+                askPastePhoto = true
+            }
         } catch {
             pasteMessage = error.localizedDescription
         }
@@ -610,7 +610,12 @@ struct HomeView: View {
         guard var rec = pendingPasted else { return }
         pendingPasted = nil
         let names = photos.compactMap { store.storeImage($0) }
-        if !names.isEmpty { rec.imageFiles = names }
+        // v5.0.91: 写真は必ず付ける。写真が無いまま(選ばずに閉じた・撮らなかった)なら作らない
+        guard !names.isEmpty else {
+            pasteMessage = "写真が付いていないので、取り込みをやめました。もう一度「ペースト」を押して、図面の写真を選ぶか撮ってください。"
+            return
+        }
+        rec.imageFiles = names
         rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)   // v5.0.64: お手本の比べる元
         store.upsert(rec)
         PlanStore.shared.countNewDrawing()
@@ -2091,19 +2096,7 @@ struct ClaudeAutoButton: View {
                 }
                 .buttonStyle(.borderless)
             }
-            if center.hasJob {
-                HStack {
-                    // v5.0.90: 意味が分かりにくかったので言い方を直した(「やめる」→「取り消す」)
-                    Text(center.hasBatch ? "Claudeの答え待ち(\(center.batchJobIDs.count)件)。答えをコピーして「ペースト」を押すと、送った写真付きで取り込みます"
-                                         : "Claudeの答え待ち。答えをコピーして「ペースト」を押すと、送った写真付きで取り込みます")
-                        .font(.caption).foregroundStyle(Theme.goldText)
-                    Spacer()
-                    Button("取り消す") { center.cancel(store: store); if center.hasBatch { center.cancelBatch() } }
-                        .font(.caption.bold())
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Theme.goldText)
-                }
-            }
+            // v5.0.91: 「Claudeの答え待ち … 取り消す」の行は外した(送った写真は必ず自動で付くので、知らせる必要がない)
             if let m = localMessage ?? center.message {
                 Text(m).font(.caption.bold())
                     .foregroundStyle(center.isError || localMessage != nil ? Color.orange : Theme.goldText)
