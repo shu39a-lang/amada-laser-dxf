@@ -1304,7 +1304,8 @@ struct ReadKindSwitchSection: View {
                 // v5.0.16: 今より下の段階(曲げ板 → 平板など)では読み直さないので、上の段階だけを出す
                 ForEach(ReadKind.allCases.filter { $0.rank > d.kind.rank }) { k in
                     Button {
-                        asking = k
+                        // v5.0.99: Claude で読むとき(初期値)は、費用の確認(以前の案内)を出さずにすぐ開く
+                        if InAppAI.isOn { asking = k } else { Task { await reread(as: k) } }
                     } label: {
                         HStack {
                             Image(systemName: k.icon)
@@ -1736,8 +1737,14 @@ struct ClaudeCorrectionView: View {
         guard let t = buildText(d) else { return }
         UIPasteboard.general.string = t
         let photos: [Any] = d.imageFiles.compactMap { store.loadImage($0) }.map { ClaudeAuto.sendable($0) as Any }
-        shareItems = [t as Any] + photos
-        showShare = true
+        // v5.0.99: 共有の画面は UIKit で直接出す
+        SharePresenter.present([t as Any] + photos) { completed in
+            sent = true
+            isError = false
+            message = completed
+                ? "Claudeで送信してください。答えが出たらコピーして、下の「出し直した答えをペーストして置き換える」を押します。"
+                : "共有の画面を閉じました。訂正文はコピーしてあるので、Claudeのチャットに貼り付けても送れます。"
+        }
     }
 
     private func replaceFromClipboard(_ d: DrawingRecord) {
@@ -1905,8 +1912,14 @@ struct ClaudeRedoView: View {
             sent = true
             return
         }
-        shareItems = [t as Any] + photos
-        showShare = true
+        // v5.0.99: 共有の画面は UIKit で直接出す(1回目に別の画面がはさまって出ていた)
+        SharePresenter.present([t as Any] + photos) { completed in
+            sent = true
+            isError = false
+            message = completed
+                ? "Claude で送信してください。答えが最後まで出たらコピーして、「答えをペーストして置き換える」を押します。"
+                : "共有の画面を閉じました。依頼文はコピーしてあるので、Claude のチャットに貼り付けても送れます。"
+        }
     }
 
     private func paste(_ d: DrawingRecord) {

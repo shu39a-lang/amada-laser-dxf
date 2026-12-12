@@ -1029,3 +1029,31 @@ enum PasteCheck {
         return true
     }
 }
+
+// MARK: - v5.0.99 共有の画面(Claudeへ送る)を、いちばん上の画面から直接開く
+/// 開いている画面(シート)の上に、さらに SwiftUI のシートで共有の画面を重ねると、
+/// 1回目に別の画面がはさまって出ることがあったため、UIKit で直接出す。
+enum SharePresenter {
+    @MainActor
+    static func present(_ items: [Any], onFinish: @escaping (Bool) -> Void) {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController ?? scene.windows.first?.rootViewController else {
+            onFinish(false)
+            return
+        }
+        var top = root
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        vc.completionWithItemsHandler = { _, completed, _, _ in
+            Task { @MainActor in onFinish(completed) }
+        }
+        // iPad では吹き出しの出る場所が要る
+        if let pop = vc.popoverPresentationController {
+            pop.sourceView = top.view
+            pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+            pop.permittedArrowDirections = []
+        }
+        top.present(vc, animated: true)
+    }
+}
