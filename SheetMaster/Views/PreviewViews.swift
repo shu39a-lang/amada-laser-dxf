@@ -813,7 +813,7 @@ struct CompareView: View {
                         ProgressView()
                         Text(loaded ? "図面の中から、データと同じ形の図を探しています…" : "写真を準備中…")
                             .font(.caption.bold())
-                        Text("AIは使いません(無料)").font(.caption2).foregroundStyle(.secondary)
+                        Text("AIは使いません").font(.caption2).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if images.isEmpty {
@@ -1104,7 +1104,7 @@ struct CompareView: View {
     private var guide: some View {
         VStack(spacing: 6) {
             if picking {
-                Text("\(faceName)が描かれている図を、写真の中でタップしてください(無料)")
+                Text("\(faceName)が描かれている図を、写真の中でタップしてください")
                     .font(.subheadline.bold()).foregroundStyle(.orange)
                     .multilineTextAlignment(.center).padding(.horizontal)
                 if let n = pickNote {

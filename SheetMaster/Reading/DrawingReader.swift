@@ -1887,7 +1887,7 @@ extension DrawingReader {
                 let miss2 = Self.missingFeatures(out2)
                 if Self.featureTotal(out2) > Self.featureTotal(out) || miss2.count < miss1.count {
                     data = d2
-                    lookAgainNote = "穴・開口が足りなかったため、AIに見直してもらいました(2回分の費用): " + miss1.joined(separator: " / ")
+                    lookAgainNote = "穴・開口が足りなかったため、AIに見直してもらいました: " + miss1.joined(separator: " / ")
                 } else {
                     lookAgainNote = "穴・開口が足りないため見直しましたが、増えませんでした。図面と見比べて足してください: " + miss1.joined(separator: " / ")
                 }
@@ -1910,7 +1910,7 @@ extension DrawingReader {
         // v4.4.3: 送り直しがあったら、その理由を「図面の注記」に残す(費用が何回分かかったか分かるように)
         let retries = RetryLog.shared.items
         if !retries.isEmpty { r.notes.append("AIへの送り直し\(retries.count)回: " + retries.joined(separator: " / ")) }
-        if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました(2回分の費用)") }
+        if refusedFirst { r.notes.append("最初のAI(\(settings.model))が回答を控えたため、別のAIで読み直しました") }
         return r
     }
 }
@@ -1975,7 +1975,7 @@ enum RepeatFinder {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "M月d日"
-        r.notes = ["リピート: 図番 \(old.drawingNumber) は \(f.string(from: old.createdAt)) に確認済みのデータがあったため、AIで読まずにそのデータを使いました(AI費用 0円)。図面の改訂(△)が前回と同じかを確かめ、「確認・変更」で確認してください。違っていれば「読み直す」で新しく読んでください"]
+        r.notes = ["リピート: 図番 \(old.drawingNumber) は \(f.string(from: old.createdAt)) に確認済みのデータがあったため、AIで読まずにそのデータを使いました。図面の改訂(△)が前回と同じかを確かめ、「確認・変更」で確認してください。違っていれば「読み直す」で新しく読んでください"]
             + old.notes.filter { !$0.hasPrefix("リピート:") }
         r.questions = old.questions
         let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)

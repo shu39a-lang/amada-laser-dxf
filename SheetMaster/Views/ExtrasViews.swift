@@ -17,7 +17,7 @@ struct DXFCheckSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("DXFを作る前に、形を自動で点検しました(AIは使っていません・無料)。下の所を図面と見比べて、「確認・変更」で直してください。")
+                    Text("DXFを作る前に、形を自動で点検しました。下の所を図面と見比べて、「確認・変更」で直してください。")
                         .font(.subheadline)
                 }
                 ForEach(results) { r in
@@ -92,7 +92,7 @@ struct DXFCheckSection: View {
                 }
             }
         } header: {
-            Text("自動チェック(AIなし・無料)")
+            Text("自動チェック")
         } footer: {
             Text("輪郭が閉じているか・穴のはみ出し・穴の重なり・二重の線・縁に近すぎる穴・小さすぎる穴を、DXFの線で点検しています。寸法が図面と合っているかは点検できないので、図面との見比べは必ず行ってください。")
         }
@@ -127,7 +127,7 @@ struct SampleDrawingSheet: View {
                             onOpen(rec.id)
                         }
                     } label: {
-                        Label("結果の画面を開く(AIなし・無料)", systemImage: "doc.text.magnifyingglass")
+                        Label("結果の画面を開く", systemImage: "doc.text.magnifyingglass")
                             .frame(maxWidth: .infinity).font(.headline)
                     }
                     .buttonStyle(.smRaisedProminent)
@@ -146,7 +146,7 @@ struct SampleDrawingSheet: View {
                     .buttonStyle(.smRaised)
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Text("見本の写真を「① 図面を入れる」に入れます。「読み取る」を押すと、本番と同じようにAIで読み取ります(1件として数え、AIの費用がかかります)。")
+                    Text("見本の写真を「① 図面を入れる」に入れます。「読み取る」を押すと、本番と同じように読み取ります(1件として数えます)。")
                 }
             }
             .smScreen()
@@ -273,7 +273,7 @@ struct ReadQueueSection: View {
                 if inAppAIOn {
                     Text("待っている図面は「変える」で種類・前提を直せます。読み取り中も、できた図面を開いて作業できます(下の図面は続けて読みます)。アプリは閉じないでください(画面は消えないようにしています)。")
                 } else {
-                    Text("待っている図面は「変える」で種類・前提を直せます。上から3件ずつ(組立品は1件ずつ)Claudeに送ります。AI代はかかりません。アプリを閉じると、待っている図面は消えます。")
+                    Text("待っている図面は「変える」で種類・前提を直せます。上から3件ずつ(組立品は1件ずつ)Claudeに送ります。アプリを閉じると、待っている図面は消えます。")
                 }
             }
         }
@@ -669,7 +669,7 @@ struct LessonsView: View {
             Section {
                 Toggle("直した所をお手本として使う", isOn: $on)
             } footer: {
-                Text("DXFを作ったときに、AIが読んだ値と、あなたが「確認・変更」で直した値を比べて、直した所(材質・板厚・数量・外形・穴)を記録します。次からの読み取りで、最近の\(Lessons.promptCount)件をAIへの指示に参考として付け、同じ読み間違いを減らします。付け足す文は短いので、費用はほとんど増えません。")
+                Text("DXFを作ったときに、AIが読んだ値と、あなたが「確認・変更」で直した値を比べて、直した所(材質・板厚・数量・外形・穴)を記録します。次からの読み取りで、最近の\(Lessons.promptCount)件をAIへの指示に参考として付け、同じ読み間違いを減らします。")
             }
             if list.isEmpty {
                 Section {
@@ -708,7 +708,9 @@ struct LessonsView: View {
 // MARK: - 7. 今月のAI費用(最初の画面)
 
 struct HomeCostRow: View {
-    var body: some View {
+    // v5.0.99: 金額の表示はアプリから外した(呼ばれても何も出さない)
+    var body: some View { EmptyView() }
+    var oldBody: some View {
         let _ = CostBoard.shared.version   // 費用が増えたら描き直す
         let month = CostLedger.shared.usdThisMonth()
         let avg = CostLedger.shared.averagePerDrawing()
@@ -779,7 +781,7 @@ struct HomeSampleAndCost: View {
             // v5.0.65: 金額(今月のAI費用など)は設定の「AIの費用(目安)」だけに出す
             TodayPhotoRow()
             Button { showSample = true } label: {
-                Label("見本で試す(無料)", systemImage: "doc.richtext")
+                Label("見本で試す", systemImage: "doc.richtext")
                     .font(.caption.bold())
                     .lineLimit(1)
             }

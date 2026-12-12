@@ -32,14 +32,14 @@ struct SettingsView: View {
                 Toggle(isOn: $inAppAIOn) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("アプリの中のAIで読む").font(.headline)
-                        Text(inAppAIOn ? "オン: APIで読みます(費用がかかります)" : "オフ: Claudeのアプリで読みます(AI代なし)")
+                        Text(inAppAIOn ? "オン: APIで読みます" : "オフ: Claudeのアプリで読みます")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             } header: {
                 Text("読み方")
             } footer: {
-                Text("オフ(おすすめ)のときは、「読み取る」「連続で撮る」の図面を、Claudeのアプリに写真と指示文を送って読みます。答えをコピーして戻り、ペーストすると取り込めます。AI代はかかりません。オンにすると、APIキー(または中継サーバー)でアプリの中で読みます。組立品は1図面あたり100〜200円ほどかかることがあります。")
+                Text("オフ(おすすめ)のときは、「読み取る」「連続で撮る」の図面を、Claudeのアプリに写真と指示文を送って読みます。答えをコピーして戻り、ペーストすると取り込めます。オンにすると、APIキー(または中継サーバー)でアプリの中で読みます。")
             }
             Section {
                 SecureField("sk-ant-…", text: $keyText)
@@ -98,7 +98,7 @@ struct SettingsView: View {
                     get: { store.settings.zoomTilesOn },
                     set: { store.settings.zoomTiles = $0 }))
             } footer: {
-                Text("写真の全体に加えて、4つに分けて拡大した写真もAIに送り、小さな寸法の数字を読みやすくします。1図面あたりのAI費用が少し(数円〜10円ほど)増えます。写真が3枚のときは全体だけを送ります。")
+                Text("写真の全体に加えて、4つに分けて拡大した写真もAIに送り、小さな寸法の数字を読みやすくします。写真が3枚のときは全体だけを送ります。")
             }
 
             // v5.0.64: 直した所をお手本として使う
@@ -621,27 +621,16 @@ struct AICostSettingsSection: View {
         let _ = CostBoard.shared.version
         let avg = CostLedger.shared.averagePerDrawing()
         Section {
-            LabeledContent("今日", value: CostLedger.text(CostLedger.shared.usdToday()))
-            LabeledContent("今月", value: CostLedger.text(CostLedger.shared.usdThisMonth()))
-            LabeledContent("図面1枚あたり平均",
-                           value: avg.count == 0 ? "まだ記録なし" : CostLedger.text(avg.usd) + "・\(avg.count)枚")
+            // v5.0.99: 金額の表示はアプリから外した(読み取り枚数だけ出す)
+            let _ = avg
             // v5.0.65: 最初の画面から移した、読み取った写真の枚数
             LabeledContent("読み取った写真(今日)", value: "\(PhotoTally.today)枚")
             LabeledContent("読み取った写真(今月)", value: "\(PhotoTally.thisMonth)枚")
             LabeledContent("読み取った写真(先月)", value: "\(PhotoTally.lastMonth)枚")
-            Stepper("1ドル = \(Int(rate))円", value: $rate, in: 80...250, step: 1)
-                .onChange(of: rate) { _, v in
-                    CostLedger.yenPerDollar = v
-                    CostBoard.shared.version += 1
-                }
-            Button("費用の記録を消す", role: .destructive) { confirmClear = true }
-                .confirmationDialog("費用の記録をすべて消しますか?", isPresented: $confirmClear, titleVisibility: .visible) {
-                    Button("消す", role: .destructive) { CostLedger.shared.clear() }
-                }
         } header: {
-            Text("AIの費用・読み取り枚数(目安)")
+            Text("読み取り枚数")
         } footer: {
-            Text("AIの答えに付いてくる使用量から、このiPhoneで計算した目安です。読み直し・写真合わせの分も、その図面に足します。正確な請求額は Claude Console の「コスト」で確かめてください(日付は世界標準時)。この版より前の読み取り分は記録されていません。")
+            Text("図面の読み取りに使った写真の枚数です。")
         }
     }
 }

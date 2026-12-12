@@ -406,7 +406,7 @@ enum SampleDrawing {
      "title": "見本 取付プレート",
      "company": "見本工業",
      "product_number": "S-01",
-     "notes": ["これは見本の図面です。AIは使っていないので費用はかかりません。オレンジの穴は「要確認」の見本です"],
+     "notes": ["これは見本の図面です。オレンジの穴は「要確認」の見本です"],
      "questions": [],
      "parts": [{
       "part_name": "取付プレート",
@@ -887,7 +887,7 @@ enum SupportMail {
             lines.append("会社: \(d.company ?? "")")
             lines.append("種類: \(d.kind.label)・部品 \(d.parts.count)件")
             if let e = CostLedger.shared.entry(d.id) {
-                lines.append("AI費用: \(CostLedger.text(e.usd))・AIに\(e.calls)回")
+                lines.append("AIに\(e.calls)回")   // v5.0.99: 金額は書かない
             }
             if let h = d.hints, !h.isEmpty { lines.append("前提: \(h)") }
             if !d.analysis.isEmpty { lines.append("読み方: \(d.analysis)") }

@@ -115,7 +115,7 @@ struct ResultView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
                     }
 
-                    // v5.0.86: 数字で直して、Claudeに出し直してもらう(AI代なし)
+                    // v5.0.86: 数字で直して、Claudeに出し直してもらう
                     ClaudeCorrectionButton(drawingID: drawingID)
 
                     // v4.1: 図面の種類を変えて読み直す(平板 → 曲げ板 → 組立品)。v5.0.16: 上の段階だけ
@@ -1262,7 +1262,9 @@ struct AICostLine: View {
     let drawingID: UUID
     var compact = false
 
-    var body: some View {
+    // v5.0.99: 金額の表示はアプリから外した(呼ばれても何も出さない)
+    var body: some View { EmptyView() }
+    @ViewBuilder var oldBody: some View {
         let _ = CostBoard.shared.version   // 費用が増えたら表示し直す
         if let e = CostLedger.shared.entry(drawingID), e.usd > 0 {
             if compact {
@@ -1856,7 +1858,7 @@ struct ClaudeRedoView: View {
     var body: some View {
         List {
             Section {
-                Text("Claude のアプリで読み直します(AI代なし)。")
+                Text("Claude のアプリで読み直します。")
                     .font(.subheadline.bold())
                 Text(req.request).font(.footnote).foregroundStyle(Theme.goldText)
             }

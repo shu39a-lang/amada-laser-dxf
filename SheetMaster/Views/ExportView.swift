@@ -96,7 +96,7 @@ struct ExportView: View {
                         }
                     }
                 }
-                // v5.0.64: DXFの自動チェック(AIなし・無料)
+                // v5.0.64: DXFの自動チェック
                 DXFCheckSection(files: files) { $0.thickness }
                 Section {
                     // v5.0.32: 保存したDXFを条件で探して、まとめて送る画面を開く(今作ったDXFは最初から選んでおく)

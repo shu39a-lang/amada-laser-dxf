@@ -417,11 +417,11 @@ enum ReadKind: String, CaseIterable, Identifiable, Codable {
     }
     var costHint: String {
         // v5.0.99: Claude のアプリで読むとき(初期値)は費用がかからない
-        if !InAppAI.isOn { return "Claude のアプリで読み直します(AI代なし)" }
+        if !InAppAI.isOn { return "Claude のアプリで読み直します" }
         switch self {
         case .flat: return "正確に読む・速め(1〜2分)"
-        case .bent: return "正確に読む(2〜3分・目安 20〜30円)"
-        case .assembly: return "正確に読む(2〜3分・目安 20〜30円)"
+        case .bent: return "正確に読む(2〜3分)"
+        case .assembly: return "正確に読む(2〜3分)"
         }
     }
 }
