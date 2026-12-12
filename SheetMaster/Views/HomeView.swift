@@ -551,8 +551,8 @@ struct HomeView: View {
     // MARK: v4.2.6 コピーしたClaudeの答えから、すぐ図面を作る
 
     @MainActor private func importFromClipboard(_ text: String) {
-        if text.contains(Prompts.chatPromptMarker) {
-            pasteMessage = "コピーされているのは指示文です。Claudeの答えをコピーしてから「ペースト」を押してください。"
+        if text.contains(Prompts.chatPromptMarker) || text.contains(ClaudeCorrection.marker) {
+            pasteMessage = "コピーされているのは指示文(または訂正文)です。Claudeの答えをコピーしてから「ペースト」を押してください。"
             return
         }
         // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
@@ -1764,8 +1764,8 @@ final class ClaudeAutoCenter {
             fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
             return nil
         }
-        if text.contains(Prompts.chatPromptMarker) && !text.contains("\"parts\"") {
-            fail("コピーされているのは指示文です。Claudeの答えをコピーしてから押してください。")
+        if text.contains(ClaudeCorrection.marker) || (text.contains(Prompts.chatPromptMarker) && !text.contains("\"parts\"")) {
+            fail("コピーされているのは指示文(または訂正文)です。Claudeの答えをコピーしてから押してください。")
             return nil
         }
         guard PlanStore.shared.canCreateDrawing else {

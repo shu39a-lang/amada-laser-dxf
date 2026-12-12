@@ -116,6 +116,9 @@ struct ResultView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(white: 0.09)))
                     }
 
+                    // v5.0.86: 数字で直して、Claudeに出し直してもらう(AI代なし)
+                    ClaudeCorrectionButton(drawingID: drawingID)
+
                     // v4.1: 図面の種類を変えて読み直す(平板 → 曲げ板 → 組立品)。v5.0.16: 上の段階だけ
                     ReadKindSwitchSection(drawingID: drawingID)
 
@@ -1488,5 +1491,248 @@ struct CheckGuidePopup: View {
             .padding(.horizontal, 28)
         }
         .transition(.opacity)
+    }
+}
+
+
+// MARK: - v5.0.86 数字で直してClaudeに送り直す
+//  部品ごとに「直す所」を数字で書くと、今の答え(sheetmaster-1)と直す所をまとめた訂正文を作る。
+//  共有の画面でClaude(写真付き)に送るか、コピーして同じチャットに貼る。
+//  Claudeが出し直した答えをペーストすると、この図面の部品を置き換える(写真・図面の記録はそのまま)。
+
+enum ClaudeCorrection {
+    static let marker = "【SHEET MASTER 訂正依頼(sheetmaster-1)】"
+
+    /// 今の答え(アプリで直した名前・材質・板厚・数量は上書き)
+    static func currentJSON(_ d: DrawingRecord) -> String {
+        var parts: [[String: Any]] = []
+        for p in d.parts where p.include {
+            var o: [String: Any] = [:]
+            if let raw = p.flat?.rawJSON, let data = raw.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                o = obj
+            } else {
+                o["note"] = "この部品はアプリで作った(AIの答えが無い)。外形の頂点数 \(p.flat?.outline.count ?? 0)・穴 \(p.flat?.holes.count ?? 0)"
+            }
+            o["part_name"] = p.name
+            if !p.material.isEmpty { o["material"] = p.material }
+            if let t = p.thickness { o["thickness_mm"] = t }
+            o["quantity"] = p.quantity
+            o["mirror_pair"] = p.mirrorPair
+            parts.append(o)
+        }
+        var root: [String: Any] = [
+            "format": "sheetmaster-1",
+            "drawing_number": d.drawingNumber,
+            "title": d.title,
+            "company": d.company ?? "",
+            "product_number": d.productNumber,
+            "notes": d.notes,
+            "questions": d.questions,
+        ]
+        root["parts"] = parts
+        return J.pretty(root)
+    }
+
+    static func text(_ d: DrawingRecord, fixes: [(String, String)], general: String) -> String {
+        var t = marker + """
+
+前に読んだ図面の答えを、図面に詳しい作業者が数字で訂正します。訂正を反映して、sheetmaster-1 の JSON 全体を出し直してください。
+- 訂正していない部品も、すべて parts に入れる(アプリは JSON 全体で置き換える)
+- 作業者の数字は、図面の読みや推定より優先する。訂正に合わせて、関係する外形の頂点・穴・曲げ線もそろえて直す
+- 訂正した所の check は消す。まだ推定の所には check を残す
+- 「消す」と書かれた部品は消す。「足す」と書かれた板は新しく parts に入れる
+- 説明は短くし、最後に JSON を1つだけ返す。図面の写真が付いていなければ、このチャットの前の写真を使う
+
+【訂正】
+
+"""
+        for (name, fix) in fixes {
+            t += "・\(name): \(fix)\n"
+        }
+        let g = general.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !g.isEmpty { t += "・全体: \(g)\n" }
+        t += "\n【今の答え】\n```json\n" + currentJSON(d) + "\n```\n"
+        return t
+    }
+}
+
+struct ClaudeCorrectionButton: View {
+    let drawingID: UUID
+    @State private var show = false
+
+    var body: some View {
+        Button { show = true } label: {
+            Label("数字で直してClaudeに送り直す", systemImage: "pencil.and.list.clipboard")
+                .font(.subheadline.bold())
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.smRaised)
+        .sheet(isPresented: $show) {
+            NavigationStack { ClaudeCorrectionView(drawingID: drawingID) }
+        }
+    }
+}
+
+struct ClaudeCorrectionView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let drawingID: UUID
+    @State private var fixes: [UUID: String] = [:]
+    @State private var general = ""
+    @State private var shareItems: [Any] = []
+    @State private var showShare = false
+    @State private var message: String?
+    @State private var isError = false
+    @State private var sent = false
+
+    private var drawing: DrawingRecord? { store.drawings.first { $0.id == drawingID } }
+
+    var body: some View {
+        List {
+            Section {
+                Text("違っている所を、部品ごとに数字で書いてください。図面の寸法どおりの言い方で大丈夫です。")
+                    .font(.subheadline)
+                Text("例: 「左側板の上の欠きの高さは120」「幅は235ではなく230」「この部品は無い(消す)」")
+                    .font(.caption).foregroundStyle(Theme.goldText)
+            }
+            if let d = drawing {
+                Section {
+                    ForEach(Array(d.parts.filter { $0.include }.enumerated()), id: \.element.id) { pair in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("部品\(pair.offset + 1) \(pair.element.name)").font(.subheadline.bold())
+                            TextField("直す所(空ならそのまま)", text: Binding(
+                                get: { fixes[pair.element.id] ?? "" },
+                                set: { fixes[pair.element.id] = $0 }), axis: .vertical)
+                                .lineLimit(1...4)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                } header: {
+                    Text("部品ごとに直す所")
+                }
+                Section {
+                    TextField("例: 奥に550×25の小さい板が1枚足りない", text: $general, axis: .vertical)
+                        .lineLimit(2...5)
+                } header: {
+                    Text("全体(足りない板・部品の分け方など)")
+                }
+                Section {
+                    Button {
+                        send(d)
+                    } label: {
+                        Label("Claudeに送る(写真と一緒に)", systemImage: "paperplane.fill").font(.headline)
+                    }
+                    Button {
+                        if let t = buildText(d) {
+                            UIPasteboard.general.string = t
+                            sent = true
+                            isError = false
+                            message = "訂正文をコピーしました。前に読んだClaudeのチャットに貼り付けて送ってください。"
+                        }
+                    } label: {
+                        Label("訂正文をコピーだけする(同じチャットに貼る)", systemImage: "doc.on.doc")
+                    }
+                } footer: {
+                    Text("前に読んだチャットが残っていれば、コピーして同じチャットに貼るのが一番正確です。")
+                }
+                if sent {
+                    Section {
+                        Button {
+                            replaceFromClipboard(d)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc.on.clipboard")
+                                Text("出し直した答えをペーストして置き換える").lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundStyle(Color.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 46)
+                            .background(Capsule().fill(Theme.gold))
+                        }
+                        .buttonStyle(.borderless)
+                    } footer: {
+                        Text("Claudeの答えをコピーしてから押します。部品がそっくり置き換わります(写真・図面の記録はそのまま)。")
+                    }
+                }
+                if let m = message {
+                    Section {
+                        Text(m).font(.caption.bold()).foregroundStyle(isError ? Color.orange : Theme.goldText)
+                    }
+                }
+            }
+        }
+        .smScreen()
+        .navigationTitle("数字で直す")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
+        .sheet(isPresented: $showShare) {
+            ClaudeShareSheet(items: shareItems) { completed in
+                Task { @MainActor in
+                    showShare = false
+                    sent = true
+                    isError = false
+                    message = completed
+                        ? "Claudeで送信してください。答えが出たらコピーして、下の「出し直した答えをペーストして置き換える」を押します。"
+                        : "共有の画面を閉じました。訂正文はコピーしてあるので、Claudeのチャットに貼り付けても送れます。"
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func buildText(_ d: DrawingRecord) -> String? {
+        var list: [(String, String)] = []
+        for (i, p) in d.parts.filter({ $0.include }).enumerated() {
+            let f = (fixes[p.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !f.isEmpty { list.append(("部品\(i + 1)「\(p.name)」", f)) }
+        }
+        guard !list.isEmpty || !general.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            isError = true
+            message = "直す所を1つ以上書いてください。"
+            return nil
+        }
+        return ClaudeCorrection.text(d, fixes: list, general: general)
+    }
+
+    private func send(_ d: DrawingRecord) {
+        guard let t = buildText(d) else { return }
+        UIPasteboard.general.string = t
+        let photos: [Any] = d.imageFiles.compactMap { store.loadImage($0) }.map { ClaudeAuto.sendable($0) as Any }
+        shareItems = [t as Any] + photos
+        showShare = true
+    }
+
+    private func replaceFromClipboard(_ d: DrawingRecord) {
+        guard let text = UIPasteboard.general.string, text.contains("{") else {
+            isError = true
+            message = "コピーされた答えがありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。"
+            return
+        }
+        if text.contains(ClaudeCorrection.marker) || (text.contains(Prompts.chatPromptMarker) && !text.contains("\"parts\"")) {
+            isError = true
+            message = "コピーされているのは訂正文(または指示文)です。Claudeが出し直した答えをコピーしてから押してください。"
+            return
+        }
+        do {
+            let fresh = try DrawingReader.importPasted(text)
+            var rec = d
+            rec.parts = fresh.parts
+            if !fresh.drawingNumber.isEmpty { rec.drawingNumber = fresh.drawingNumber }
+            if !fresh.title.isEmpty { rec.title = fresh.title }
+            if let c = fresh.company, !c.isEmpty { rec.company = c }
+            if !fresh.productNumber.isEmpty { rec.productNumber = fresh.productNumber }
+            rec.notes = fresh.notes
+            rec.questions = fresh.questions
+            rec.readKind = fresh.readKind
+            store.upsert(rec)
+            isError = false
+            message = nil
+            dismiss()
+        } catch {
+            isError = true
+            message = error.localizedDescription
+        }
     }
 }
