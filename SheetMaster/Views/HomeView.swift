@@ -520,7 +520,18 @@ struct HomeView: View {
         pasteMessage = nil
         let center = ClaudeAutoCenter.shared
         if center.hasJob || center.hasBatch {
-            if let id = center.importAnswer(store: store) {
+            guard let text = PasteGuide.shared.readClipboard() else {
+                pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
+                return
+            }
+            // v5.0.97: 送った図面の答えでなければ(前に送ったまま取り込まなかった図面の写真が残っているとき)、
+            //  その写真は付けずに、①の写真か、選んだ・撮った写真を付ける
+            if !text.contains("sheetmaster-batch"), let job = ClaudeAuto.pendingJob,
+               !ClaudeAuto.answerMatches(text, job: job) {
+                importFromClipboard(text)
+                return
+            }
+            if let id = center.importAnswer(store: store, text: text) {
                 openID = id
             } else {
                 if center.message == AIAccessError.needPlan.localizedDescription { showPlan = true }
@@ -1778,6 +1789,18 @@ enum ClaudeAuto {
     /// v5.0.88: まとめてClaudeに送る図面の数の上限(多いと取り違え・後ろの図面の読み落としが増える)
     static let batchMax = 3
 
+    /// v5.0.97: 送った図面の受付番号(Claude に JSON の "job" へ書き写してもらい、写真を正しい答えに結び付ける)
+    static func tag(_ id: UUID) -> String { "SM-" + String(id.uuidString.prefix(6)) }
+
+    /// v5.0.97: この答えが、送った図面(job)の答えか。
+    ///  受付番号が書いてあれば一致で判断。番号が無い答えは、送ってから3時間以内なら送った図面の答えとみなす。
+    ///  (前に送ったまま取り込まなかった図面の写真が、別の図面の答えに付いてしまったため)
+    static func answerMatches(_ text: String, job: ClaudeAutoJob) -> Bool {
+        if text.contains(tag(job.id)) { return true }
+        if text.range(of: #""job"\s*:\s*"SM-"#, options: .regularExpression) != nil { return false }
+        return Date().timeIntervalSince(job.created) < 3 * 3600
+    }
+
     static var pendingJob: ClaudeAutoJob? {
         get {
             guard let d = UserDefaults.standard.data(forKey: jobKey) else { return nil }
@@ -1811,13 +1834,17 @@ enum ClaudeAuto {
     }
 
     /// 指示文(今までの「A 指示文をコピー」と同じ)+前提+返し方
-    static func prompt(base: String, hints: String) -> String {
+    static func prompt(base: String, hints: String, tag: String? = nil) -> String {
         var p = base
         let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
         if !h.isEmpty {
             p += "\n\n【前提(作業者から。図面と合わない所は questions に書く)】\n" + h
         }
         p += "\n\n【返し方】\n答えはアプリに貼り付けて取り込みます。説明は短くし、最後に JSON を1つだけ返してください。"
+        if let tag {
+            // v5.0.97: 受付番号(写真を正しい答えに結び付ける)
+            p += "\n\n【受付番号】\(tag)\nJSON の一番上の項目に \"job\": \"\(tag)\" を必ず書く(この番号で、送った写真と答えを結び付けます)。"
+        }
         p += Prompts.copyNotice   // v5.0.96
         return p
     }
@@ -1849,10 +1876,11 @@ final class ClaudeAutoCenter {
             for f in old.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
         }
         let names = images.compactMap { store.storeImage($0) }
-        ClaudeAuto.pendingJob = ClaudeAutoJob(id: UUID(), kindRaw: kind.rawValue, imageFiles: names, created: Date())
+        let jobID = UUID()
+        ClaudeAuto.pendingJob = ClaudeAutoJob(id: jobID, kindRaw: kind.rawValue, imageFiles: names, created: Date())
         hasJob = true
         let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
-        let text = ClaudeAuto.prompt(base: base, hints: hints)
+        let text = ClaudeAuto.prompt(base: base, hints: hints, tag: ClaudeAuto.tag(jobID))
         // 共有の画面で指示文が入らなかったときのために、指示文はコピーもしておく(Claudeの入力欄に貼れる)
         UIPasteboard.general.string = text
         shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
@@ -1986,8 +2014,8 @@ final class ClaudeAutoCenter {
     }
 
     /// コピーした答えから図面を作る。作れたら、その図面のIDを返す
-    func importAnswer(store: AppStore) -> UUID? {
-        guard let text = PasteGuide.shared.readClipboard(),
+    func importAnswer(store: AppStore, text given: String? = nil) -> UUID? {
+        guard let text = given ?? PasteGuide.shared.readClipboard(),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
             return nil

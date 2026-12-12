@@ -668,11 +668,13 @@ struct InventoryReviewView: View {
                         Label("選んだ\(selected.count)つを1枚にまとめる", systemImage: "arrow.triangle.merge")
                     }
                     .disabled(selected.count < 2 || running)
+                    // v5.0.97: 大事なボタンなので金のボタンにした
                     Button {
                         makingShape = true
                     } label: {
-                        Label("形から部品を作る(L字・コの字・門形など)", systemImage: "square.on.square.dashed")
+                        GoldWideButtonLabel(title: "形から部品を作る", systemImage: "square.on.square.dashed")
                     }
+                    .buttonStyle(.smPress)
                     .disabled(running)
                     Button {
                         reHints = d.hints ?? ""
