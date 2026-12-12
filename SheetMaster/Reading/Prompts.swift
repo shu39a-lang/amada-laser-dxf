@@ -1093,3 +1093,46 @@ extension Prompts {
 - notes に「寸法の割り当て: 全○個、余り○個(行き先: …)」と書く。
 """
 }
+
+
+// MARK: - v5.0.88 図面をまとめて読む(sheetmaster-batch)
+
+extension Prompts {
+    /// 図面ごとに、写真の番号・種類・前提を並べて、1件ずつ別の製品として読ませる
+    static func batchPrompt(base: String, drawings: [(photos: [Int], kind: ReadKind, hints: String)]) -> String {
+        var t = base + """
+
+
+━━━━━━━━━━━━━━━━━━━━
+【まとめて読む(sheetmaster-batch。v5.0.88)。この部分は上の「返す JSON」の形より優先】
+この依頼には、別々の図面が \(drawings.count) 件あります。写真の割り当て:
+
+"""
+        for (i, d) in drawings.enumerated() {
+            let nums = d.photos.map { "写真\($0)" }.joined(separator: "・")
+            t += "・図面\(i + 1) = \(nums)(\(d.kind.label))"
+            let h = d.hints.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !h.isEmpty { t += " 前提: " + h.replacingOccurrences(of: "\n", with: " / ") }
+            t += "\n"
+        }
+        t += """
+
+■ 1件ずつ、まったく別の製品として正確に扱う(必須)
+- 図面どうしは関係のない別の製品。ほかの図面の寸法・穴・材質・板厚・数量・会社名・図番・製番を、絶対に使わない・混ぜない。似た図面でも、その図面の写真に書かれた値だけを使う。
+- 1件ごとに、上の手順(図ごとに読む・寸法の割り当て・穴と開口の数え直し・推定した所の check)を最初から最後まで行い、読み終えてから次の図面に進む。
+- 後ろの図面ほど雑にならないように、どの図面も1件目と同じ丁寧さで読む。途中で省略しない。
+- 図面ごとに、表題欄の図番・品名がその図面の写真のものかを確かめる。写真に図番が無ければ空にする(ほかの図面の図番を写さない)。
+- 1件の写真が2枚以上(全体と拡大など)のときは、その図面の写真だけを合わせて読む。
+
+■ 答えの形(JSON を1つだけ)
+{"format": "sheetmaster-batch", "drawings": [
+  {"photos": [1], "drawing_number": "", "title": "", "company": "", "product_number": "", "drawing_scale": "",
+   "notes": [], "questions": [], "unused_dimensions": [], "parts": [ 上の「返す JSON」の parts と同じ形 ]},
+  {"photos": [2], …}
+]}
+- drawings は図面の数(\(drawings.count)件)と同じ件数・同じ順番にする。各図面の photos に、その図面の写真の番号を必ず書く。
+- 説明は図面ごとに1〜2行だけにする。答えが長くて途中で切れたら、作業者が「続けて」と送るので、切れた所から続きを書く。
+"""
+        return t
+    }
+}

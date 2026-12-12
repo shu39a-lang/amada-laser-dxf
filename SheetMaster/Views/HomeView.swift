@@ -64,6 +64,8 @@ struct HomeView: View {
     /// v5.0.67: 連続で撮る(1枚 = 図面1件)
     @State private var showContinuous = false
     @State private var pendingContinuous = false
+    /// v5.0.88: アプリ内のAI(API)で読むか。初期値オフ = すべてClaudeのアプリで読む
+    @AppStorage(InAppAI.key) private var inAppAIOn = false
 
     var body: some View {
         List {
@@ -103,18 +105,18 @@ struct HomeView: View {
                     // v5.0.68: 「撮る・写真を選ぶ」と同じボルドー×金の縁。高さは少しだけ厚く
                     Button { startContinuous() } label: {
                         GoldTile(title: "連続で撮る", systemImage: "camera.on.rectangle",
-                                 subtitle: "1枚 = 図面1件。撮った順に自動で読み取ります", wide: true)
+                                 subtitle: inAppAIOn ? "1枚 = 図面1件。撮った順に自動で読み取ります"
+                                                     : "1枚 = 図面1件。撮りためて、3件ずつClaudeで読みます", wide: true)
                     }
                     .buttonStyle(.smPress)
                     .padding(.vertical, 4)
                 }
                 // v5.0.85: 撮った写真と指示文をClaudeのアプリへ送り、答えはペースト1回で取り込む(AI代なし)
-                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan) { id in
-                    images = []
-                    picks = []
-                    hints = ""
-                    openID = id
-                }
+                // v5.0.88: アプリ内のAIがオフ(初期値)のときは「③ Claudeで読む」と同じなので、ここは答えの取り込みだけ出す
+                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan,
+                                 showTile: inAppAIOn,
+                                 onSent: { clearInput() },
+                                 onImported: { id in openID = id })
                 if !images.isEmpty {
                     ScrollView(.horizontal) {
                         HStack {
@@ -437,6 +439,7 @@ struct HomeView: View {
         .fullScreenCover(isPresented: $showContinuous) {
             ContinuousCameraView()
         }
+        .modifier(ClaudeShareHost())   // v5.0.88
         .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
             Button("同意して読み取る") {
                 UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
@@ -538,6 +541,11 @@ struct HomeView: View {
     /// v4.4.3: 種類と読み方の目安
     /// v5.0.10: どの種類も「正確」(チャットと同じ指示文)で読む。平板は考える量を減らして速め
     private var readHint: String {
+        if !inAppAIOn {
+            return kind == .assembly
+                ? "Claudeのアプリで読みます(AI代なし)。組立品は1件ずつ送ってください。"
+                : "Claudeのアプリで読みます(AI代なし)。答えをコピーして戻り、「Claudeの答えをペーストして取り込む」を押します。"
+        }
         switch kind {
         case .flat:
             return "読み取りに1〜2分かかります。"
@@ -699,6 +707,7 @@ struct HomeView: View {
 
     /// v5.0.66: 「読み取る」の文字(読み取り中・順番待ちがあるときは、押すと順番待ちに入る)
     private var readButtonTitle: String {
+        if !inAppAIOn { return "Claudeで読む(AI代なし)" }
         let n = ReadQueue.shared.activeCount
         if running || n > 0 { return "読み取る(順番待ち \(n + (running ? 1 : 0))件)" }
         return "読み取る"
@@ -712,6 +721,8 @@ struct HomeView: View {
             showPlan = true
             return
         }
+        // v5.0.88: アプリ内のAIを使わないときは、AIへの送信の同意は要らない
+        if !inAppAIOn { showContinuous = true; return }
         if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
             UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
         }
@@ -729,12 +740,32 @@ struct HomeView: View {
             errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
             return
         }
+        // v5.0.88: アプリ内のAIがオフ(初期値)なら、Claudeのアプリで読む(共有の画面で写真と指示文を送る)
+        if !inAppAIOn {
+            errorText = nil
+            guard PlanStore.shared.canCreateDrawing else {
+                errorText = AIAccessError.needPlan.localizedDescription
+                showPlan = true
+                return
+            }
+            PhotoTally.add(images.count)
+            ClaudeAutoCenter.shared.prepare(images: images, hints: hints, kind: kind, store: store)
+            clearInput()
+            return
+        }
         if running || ReadQueue.shared.activeCount > 0 {
             enqueue()
         } else {
             queueMessage = nil
             Task { await run() }
         }
+    }
+
+    /// v5.0.88: ①の写真・前提を空にする(Claudeに送ったあと、次の図面を撮れるように)
+    @MainActor private func clearInput() {
+        images = []
+        picks = []
+        hints = ""
     }
 
     /// v5.0.64: 今の写真を順番待ちに入れ、①を空にして次の図面を撮れるようにする
@@ -1668,6 +1699,8 @@ struct ClaudeAutoJob: Codable {
 
 enum ClaudeAuto {
     private static let jobKey = "claudeAutoJob"
+    /// v5.0.88: まとめてClaudeに送る図面の数の上限(多いと取り違え・後ろの図面の読み落としが増える)
+    static let batchMax = 3
 
     static var pendingJob: ClaudeAutoJob? {
         get {
@@ -1722,6 +1755,10 @@ final class ClaudeAutoCenter {
     var isError = false
     /// 答えを待っている図面があるか(ペーストのボタンを出す)
     var hasJob = ClaudeAuto.pendingJob != nil
+    /// v5.0.88: まとめて送った順番待ちの図面(送った順)と、写真の番号 → 何件目の図面か
+    var batchJobIDs: [UUID] = []
+    private var batchPhotoOwner: [Int] = []
+    var hasBatch: Bool { !batchJobIDs.isEmpty }
     /// 共有の画面に渡すもの
     var shareItems: [Any] = []
     var showShare = false
@@ -1757,6 +1794,120 @@ final class ClaudeAutoCenter {
         }
     }
 
+    /// v5.0.88: 順番待ちの図面をまとめてClaudeに送る(最大3件。組立品は1件ずつ)
+    func prepareBatch(store: AppStore) {
+        message = nil
+        isError = false
+        let waiting = ReadQueue.shared.jobs.filter { $0.status == .waiting && !$0.images.isEmpty }
+        guard let first = waiting.first else {
+            fail("待っている図面がありません。")
+            return
+        }
+        var picked: [ReadQueue.Job] = [first]
+        if first.kind != .assembly {
+            for j in waiting.dropFirst() where picked.count < ClaudeAuto.batchMax {
+                if j.kind == .assembly { break }
+                picked.append(j)
+            }
+        }
+        // 前に送って取り込まなかった分は、待ちに戻す
+        if !batchJobIDs.isEmpty { ReadQueue.shared.backToWaiting(batchJobIDs, note: nil) }
+        var images: [UIImage] = []
+        var owner: [Int] = []
+        var assign: [(photos: [Int], kind: ReadKind, hints: String)] = []
+        for (k, j) in picked.enumerated() {
+            var nums: [Int] = []
+            for img in j.images {
+                images.append(img)
+                owner.append(k)
+                nums.append(images.count)
+            }
+            assign.append((nums, j.kind, j.hints))
+        }
+        batchJobIDs = picked.map(\.id)
+        batchPhotoOwner = owner
+        hasJob = true
+        let kind: ReadKind = picked.count == 1 ? picked[0].kind : .bent
+        let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
+        let text = Prompts.batchPrompt(base: base, drawings: assign)
+        UIPasteboard.general.string = text
+        ReadQueue.shared.markSentToClaude(batchJobIDs)
+        shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
+        showShare = true
+    }
+
+    /// v5.0.88: まとめて送るのをやめる(図面は待ちに戻す)
+    func cancelBatch() {
+        ReadQueue.shared.backToWaiting(batchJobIDs, note: nil)
+        batchJobIDs = []
+        batchPhotoOwner = []
+        hasJob = ClaudeAuto.pendingJob != nil
+        message = nil
+        isError = false
+    }
+
+    /// v5.0.88: まとめて読んだ答え(sheetmaster-batch)から、図面を件数分つくる
+    private func importBatch(_ text: String, store: AppStore) {
+        guard let s = text.firstIndex(of: "{"), let e = text.lastIndex(of: "}"), s < e,
+              let data = String(text[s...e]).data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let drawings = root["drawings"] as? [[String: Any]], !drawings.isEmpty else {
+            fail("まとめて読んだ答えを読み込めませんでした。答えが途中で切れているときは、Claudeに「続けて」と送り、最後まで出てからコピーしてください。")
+            return
+        }
+        var made = 0
+        var used = Set<UUID>()
+        var errors: [String] = []
+        for (k, d) in drawings.enumerated() {
+            var idx = k
+            if let photos = d["photos"] as? [Any], let p = photos.first.flatMap({ ($0 as? Int) ?? Int("\($0)") }),
+               p >= 1, p <= batchPhotoOwner.count {
+                idx = batchPhotoOwner[p - 1]
+            }
+            guard idx < batchJobIDs.count else { continue }
+            let jobID = batchJobIDs[idx]
+            guard !used.contains(jobID),
+                  let job = ReadQueue.shared.jobs.first(where: { $0.id == jobID }) else { continue }
+            guard PlanStore.shared.canCreateDrawing else {
+                errors.append(AIAccessError.needPlan.localizedDescription)
+                break
+            }
+            var one = d
+            one["format"] = "sheetmaster-1"
+            one.removeValue(forKey: "photos")
+            guard JSONSerialization.isValidJSONObject(one),
+                  let od = try? JSONSerialization.data(withJSONObject: one),
+                  let os = String(data: od, encoding: .utf8) else { continue }
+            do {
+                var rec = try DrawingReader.importPasted(os)
+                rec.imageFiles = job.images.compactMap { store.storeImage($0) }
+                rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)
+                store.upsert(rec)
+                PlanStore.shared.countNewDrawing()
+                ReadQueue.shared.finishFromClaude(jobID, resultID: rec.id, drawingNumber: rec.drawingNumber, title: rec.title)
+                used.insert(jobID)
+                made += 1
+            } catch {
+                errors.append("図面\(k + 1): " + error.localizedDescription)
+            }
+        }
+        let missing = batchJobIDs.filter { !used.contains($0) }
+        if !missing.isEmpty {
+            ReadQueue.shared.backToWaiting(missing, note: "Claudeの答えに入っていませんでした。もう一度送ってください")
+        }
+        batchJobIDs = []
+        batchPhotoOwner = []
+        hasJob = ClaudeAuto.pendingJob != nil
+        if made > 0 { DoneChime.shared.done(success: true) }
+        if errors.isEmpty && missing.isEmpty {
+            isError = false
+            message = "\(made)件の図面を作りました。下の「順番待ち・できた図面」から開けます。"
+        } else {
+            isError = true
+            message = "\(made)件の図面を作りました。" + (missing.isEmpty ? "" : "\(missing.count)件は待ちに戻しました。") + errors.joined(separator: "\n")
+        }
+    }
+
     /// コピーした答えから図面を作る。作れたら、その図面のIDを返す
     func importAnswer(store: AppStore) -> UUID? {
         guard let text = UIPasteboard.general.string,
@@ -1764,7 +1915,12 @@ final class ClaudeAutoCenter {
             fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
             return nil
         }
-        if text.contains(ClaudeCorrection.marker) || (text.contains(Prompts.chatPromptMarker) && !text.contains("\"parts\"")) {
+        // v5.0.88: まとめて読んだ答え
+        if text.contains("sheetmaster-batch") && !text.contains(Prompts.chatPromptMarker) {
+            importBatch(text, store: store)
+            return nil
+        }
+        if text.contains(ClaudeCorrection.marker) || text.contains(Prompts.chatPromptMarker) {
             fail("コピーされているのは指示文(または訂正文)です。Claudeの答えをコピーしてから押してください。")
             return nil
         }
@@ -1779,9 +1935,10 @@ final class ClaudeAutoCenter {
             store.upsert(rec)
             PlanStore.shared.countNewDrawing()
             ClaudeAuto.pendingJob = nil
-            hasJob = false
+            hasJob = hasBatch
             isError = false
             message = nil
+            DoneChime.shared.done(success: true, title: rec.title)
             return rec.id
         } catch {
             fail(error.localizedDescription)
@@ -1795,7 +1952,7 @@ final class ClaudeAutoCenter {
             for f in old.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
         }
         ClaudeAuto.pendingJob = nil
-        hasJob = false
+        hasJob = hasBatch
         isError = false
         message = nil
     }
@@ -1826,17 +1983,22 @@ struct ClaudeAutoButton: View {
     let hints: String
     let kind: ReadKind
     @Binding var showPlan: Bool
+    /// v5.0.88: 「Claudeで読む」の大きなボタンを出すか(アプリ内のAIがオフのときは③が同じ働きなので出さない)
+    var showTile = true
+    var onSent: () -> Void = {}
     let onImported: (UUID) -> Void
     @State private var localMessage: String?
     @State private var center = ClaudeAutoCenter.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { start() } label: {
-                GoldTile(title: "Claudeで読む", systemImage: "sparkles",
-                         subtitle: "写真と指示文をClaudeに送り、答えはペースト1回で取り込みます(AI代なし)", wide: true)
+            if showTile {
+                Button { start() } label: {
+                    GoldTile(title: "Claudeで読む", systemImage: "sparkles",
+                             subtitle: "写真と指示文をClaudeに送り、答えはペースト1回で取り込みます(AI代なし)", wide: true)
+                }
+                .buttonStyle(.smPress)
             }
-            .buttonStyle(.smPress)
             if center.hasJob {
                 Button {
                     if let id = center.importAnswer(store: store) {
@@ -1857,10 +2019,11 @@ struct ClaudeAutoButton: View {
                 }
                 .buttonStyle(.borderless)
                 HStack {
-                    Text("送った写真は覚えています(取り込むと自動で付きます)")
+                    Text(center.hasBatch ? "まとめて送った\(center.batchJobIDs.count)件の答えも、ここで取り込めます"
+                                         : "送った写真は覚えています(取り込むと自動で付きます)")
                         .font(.caption).foregroundStyle(Theme.goldText)
                     Spacer()
-                    Button("やめる") { center.cancel(store: store) }
+                    Button("やめる") { center.cancel(store: store); if center.hasBatch { center.cancelBatch() } }
                         .font(.caption.bold())
                         .buttonStyle(.borderless)
                         .foregroundStyle(Theme.goldText)
@@ -1872,12 +2035,6 @@ struct ClaudeAutoButton: View {
             }
         }
         .padding(.vertical, 4)
-        .sheet(isPresented: $center.showShare) {
-            ClaudeShareSheet(items: center.shareItems) { completed in
-                Task { @MainActor in ClaudeAutoCenter.shared.shareFinished(completed: completed) }
-            }
-            .presentationDetents([.medium, .large])
-        }
     }
 
     private func start() {
@@ -1892,5 +2049,20 @@ struct ClaudeAutoButton: View {
             return
         }
         center.prepare(images: images, hints: hints, kind: kind, store: store)
+        onSent()
+    }
+}
+
+
+/// v5.0.88: 共有の画面(Claudeへ送る)は、画面全体に付ける(一覧の行に付けると、行が画面の外にあるときに開かないため)
+struct ClaudeShareHost: ViewModifier {
+    @State private var center = ClaudeAutoCenter.shared
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $center.showShare) {
+            ClaudeShareSheet(items: center.shareItems) { completed in
+                Task { @MainActor in ClaudeAutoCenter.shared.shareFinished(completed: completed) }
+            }
+            .presentationDetents([.medium, .large])
+        }
     }
 }

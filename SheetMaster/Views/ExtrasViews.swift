@@ -245,6 +245,9 @@ struct ReadQueueSection: View {
     private var queue: ReadQueue { ReadQueue.shared }
     /// v5.0.67: 種類・前提を変える図面
     @State private var editing: ReadQueue.Job?
+    /// v5.0.88: Claudeでまとめて読む
+    @State private var claude = ClaudeAutoCenter.shared
+    @AppStorage(InAppAI.key) private var inAppAIOn = false
 
     var body: some View {
         // v5.0.67: 「連続で撮る」「読み取る」で入れた図面を、待ち・読み取り中・できた まで1つの枠で見る
@@ -254,6 +257,10 @@ struct ReadQueueSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             } else {
                 summary
+                // v5.0.88: アプリ内のAIを使わないときは、待っている図面を3件ずつClaudeで読む
+                if !inAppAIOn {
+                    claudeBatchControls
+                }
                 ForEach(Array(queue.jobs.enumerated()), id: \.element.id) { pair in
                     row(number: pair.offset + 1, job: pair.element)
                 }
@@ -266,11 +273,53 @@ struct ReadQueueSection: View {
             Text("順番待ち・できた図面")
         } footer: {
             if !queue.jobs.isEmpty {
-                Text("待っている図面は「変える」で種類・前提を直せます。読み取り中も、できた図面を開いて作業できます(下の図面は続けて読みます)。アプリは閉じないでください(画面は消えないようにしています)。")
+                if inAppAIOn {
+                    Text("待っている図面は「変える」で種類・前提を直せます。読み取り中も、できた図面を開いて作業できます(下の図面は続けて読みます)。アプリは閉じないでください(画面は消えないようにしています)。")
+                } else {
+                    Text("待っている図面は「変える」で種類・前提を直せます。上から3件ずつ(組立品は1件ずつ)Claudeに送ります。AI代はかかりません。アプリを閉じると、待っている図面は消えます。")
+                }
             }
         }
         .sheet(item: $editing) { job in
             QueueJobEditSheet(job: job)
+        }
+    }
+
+    /// v5.0.88: 「Claudeでまとめて読む」と、答えの取り込み
+    @ViewBuilder
+    private var claudeBatchControls: some View {
+        let waiting = queue.jobs.filter { $0.status == .waiting }
+        if claude.hasBatch {
+            Button {
+                _ = claude.importAnswer(store: store)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.clipboard")
+                    Text("Claudeの答えをペーストして取り込む(\(claude.batchJobIDs.count)件)").lineLimit(1).minimumScaleFactor(0.7)
+                }
+                .font(.subheadline.bold())
+                .foregroundStyle(Color.black)
+                .frame(maxWidth: .infinity)
+                .frame(height: 46)
+                .background(Capsule().fill(Theme.gold))
+            }
+            .buttonStyle(.borderless)
+            Button("送るのをやめる(待ちに戻す)") { claude.cancelBatch() }
+                .font(.caption.bold())
+                .buttonStyle(.borderless)
+        } else if !waiting.isEmpty {
+            let n = waiting.first?.kind == .assembly ? 1 : min(ClaudeAuto.batchMax, waiting.prefix(while: { $0.kind != .assembly }).count)
+            Button {
+                claude.prepareBatch(store: store)
+            } label: {
+                Label("待っている図面をClaudeで読む(\(max(n, 1))件まとめて)", systemImage: "sparkles")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.smRaised)
+        }
+        if let m = claude.message {
+            Text(m).font(.caption.bold()).foregroundStyle(claude.isError ? Color.orange : Theme.goldText)
         }
     }
 
@@ -521,7 +570,8 @@ struct ContinuousCameraView: View {
                 }
                 .buttonStyle(.smPress)
             }
-            Text("撮るたびに図面1件として順番待ちに入り、上から順に読み取ります。")
+            Text(InAppAI.isOn ? "撮るたびに図面1件として順番待ちに入り、上から順に読み取ります。"
+                              : "撮るたびに図面1件として順番待ちに入ります。あとで3件ずつClaudeで読みます。")
                 .font(.caption2).foregroundStyle(.white.opacity(0.8))
         }
     }
@@ -762,7 +812,8 @@ struct QueueEnqueueButton: View {
             .disabled(disabled)
             .opacity(disabled ? 0.5 : 1)
             .padding(.vertical, 6)
-            Text("読み取りを待たずに、続けて次の図面を撮れます(1件ずつ自動で読みます)")
+            Text(InAppAI.isOn ? "読み取りを待たずに、続けて次の図面を撮れます(1件ずつ自動で読みます)"
+                              : "続けて次の図面を撮れます(あとで3件ずつClaudeで読みます)")
                 .font(.caption).foregroundStyle(.secondary)
             if let message {
                 Text(message).font(.caption.bold()).foregroundStyle(Theme.goldText)

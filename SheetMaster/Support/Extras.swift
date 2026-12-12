@@ -765,7 +765,28 @@ final class ReadQueue {
     func removeFinished() { jobs.removeAll { $0.status == .done || $0.status == .failed } }
     func remove(_ id: UUID) { jobs.removeAll { $0.id == id && $0.status != .running } }
 
+    /// v5.0.88: Claudeのアプリに送った図面(まとめて読む)の印
+    func markSentToClaude(_ ids: [UUID]) {
+        for id in ids { update(id) { j in j.status = .running; j.progress = "Claudeに送りました(答えを貼ると、できます)"; j.error = nil } }
+    }
+    /// v5.0.88: Claudeの答えから図面ができた
+    func finishFromClaude(_ id: UUID, resultID: UUID, drawingNumber: String, title: String) {
+        update(id) { j in
+            j.status = .done
+            j.resultID = resultID
+            let t = [drawingNumber, title].filter { !$0.isEmpty }.joined(separator: " ")
+            j.title = t.isEmpty ? "(品名なし)" : t
+            j.progress = ""
+        }
+    }
+    /// v5.0.88: 送ったのに答えに入っていなかった・やめた図面を、待ちに戻す
+    func backToWaiting(_ ids: [UUID], note: String?) {
+        for id in ids { update(id) { j in if j.status == .running { j.status = .waiting; j.progress = ""; j.error = note } } }
+    }
+
     private func start(store: AppStore) {
+        // v5.0.88: アプリ内のAIを使わない(初期値)ときは自動で読まない。「Claudeでまとめて読む」で読む
+        guard InAppAI.isOn else { return }
         guard !isRunning else { return }
         isRunning = true
         Task { @MainActor [self] in
@@ -913,4 +934,14 @@ enum SupportMail {
             return s + String(UnicodeScalar(UInt8(v)))
         }
     }
+}
+
+
+// MARK: - v5.0.88 アプリ内のAI(API)で読むか
+
+/// 初期値はオフ。オフのときは、すべて Claude のアプリ(利用者の月額プラン)で読む。AI代はかからない。
+/// オンのときだけ、今までどおり APIキー・中継サーバーで読む(費用がかかる)。設定の画面で切り替える
+enum InAppAI {
+    static let key = "inAppAIOn"
+    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
 }

@@ -10,6 +10,8 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var keyText = ""
     @State private var saved = false
+    /// v5.0.88: アプリ内のAI(API)で読むか。初期値オフ
+    @AppStorage(InAppAI.key) private var inAppAIOn = false
 
     var body: some View {
         @Bindable var store = store
@@ -24,6 +26,20 @@ struct SettingsView: View {
                         Text(PlanStore.shared.statusText).font(.caption).foregroundStyle(.secondary)
                     }
                 }
+            }
+            // v5.0.88: 読み方の切り替え(初期値はClaudeのアプリで読む。AI代なし)
+            Section {
+                Toggle(isOn: $inAppAIOn) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("アプリの中のAIで読む").font(.headline)
+                        Text(inAppAIOn ? "オン: APIで読みます(費用がかかります)" : "オフ: Claudeのアプリで読みます(AI代なし)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("読み方")
+            } footer: {
+                Text("オフ(おすすめ)のときは、「読み取る」「連続で撮る」の図面を、Claudeのアプリに写真と指示文を送って読みます。答えをコピーして戻り、ペーストすると取り込めます。AI代はかかりません。オンにすると、APIキー(または中継サーバー)でアプリの中で読みます。組立品は1図面あたり100〜200円ほどかかることがあります。")
             }
             Section {
                 SecureField("sk-ant-…", text: $keyText)
