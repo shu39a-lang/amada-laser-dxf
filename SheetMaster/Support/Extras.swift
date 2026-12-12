@@ -953,6 +953,7 @@ enum InAppAI {
 /// (確認が出ている間は読み取りが止まるので、0.35秒以上かかったら確認が出たとみなす)。
 /// 確認が出たときだけ、設定で「許可」にすれば確認が出なくなることを案内する。
 /// 設定を「許可」にした人は確認が出ないので、案内も出なくなる。「今後は表示しない」を押した人にも出さない。
+@MainActor
 @Observable
 final class PasteGuide {
     static let shared = PasteGuide()

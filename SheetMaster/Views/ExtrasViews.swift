@@ -710,7 +710,7 @@ struct LessonsView: View {
 struct HomeCostRow: View {
     // v5.0.99: 金額の表示はアプリから外した(呼ばれても何も出さない)
     var body: some View { EmptyView() }
-    var oldBody: some View {
+    @ViewBuilder var oldBody: some View {
         let _ = CostBoard.shared.version   // 費用が増えたら描き直す
         let month = CostLedger.shared.usdThisMonth()
         let avg = CostLedger.shared.averagePerDrawing()
