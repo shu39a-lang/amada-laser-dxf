@@ -1705,7 +1705,7 @@ struct ClaudeCorrectionView: View {
     }
 
     private func replaceFromClipboard(_ d: DrawingRecord) {
-        guard let text = UIPasteboard.general.string, text.contains("{") else {
+        guard let text = PasteGuide.shared.readClipboard(), text.contains("{") else {
             isError = true
             message = "コピーされた答えがありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。"
             return

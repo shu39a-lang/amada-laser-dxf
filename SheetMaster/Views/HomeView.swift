@@ -534,7 +534,7 @@ struct HomeView: View {
             }
             return
         }
-        guard let text = UIPasteboard.general.string,
+        guard let text = PasteGuide.shared.readClipboard(),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
             return
@@ -1408,7 +1408,7 @@ struct PasteImportSheet: View {
         Form {
             Section {
                 Button {
-                    text = UIPasteboard.general.string ?? ""
+                    text = PasteGuide.shared.readClipboard() ?? ""
                     errorText = text.isEmpty ? "コピーした文字がありません。Claudeの答えをコピーしてから押してください" : nil
                 } label: {
                     Label("コピーした答えを貼り付ける", systemImage: "doc.on.clipboard")
@@ -1985,7 +1985,7 @@ final class ClaudeAutoCenter {
 
     /// コピーした答えから図面を作る。作れたら、その図面のIDを返す
     func importAnswer(store: AppStore) -> UUID? {
-        guard let text = UIPasteboard.general.string,
+        guard let text = PasteGuide.shared.readClipboard(),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             fail("コピーされた文字がありません。Claudeの答えの下のコピーのボタンを押してから、もう一度押してください。")
             return nil

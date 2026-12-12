@@ -28,6 +28,7 @@ struct SheetMasterApp: App {
 struct ContentView: View {
     var body: some View {
         NavigationStack { HomeView() }
+            .modifier(PasteGuideHost())   // v5.0.96: ペーストの確認をなくす設定の案内
     }
 }
 

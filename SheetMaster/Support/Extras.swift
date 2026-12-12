@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import SwiftUI
 
 // v5.0.64: 販売前の仕上げ(動きの部分)。画面は Views/ExtrasViews.swift
 //  1. DXFの自動チェック(DXFCheck)… AIを使わない・無料
@@ -944,4 +945,55 @@ enum SupportMail {
 enum InAppAI {
     static let key = "inAppAIOn"
     static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
+// MARK: - v5.0.96 ペーストの確認(iPhoneの「ペーストを許可」)をなくす設定の案内
+
+/// コピーした文字を読む。iPhoneの「ペーストを許可」の確認が出たかどうかを、読むのにかかった時間で見分ける
+/// (確認が出ている間は読み取りが止まるので、0.35秒以上かかったら確認が出たとみなす)。
+/// 確認が出たときだけ、設定で「許可」にすれば確認が出なくなることを案内する。
+/// 設定を「許可」にした人は確認が出ないので、案内も出なくなる。「今後は表示しない」を押した人にも出さない。
+@Observable
+final class PasteGuide {
+    static let shared = PasteGuide()
+    static let neverKey = "pasteGuideNever"
+    var showGuide = false
+
+    /// UIPasteboard.general.string の代わりに使う
+    func readClipboard() -> String? {
+        let start = Date()
+        let text = UIPasteboard.general.string
+        let waited = Date().timeIntervalSince(start)
+        if waited > 0.35 && !UserDefaults.standard.bool(forKey: Self.neverKey) {
+            // 取り込みのあとの画面の切り替えと重ならないよう、少し待ってから出す
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                self.showGuide = true
+            }
+        }
+        return text
+    }
+
+    func neverShow() {
+        UserDefaults.standard.set(true, forKey: Self.neverKey)
+        showGuide = false
+    }
+}
+
+/// 案内の表示(アプリ全体に1つだけ付ける)
+struct PasteGuideHost: ViewModifier {
+    @State private var guide = PasteGuide.shared
+    func body(content: Content) -> some View {
+        content.alert("ペーストの確認をなくせます", isPresented: $guide.showGuide) {
+            Button("設定を開く") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            Button("今後は表示しない", role: .destructive) { guide.neverShow() }
+            Button("あとで", role: .cancel) {}
+        } message: {
+            Text("iPhoneの「設定」→「SHEET MASTER」→「ほかのAppからペースト」を「許可」にすると、次から「ペーストを許可」の確認が出なくなります。\n「設定を開く」を押すと、SHEET MASTER の設定がすぐ開きます。")
+        }
+    }
 }
