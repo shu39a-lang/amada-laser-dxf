@@ -729,7 +729,7 @@ struct HomeView: View {
 
     /// v5.0.66: 「読み取る」の文字(読み取り中・順番待ちがあるときは、押すと順番待ちに入る)
     private var readButtonTitle: String {
-        if !inAppAIOn { return "Claudeで読む(AI代なし)" }
+        if !inAppAIOn { return "Claudeで読む" }   // v5.0.95:「(AI代なし)」は外した
         let n = ReadQueue.shared.activeCount
         if running || n > 0 { return "読み取る(順番待ち \(n + (running ? 1 : 0))件)" }
         return "読み取る"
@@ -1874,7 +1874,7 @@ final class ClaudeAutoCenter {
             message = "Claudeで送信してください。答えが出たら答えの下のコピーのボタンを押し、ここに戻って「Claudeの答えをペーストして取り込む」を押します。"
         } else {
             isError = false
-            message = "共有の画面を閉じました。もう一度「Claudeで読む」を押すか、Claudeのアプリで答えをコピーしてから下のボタンを押してください。(指示文はコピーしてあるので、Claudeの入力欄に貼り付けても送れます)"
+            message = "共有の画面を閉じました。もう一度「Claudeで読む」を押すか、Claudeのアプリで答えをコピーしてから「④ 答えを取り込む」の「ペースト」を押してください。(指示文はコピーしてあるので、Claudeの入力欄に貼り付けても送れます)"
         }
     }
 
