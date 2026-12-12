@@ -240,16 +240,11 @@ struct HomeView: View {
                 // v5.0.92: 緑・金・金の3つを1つの行にまとめ、間を詰めた(見た目は今まで通り)
                 VStack(spacing: 12) {
                     // v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
+                    // v5.0.96: 下の2つと同じ金のボタンにした(前は緑)
                     Button { showDailyMail = true } label: {
-                        Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
-                            .font(.headline)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                        GoldWideButtonLabel(title: "日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
                     }
-                    .buttonStyle(.smRaisedProminent)
-                    .tint(MailColors.dark)
-                    .foregroundStyle(Color.white)
+                    .buttonStyle(.smPress)
                     // v5.0.32: 保存したDXFを条件で探して、まとめて送る(金のボタン)
                     Button { showFinder = true } label: {
                         GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
@@ -1089,7 +1084,7 @@ struct HelpView: View {
             "加工が終わった図面は、結果の画面の「加工済みにする」か、最初の画面の一覧で行を右へスワイプして印を付けます",
         ]),
         Topic(title: "⑤ DXFを送る・まとめる", icon: "tray.full", items: [
-            "「日付ごとにまとめてメールで送る」(緑): DXFは作った日ごとのフォルダにも入ります。1〜2日分をためて、日付を選んで1通のメールで送れます",
+            "「日付ごとにまとめてメールで送る」: DXFは作った日ごとのフォルダにも入ります。1〜2日分をためて、日付を選んで1通のメールで送れます",
             "「DXFを探してまとめて送る」: 保存してあるDXFを、会社・素材・板厚・作った日・図番などの条件で探し、選んだものをまとめてメールやOneDrive・LINEなどで送れます。条件を変えて何回でも足せます",
             "「DXFを取り込む」: パソコンで作ったDXFを取り込みます(上の「パソコンで作ったDXFを取り込む」へ)",
             "「材質・板厚ごと」: 材質・板厚を選び、部品を選んで DXF をまとめて作ります。合計枚数も出ます",

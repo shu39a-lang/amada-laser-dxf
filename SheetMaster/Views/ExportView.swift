@@ -1376,13 +1376,31 @@ struct DXFFinderView: View {
                             .font(.subheadline.bold())
                             .foregroundStyle(Theme.gold)
                     }
-                    Button {
-                        for f in hits where !basket.contains(f.id) { basket.append(f.id) }
-                        note = nil
-                    } label: {
-                        Label("見つかった\(hits.count)件をすべて送る欄に入れる", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.bold())
+                    // v5.0.96: 「すべて選択」と、その右に「取り消す」(見つかった分を選ぶ/外す)
+                    HStack(spacing: 10) {
+                        Button {
+                            for f in hits where !basket.contains(f.id) { basket.append(f.id) }
+                            note = nil
+                        } label: {
+                            Label("すべて選択", systemImage: "checkmark.circle.fill")
+                                .font(.subheadline.bold())
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.smRaised)
+                        Button {
+                            let ids = Set(hits.map(\.id))
+                            basket.removeAll { ids.contains($0) }
+                            note = nil
+                        } label: {
+                            Label("取り消す", systemImage: "xmark.circle")
+                                .font(.subheadline.bold())
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.smRaised)
                     }
+                    .padding(.vertical, 2)
                     ForEach(hits.prefix(showLimit)) { f in row(f) }
                     if hits.count > showLimit {
                         Button("さらに50件表示(残り\(hits.count - showLimit)件)") { showLimit += 50 }
