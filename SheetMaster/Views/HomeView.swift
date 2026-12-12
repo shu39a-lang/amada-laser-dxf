@@ -222,9 +222,7 @@ struct HomeView: View {
                     // v5.0.93: 「指示文コピー」は外した(③の「Claudeで読む」で写真と指示文が一緒に送られるため)
                 }
                 .padding(.vertical, 4)
-                // v5.0.96: 答えの途中でコピーしてしまうことが多いので、ひとこと案内
-                Text("Claudeの答えが最後まで出てから、答えの一番下のコピーを押してください")
-                    .font(.caption).foregroundStyle(Theme.goldText)
+                // v5.0.96: 「最後まで出てからコピー」の案内は、画面ではなく Claude の答えの最初と最後に出す(Prompts.copyNotice)
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
@@ -1820,6 +1818,7 @@ enum ClaudeAuto {
             p += "\n\n【前提(作業者から。図面と合わない所は questions に書く)】\n" + h
         }
         p += "\n\n【返し方】\n答えはアプリに貼り付けて取り込みます。説明は短くし、最後に JSON を1つだけ返してください。"
+        p += Prompts.copyNotice   // v5.0.96
         return p
     }
 }
@@ -1907,7 +1906,7 @@ final class ClaudeAutoCenter {
         hasJob = true
         let kind: ReadKind = picked.count == 1 ? picked[0].kind : .bent
         let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
-        let text = Prompts.batchPrompt(base: base, drawings: assign)
+        let text = Prompts.batchPrompt(base: base, drawings: assign) + Prompts.copyNotice   // v5.0.96
         UIPasteboard.general.string = text
         ReadQueue.shared.markSentToClaude(batchJobIDs)
         shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
