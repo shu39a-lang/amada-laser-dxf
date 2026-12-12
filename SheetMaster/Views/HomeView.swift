@@ -66,6 +66,12 @@ struct HomeView: View {
     @State private var pendingContinuous = false
     /// v5.0.88: アプリ内のAI(API)で読むか。初期値オフ = すべてClaudeのアプリで読む
     @AppStorage(InAppAI.key) private var inAppAIOn = false
+    /// v5.0.89: 定型文の折りたたみ・⑤のボタンから開く画面
+    @State private var showTemplates = false
+    @State private var showBatchExport = false
+    @State private var showSavedDXF = false
+    @State private var showMailSettings = false
+    @State private var claudeCenter = ClaudeAutoCenter.shared
 
     var body: some View {
         List {
@@ -83,45 +89,37 @@ struct HomeView: View {
                     .textCase(nil)
                     .padding(.bottom, 6)
             }
+            // v5.0.89: 工程の順(①〜⑤)に詰めて並べた。長い説明は各段の「説明」ボタンで開く(ボタン・文字の見た目は今まで通り)
+            // ① 図面を入れる
             Section {
-                StepHeader(number: 1, title: "図面を入れる")
-                // v5.0.1: 大きな2つのボタン(アイコンの下に文字。ボルドーに金の縁)
-                HStack(spacing: 14) {
+                StepRow(number: 1, title: "図面を入れる", help: inputHelp)
+                // 撮る・写真を選ぶ・連続で撮る を1列に3つ(見た目は今までの金の縁のボタン)
+                HStack(spacing: 8) {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: {
-                            GoldTile(title: "撮 る", systemImage: "camera", step: "1")
+                            GoldTile(title: "撮 る", systemImage: "camera", step: "1", height: 108)
                         }
                         .buttonStyle(.smPress)
                         .disabled(images.count >= 4)   // v5.0.66: 読み取り中も次の図面を撮れる
                     }
                     PhotosPicker(selection: $picks, maxSelectionCount: 4, matching: .images) {
-                        GoldTile(title: "写真を選ぶ", systemImage: "photo", step: "1")
+                        GoldTile(title: "写真を選ぶ", systemImage: "photo", step: "1", height: 108)
                     }
                     .buttonStyle(.smPress)
-                }
-                .padding(.vertical, 4)
-                // v5.0.67: 1枚撮るごとに図面1件として順番待ちへ。何枚でも続けて撮れる
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    // v5.0.68: 「撮る・写真を選ぶ」と同じボルドー×金の縁。高さは少しだけ厚く
-                    Button { startContinuous() } label: {
-                        GoldTile(title: "連続で撮る", systemImage: "camera.on.rectangle",
-                                 subtitle: inAppAIOn ? "1枚 = 図面1件。撮った順に自動で読み取ります"
-                                                     : "1枚 = 図面1件。撮りためて、3件ずつClaudeで読みます", wide: true)
+                    // v5.0.67: 1枚撮るごとに図面1件として順番待ちへ。何枚でも続けて撮れる
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { startContinuous() } label: {
+                            GoldTile(title: "連続で撮る", systemImage: "camera.on.rectangle", height: 108)
+                        }
+                        .buttonStyle(.smPress)
                     }
-                    .buttonStyle(.smPress)
-                    .padding(.vertical, 4)
                 }
-                // v5.0.85: 撮った写真と指示文をClaudeのアプリへ送り、答えはペースト1回で取り込む(AI代なし)
-                // v5.0.88: アプリ内のAIがオフ(初期値)のときは「③ Claudeで読む」と同じなので、ここは答えの取り込みだけ出す
-                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan,
-                                 showTile: inAppAIOn,
-                                 onSent: { clearInput() },
-                                 onImported: { id in openID = id })
+                .padding(.vertical, 2)
                 if !images.isEmpty {
                     ScrollView(.horizontal) {
                         HStack {
                             ForEach(images.indices, id: \.self) { i in
-                                Image(uiImage: images[i]).resizable().scaledToFit().frame(height: 110)
+                                Image(uiImage: images[i]).resizable().scaledToFit().frame(height: 90)
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                     .overlay(alignment: .topTrailing) {
                                         Button { images.remove(at: i) } label: {
@@ -133,43 +131,36 @@ struct HomeView: View {
                         }
                     }
                 }
-                Text("図面全体を真上から撮ってください。数字が小さい図面は、部分のアップ写真を足すと精度が上がります(最大4枚)。以前に抜いた実物の板の写真があれば一緒に入れると、板の分け方が正確になります。")
-                    .font(.footnote).foregroundStyle(.secondary)
-                // v5.0.65: 今日の読み取り枚数と、撮らなくても試せる見本の図面(金額・今月/先月の枚数は設定に移した)
+                // v5.0.65: 今日の読み取り枚数と、撮らなくても試せる見本の図面(1行に詰めた)
                 HomeSampleAndCost(showSample: $showSample, disabled: running)
             }
+            .listRowSeparator(.hidden)
 
-            // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
+            // ② 種類と前提
             Section {
+                StepRow(number: 2, title: "種類と前提", help: kindHelp)
+                // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
                 ReadKindPicker(kindRaw: $kindRaw)
-                // v5.0.10: 「自動・速い・正確」の切り替えは外した。どの種類も「正確」で読む(平板だけ速め)
-            } header: {
-                Text("図面の種類")
-            } footer: {
-                if !readHint.isEmpty { Text(readHint) }
-            }
-
-            // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
-            Section {
+                // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
                 TextField(kind == .assembly
-                          ? "例: 部品は2種類。曲げ板1枚と、側面に付く三角のリブ1枚"
-                          : "例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
-                    .lineLimit(2...6)
-                // v4.1: 定型文・よく使う文・見本
-                TemplateBar(set: .hints(kind), text: $hints)
-            } header: {
-                // v5.0.12: 説明は見出しのすぐ下に
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("前提(わかれば・空でもOK)")
-                    Text("わかっていることを入力すると、より正確に読み取れます(1行に1つずつ)。")
-                        .font(.caption).fontWeight(.regular).textCase(nil)
+                          ? "前提(空でもOK) 例: 部品は2種類。曲げ板1枚と三角のリブ1枚"
+                          : "前提(空でもOK) 例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
+                    .lineLimit(1...6)
+                // v4.1: 定型文・よく使う文・見本(v5.0.89: 折りたたみ)
+                DisclosureGroup(isExpanded: $showTemplates) {
+                    TemplateBar(set: .hints(kind), text: $hints)
+                } label: {
+                    Label("定型文・見本・よく使う文", systemImage: "text.badge.plus")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(Theme.goldText)
                 }
+                .tint(Theme.gold)
             }
+            .listRowSeparator(.hidden)
 
+            // ③ 読む(初期値: Claudeで読む)
             Section {
-                // v5.0.11: 写真が無いときも薄くしない(押すと「先に写真を入れて」と出す)。金色の大きなボタン
-                // v5.0.66: 「読み取る」は続けて押せる。読み取り中(または順番待ちがある)ときに押すと、
-                //  その写真は順番待ちに入り、終わった順に1件ずつ自動で読む(別の「順番待ち」ボタンは外した)
+                StepRow(number: 3, title: inAppAIOn ? "読み取る" : "Claudeで読む", help: readHelp)
                 if running {
                     HStack(spacing: 8) {
                         SpinningGear(size: 36, color: Theme.gold)
@@ -177,146 +168,91 @@ struct HomeView: View {
                             .lineLimit(2).minimumScaleFactor(0.7)
                     }
                 }
-                Button {
-                    readPressed()
-                } label: {
-                    HStack(spacing: 10) {
-                        // v5.0.20: 押す順の番号「3」(金のボタンの上はボルドーの丸)
-                        StepBadge(text: "3", style: .onGold)
-                        Text(readButtonTitle)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
+                HStack(spacing: 8) {
+                    // v5.0.66: 「読み取る」は続けて押せる(読み取り中に押すと順番待ちへ)
+                    Button {
+                        readPressed()
+                    } label: {
+                        HStack(spacing: 10) {
+                            StepBadge(text: "3", style: .onGold)
+                            Text(readButtonTitle)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                        }
+                        .goldWideButton()
                     }
-                    .goldWideButton()
+                    .buttonStyle(.smPress)
+                    // v4.2: 読み取りが終わったら音で知らせる(v5.0.89: 横の小さなベルのボタンに)
+                    Button {
+                        chimeOn.toggle()
+                        if chimeOn { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
+                    } label: {
+                        Image(systemName: chimeOn ? "bell.fill" : "bell.slash")
+                            .frame(minHeight: 58)   // 横の金のボタンと同じ高さ
+                            .goldOutlineButton()
+                            .frame(width: 60)
+                    }
+                    .buttonStyle(.smPress)
+                    .accessibilityLabel(chimeOn ? "終わったら音で知らせる(オン)" : "終わっても音を出さない(オフ)")
                 }
-                .buttonStyle(.smPress)
-                .padding(.vertical, 6)   // v5.0.12: ほかの2つのボタンと同じ幅・高さ(カードの中)
-                if running || ReadQueue.shared.activeCount > 0 {
-                    Text("読み取りを待たずに、次の図面を撮って「読み取る」を押せます。終わった順に1件ずつ読みます。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                .padding(.vertical, 4)
                 if let m = queueMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(Theme.goldText)
-                }
-                // v4.2: 読み取りが終わったら音で知らせる(オン・オフ)
-                Toggle(isOn: $chimeOn) {
-                    Label(chimeOn ? "終わったら音で知らせる" : "終わっても音を出さない",
-                          systemImage: chimeOn ? "bell.fill" : "bell.slash")
-                        .font(.subheadline)
-                }
-                .onChange(of: chimeOn) { _, on in
-                    if on { DoneChime.shared.requestPermission(); DoneChime.shared.preview() }
                 }
                 if let e = errorText {
                     Text(e).foregroundStyle(.red).font(.footnote)
                 }
-            } footer: {
-                if running {
-                    Text("\(kind.label)として、部品の形と表題欄を1回で正確に読みます。受信している文字数が増えていれば正常です。")
+                // v5.0.85: Claudeへ送った図面の状態(やめる)。答えの取り込みは④の「ペースト」1つにまとめた
+                // v5.0.89: 出すものが無いときは、空の行を作らない
+                if inAppAIOn || claudeCenter.hasJob || claudeCenter.message != nil {
+                ClaudeAutoButton(images: images, hints: hints, kind: kind, showPlan: $showPlan,
+                                 showTile: inAppAIOn, showPaste: false,
+                                 onSent: { clearInput() },
+                                 onImported: { id in openID = id })
                 }
             }
+            .listRowSeparator(.hidden)
 
-            // v5.0.64: 順番待ち(まとめて読み取る)
-            ReadQueueSection { id in openID = id }
-
-            // v4.2: Claude(チャット)で読んだ答えを貼り付けて作る(APIの費用がかからない)
+            // ④ 答えを取り込む(Claudeの答えのペースト。前は2か所にあったのを1つにした)
             Section {
-                // v5.0.12: このボタンの使い道の説明
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("読み取りが合わないとき").font(.subheadline.bold())
-                    Text("1. 結果の画面で、違う部品の「指示して読み直す」に一言添えて読み直す")
-                    Text("2. それでも合わなければ、下のボタンで指示文をコピーし、Claudeのアプリに貼り付けて図面の写真を付けて送る(説明を足しながらやり取り)")
-                    Button { showChatGuide = true } label: {
-                        Label("くわしい手順を見る", systemImage: "questionmark.circle")
-                            .font(.footnote.bold())
-                    }
-                    .buttonStyle(.borderless)
-                    .padding(.top, 2)
-                }
-                .font(.footnote)
-                .foregroundStyle(Theme.goldText)
-                // v4.2.6: ① 指示文をコピー → Claudeのアプリで写真と一緒に送る → ② 答えをコピーして戻り、ペーストを押すだけ
-                // v5.0.7: ①を金色の大きなボタンにして目立たせた
-                Button {
-                    UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)  // v5.0.36: 組立品なら組立品の決まりも付ける
-                    pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、「B」の横の「ペースト」を押します。"
-                } label: {
-                    // v5.0.20: 別の方法は A・B。金の縁だけのボタン(本流の 1→2→3 と見分ける)
-                    HStack(spacing: 10) {
-                        StepBadge(text: "A", style: .outline)
-                        Text("Claudeに送る指示文をコピー").lineLimit(1).minimumScaleFactor(0.7)
-                    }
-                    .goldOutlineButton()
-                }
-                .buttonStyle(.smPress)
-                .padding(.vertical, 6)
-                HStack(spacing: 10) {
-                    StepBadge(text: "B", style: .outline)
-                    Text("Claudeの答えをコピーしたら")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Theme.gold)
-                    Spacer()
-                    // v5.0.78: iOSの PasteButton は、この画面の色・重なりの条件で消えたり押せなくなったりしたので、普通のボタンに替えた。
-                    // 押すとiOSの「ペーストを許可」の確認が出る(設定 → SHEET MASTER →「ほかのAppからペースト」を「許可」にすると出なくなる)
-                    Button {
-                        guard let text = UIPasteboard.general.string,
-                              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                            pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
-                            return
-                        }
-                        importFromClipboard(text)
-                    } label: {
-                        // v5.0.79: Label だと文字が消えて縦長の形になったので、アイコンと文字を横に並べて形を固定した
-                        HStack(spacing: 6) {
+                StepRow(number: 4, title: "答えを取り込む", help: pasteHelp,
+                        moreTitle: "くわしい手順を見る", onMore: { showChatGuide = true })
+                HStack(spacing: 8) {
+                    Button { pastePressed() } label: {
+                        HStack(spacing: 8) {
                             Image(systemName: "doc.on.clipboard")
-                            Text("ペースト").lineLimit(1)
+                            Text("ペースト").lineLimit(1).minimumScaleFactor(0.7)
                         }
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Color.black)
-                        .fixedSize()
-                        .padding(.horizontal, 16)
-                        .frame(height: 40)
-                        .background(Capsule().fill(Theme.gold))
+                        .goldWideButton()
                     }
-                    .buttonStyle(.borderless)
-                    .fixedSize()
-                    .layoutPriority(1)
+                    .buttonStyle(.smPress)
+                    Button {
+                        UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)  // v5.0.36: 組立品なら組立品の決まりも付ける
+                        pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、「ペースト」を押します。"
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.on.doc")
+                            Text("指示文コピー").lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                        .frame(minHeight: 58)   // 横の金のボタンと同じ高さ
+                        .goldOutlineButton()
+                    }
+                    .buttonStyle(.smPress)
                 }
+                .padding(.vertical, 4)
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
                 }
             }
+            .listRowSeparator(.hidden)
 
-            // v5.0.24: パソコンからDXFの取り込みは、Claudeの枠から切り離して別の枠にした
-            Section {
-                // v5.0.7: 「貼り付け画面を開く」は外した。ペーストのあとで「図面の写真を付けますか?」と聞く
-                // v5.0.14: 取り込みの簡単な説明
-                // v5.0.15: メールの添付からも取り込める
-                Text("パソコンからDXFの取り込み\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき: 下のボタンで選ぶ(iCloud・OneDrive・Googleドライブも可)\n・複数のDXFはZIPにまとめると、1回で全部取り込めます")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.goldText)
-                // v4.2.4: パソコンで作ったDXFを取り込んで、1件の図面として表示する
-                Button { importingDXF = true } label: {
-                    Label("パソコンで作ったDXFを取り込む", systemImage: "square.and.arrow.down")
-                        .font(.subheadline.bold())
-                        .frame(maxWidth: .infinity)
-                }
-                // v5.0.22: 立体のボタンに
-                .buttonStyle(.smRaised)
-                .padding(.vertical, 4)
-                if let m = dxfMessage {
-                    Text(m).font(.caption.bold()).foregroundStyle(.orange)
-                }
-                if let z = zipNote {
-                    Text(z).font(.caption.bold()).foregroundStyle(.orange)
-                }
-            }
-            // v5.0.12: DXFの取り込みの下の長い説明は外した(使い方の画面にある)
+            // v5.0.64: 順番待ち(図面があるときだけ出る)
+            ReadQueueSection { id in openID = id }
 
-            // v4.5.2: メールで送る(日付ごとにまとめて)と送り先の設定
-            // v5.0.31: 一番下から、パソコンで作ったDXFの取り込みのすぐ下に移した
+            // ⑤ DXFを送る・まとめる
             Section {
-                // v5.0.28: 緑のボタンに
+                StepRow(number: 5, title: "DXFを送る・まとめる", help: dxfHelp)
+                // v5.0.28: 日付ごとにまとめてメールで送る(緑のボタン)
                 Button { showDailyMail = true } label: {
                     Label("日付ごとにまとめてメールで送る", systemImage: "paperplane.fill")
                         .font(.headline)
@@ -327,40 +263,50 @@ struct HomeView: View {
                 .buttonStyle(.smRaisedProminent)
                 .tint(MailColors.dark)
                 .foregroundStyle(Color.white)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-                // v5.0.32: 保存したDXFを条件で探して、まとめて送る
-                // v5.0.33: 立体の金のボタンにして、上の緑のボタンと少し離す
+                // v5.0.32: 保存したDXFを条件で探して、まとめて送る(金のボタン)
                 Button { showFinder = true } label: {
                     GoldWideButtonLabel(title: "DXFを探してまとめて送る", systemImage: "magnifyingglass")
                 }
                 .buttonStyle(.smPress)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 6, trailing: 0))
-                NavigationLink {
-                    MailSettingsView()
-                } label: {
-                    Label("メール送信の設定(送り先・オン/オフ)", systemImage: "envelope.fill")
+                .padding(.vertical, 2)
+                // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る(2つ並べた)
+                HStack(spacing: 8) {
+                    Button { showBatchExport = true } label: {
+                        GoldTile(title: "材質・板厚ごと", systemImage: "square.stack.3d.up", height: 84)
+                    }
+                    .buttonStyle(.smPress)
+                    Button { showSavedDXF = true } label: {
+                        GoldTile(title: "保存したDXF", systemImage: "doc.viewfinder", height: 84)
+                    }
+                    .buttonStyle(.smPress)
                 }
-            } header: {
-                Text("メールで送る")
-            } footer: {
-                Text("DXFは作った日ごとのフォルダにも入ります。1日〜2日分をためて、日付を選んで1通のメールでまとめて送れます。")
+                .padding(.vertical, 2)
+                // v4.2.4: パソコンで作ったDXFの取り込みと、メール送信の設定(小さなボタンを1行に)
+                HStack(spacing: 8) {
+                    Button { importingDXF = true } label: {
+                        Label("DXFを取り込む", systemImage: "square.and.arrow.down")
+                            .font(.subheadline.bold())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.smRaised)
+                    Button { showMailSettings = true } label: {
+                        Label("メール設定", systemImage: "envelope.fill")
+                            .font(.subheadline.bold())
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.smRaised)
+                }
+                .padding(.vertical, 2)
+                if let m = dxfMessage {
+                    Text(m).font(.caption.bold()).foregroundStyle(.orange)
+                }
+                if let z = zipNote {
+                    Text(z).font(.caption.bold()).foregroundStyle(.orange)
+                }
             }
-
-            // v4.0: 材質・板厚ごとにまとめて出す/保存したDXFを見る
-            Section {
-                NavigationLink {
-                    BatchExportView()
-                } label: {
-                    Label("材質・板厚ごとにまとめて出す", systemImage: "square.stack.3d.up")
-                }
-                NavigationLink {
-                    SavedDXFListView()
-                } label: {
-                    Label("保存したDXFを見る", systemImage: "doc.viewfinder")
-                }
-            }
+            .listRowSeparator(.hidden)
 
             // v4.0: これまでの図面(検索・未加工/加工済み・10件ずつ)。別の小さな画面部品にした
             DrawingListSections(searchText: $searchText, pendingLimit: $pendingLimit, doneLimit: $doneLimit)
@@ -371,6 +317,7 @@ struct HomeView: View {
             doneLimit = 10
         }
         .contentMargins(.top, 0, for: .scrollContent) // v5.0.7: 上の余白を詰める
+        .listSectionSpacing(10) // v5.0.89: 段と段の間を詰める(詰めすぎない)
         .smScreen() // v3.9: アマダの赤の背景
         // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
         .navigationTitle("SHEET MASTER")
@@ -533,6 +480,9 @@ struct HomeView: View {
         }
         .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
         .navigationDestination(isPresented: $showFinder) { DXFFinderView() }
+        .navigationDestination(isPresented: $showBatchExport) { BatchExportView() }
+        .navigationDestination(isPresented: $showSavedDXF) { SavedDXFListView() }
+        .navigationDestination(isPresented: $showMailSettings) { MailSettingsView() }
         .navigationDestination(item: $openID) { id in
             ResultView(drawingID: id)
         }
@@ -540,6 +490,56 @@ struct HomeView: View {
 
     /// v4.4.3: 種類と読み方の目安
     /// v5.0.10: どの種類も「正確」(チャットと同じ指示文)で読む。平板は考える量を減らして速め
+    // MARK: v5.0.89 各段の「説明」で開く文(前は画面に出しっぱなしだった説明)
+
+    private var inputHelp: String {
+        "図面全体を真上から撮ってください。数字が小さい図面は、部分のアップ写真を足すと精度が上がります(最大4枚)。以前に抜いた実物の板の写真があれば一緒に入れると、板の分け方が正確になります。\n「連続で撮る」は 1枚 = 図面1件。"
+        + (inAppAIOn ? "撮った順に自動で読み取ります。" : "撮りためて、3件ずつClaudeで読みます。")
+        + "\n「見本で試す」は、撮らなくても見本の図面で試せます(無料)。"
+    }
+
+    private var kindHelp: String {
+        "図面の種類(平板・曲げ板・組立品)を選びます。前回選んだものを覚えています。\n前提の欄には、わかっていること(板厚・曲げの数・部品の数など)を1行に1つずつ書くと、より正確に読み取れます。空でも読めます。「定型文・見本・よく使う文」から選んで入れることもできます。"
+    }
+
+    private var readHelp: String {
+        var t = readHint
+        t += "\n読み取りを待たずに、次の図面を撮って押せます(順番待ちに入ります)。"
+        t += "\n右のベルのボタンで、終わったときの音のオン・オフを切り替えます(今は\(chimeOn ? "オン" : "オフ")。"
+        return t
+    }
+
+    private var pasteHelp: String {
+        "Claudeの答えをコピーして戻り、「ペースト」を押すと図面が作られます(送った写真は自動で付きます)。\n読み取りが合わないとき:\n1. 結果の画面で、違う部品の「指示して読み直す」に一言添えて読み直す\n2. それでも合わなければ「指示文コピー」を押し、Claudeのアプリに貼り付けて図面の写真を付けて送る(説明を足しながらやり取り)"
+    }
+
+    private var dxfHelp: String {
+        "DXFは作った日ごとのフォルダにも入ります。1日〜2日分をためて、日付を選んで1通のメールでまとめて送れます。「探してまとめて送る」は、会社・材質・板厚・日付・図番などで探して送ります。\nパソコンからDXFの取り込み\n・メールで届いたとき: 添付をタップ → 共有ボタン →「SHEET MASTER」\n・ファイルにあるとき:「DXFを取り込む」で選ぶ(iCloud・OneDrive・Googleドライブも可)\n・複数のDXFはZIPにまとめると、1回で全部取り込めます\n「メール設定」で送り先とオン/オフを決めます。"
+    }
+
+    /// v5.0.89: ペーストは1つにまとめた。Claudeへ送った図面があれば、その写真を付けて取り込む
+    @MainActor private func pastePressed() {
+        pasteMessage = nil
+        let center = ClaudeAutoCenter.shared
+        if center.hasJob || center.hasBatch {
+            if let id = center.importAnswer(store: store) {
+                openID = id
+            } else {
+                if center.message == AIAccessError.needPlan.localizedDescription { showPlan = true }
+                // 知らせは④のボタンの下に出す
+                pasteMessage = center.message
+                center.message = nil
+            }
+            return
+        }
+        guard let text = UIPasteboard.general.string,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
+            return
+        }
+        importFromClipboard(text)
+    }
+
     private var readHint: String {
         if !inAppAIOn {
             return kind == .assembly
@@ -920,6 +920,48 @@ struct StepHeader: View {
                 .overlay(Circle().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.7), .clear], startPoint: .top, endPoint: .center), lineWidth: 1))
                 .shadow(color: .black.opacity(0.45), radius: 2, y: 2)
             Text(title).font(.title3.bold()).foregroundStyle(.white)
+        }
+    }
+}
+
+/// v5.0.89: 段の見出し(今までの番号の丸+題)と、右の「説明」ボタン。押すと説明が開く
+struct StepRow: View {
+    let number: Int
+    let title: String
+    let help: String
+    var moreTitle: String? = nil
+    var onMore: (() -> Void)? = nil
+    @State private var open = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                StepHeader(number: number, title: title)
+                Spacer(minLength: 6)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
+                } label: {
+                    Label(open ? "閉じる" : "説明", systemImage: open ? "chevron.up" : "info.circle")
+                        .font(.caption.bold())
+                        .lineLimit(1)
+                }
+                .buttonStyle(.smRaised)
+            }
+            if open {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(help)
+                        .font(.footnote)
+                        .foregroundStyle(Theme.goldText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let moreTitle, let onMore {
+                        Button(action: onMore) {
+                            Label(moreTitle, systemImage: "questionmark.circle").font(.footnote.bold())
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                .transition(.opacity)
+            }
         }
     }
 }
@@ -1558,6 +1600,8 @@ struct GoldTile: View {
     /// v5.0.68: 横長の形(連続で撮る用)。アイコンを左に、説明を文字の下に出す
     var subtitle: String? = nil
     var wide = false
+    /// v5.0.89: 縦の大きさ(3つ並べるときは少し低く。見た目は同じ)
+    var height: CGFloat? = nil
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
@@ -1595,7 +1639,7 @@ struct GoldTile: View {
             }
         }
         .foregroundStyle(Theme.goldLight)
-        .frame(maxWidth: .infinity, minHeight: wide ? 88 : 128)
+        .frame(maxWidth: .infinity, minHeight: wide ? 88 : (height ?? 128))
         .background(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(LinearGradient(colors: [Theme.tileTop, Theme.tileBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -1985,6 +2029,8 @@ struct ClaudeAutoButton: View {
     @Binding var showPlan: Bool
     /// v5.0.88: 「Claudeで読む」の大きなボタンを出すか(アプリ内のAIがオフのときは③が同じ働きなので出さない)
     var showTile = true
+    /// v5.0.89: 答えのペーストのボタンを出すか(最初の画面では④の「ペースト」1つにまとめた)
+    var showPaste = true
     var onSent: () -> Void = {}
     let onImported: (UUID) -> Void
     @State private var localMessage: String?
@@ -1999,7 +2045,7 @@ struct ClaudeAutoButton: View {
                 }
                 .buttonStyle(.smPress)
             }
-            if center.hasJob {
+            if center.hasJob && showPaste {
                 Button {
                     if let id = center.importAnswer(store: store) {
                         onImported(id)
@@ -2018,6 +2064,8 @@ struct ClaudeAutoButton: View {
                     .background(Capsule().fill(Theme.gold))
                 }
                 .buttonStyle(.borderless)
+            }
+            if center.hasJob {
                 HStack {
                     Text(center.hasBatch ? "まとめて送った\(center.batchJobIDs.count)件の答えも、ここで取り込めます"
                                          : "送った写真は覚えています(取り込むと自動で付きます)")

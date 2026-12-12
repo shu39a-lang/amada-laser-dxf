@@ -251,11 +251,9 @@ struct ReadQueueSection: View {
 
     var body: some View {
         // v5.0.67: 「連続で撮る」「読み取る」で入れた図面を、待ち・読み取り中・できた まで1つの枠で見る
+        // v5.0.89: 図面が無いときは枠ごと出さない(説明は①の「説明」に移した)
+        if !queue.jobs.isEmpty {
         Section {
-            if queue.jobs.isEmpty {
-                Text("「連続で撮る」で撮った図面や、読み取り中に「読み取る」を押した図面が、撮った順にここへ並びます。上から順に1件ずつ読み、できたものから「開く」で確認できます。")
-                    .font(.footnote).foregroundStyle(.secondary)
-            } else {
                 summary
                 // v5.0.88: アプリ内のAIを使わないときは、待っている図面を3件ずつClaudeで読む
                 if !inAppAIOn {
@@ -268,7 +266,6 @@ struct ReadQueueSection: View {
                     Button("終わった分を一覧から消す") { queue.removeFinished() }
                         .font(.footnote)
                 }
-            }
         } header: {
             Text("順番待ち・できた図面")
         } footer: {
@@ -282,6 +279,7 @@ struct ReadQueueSection: View {
         }
         .sheet(item: $editing) { job in
             QueueJobEditSheet(job: job)
+        }
         }
     }
 
@@ -776,13 +774,14 @@ struct HomeSampleAndCost: View {
     @Binding var showSample: Bool
     let disabled: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        // v5.0.89: 今日の枚数と「見本で試す」を1行に詰めた(ボタンの見た目は同じ立体のボタン)
+        HStack(spacing: 10) {
             // v5.0.65: 金額(今月のAI費用など)は設定の「AIの費用(目安)」だけに出す
             TodayPhotoRow()
             Button { showSample = true } label: {
-                Label("見本の図面で試す(無料)", systemImage: "doc.richtext")
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity)
+                Label("見本で試す(無料)", systemImage: "doc.richtext")
+                    .font(.caption.bold())
+                    .lineLimit(1)
             }
             .buttonStyle(.smRaised)
             .disabled(disabled)
