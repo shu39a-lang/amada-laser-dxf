@@ -72,6 +72,8 @@ struct HomeView: View {
     @State private var showSavedDXF = false
     @State private var showMailSettings = false
     @State private var claudeCenter = ClaudeAutoCenter.shared
+    /// v5.0.90: 前提の欄の入力中か(ほかを触ったらキーボードを下げる)
+    @FocusState private var hintsFocused: Bool
 
     var body: some View {
         List {
@@ -146,6 +148,7 @@ struct HomeView: View {
                           ? "前提(空でもOK) 例: 部品は2種類。曲げ板1枚と三角のリブ1枚"
                           : "前提(空でもOK) 例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
                     .lineLimit(1...6)
+                    .focused($hintsFocused)
                 // v4.1: 定型文・よく使う文・見本(v5.0.89: 折りたたみ)
                 DisclosureGroup(isExpanded: $showTemplates) {
                     TemplateBar(set: .hints(kind), text: $hints)
@@ -227,6 +230,7 @@ struct HomeView: View {
                     }
                     .buttonStyle(.smPress)
                     Button {
+                        hintsFocused = false
                         UIPasteboard.general.string = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)  // v5.0.36: 組立品なら組立品の決まりも付ける
                         pasteMessage = "指示文をコピーしました。Claudeのアプリに貼り付け、図面の写真を付けて送ってください。答えが出たらコピーして戻り、「ペースト」を押します。"
                     } label: {
@@ -318,6 +322,21 @@ struct HomeView: View {
         }
         .contentMargins(.top, 0, for: .scrollContent) // v5.0.7: 上の余白を詰める
         .listSectionSpacing(10) // v5.0.89: 段と段の間を詰める(詰めすぎない)
+        // v5.0.90: 画面を動かしたら、キーボードを下げる
+        .scrollDismissesKeyboard(.immediately)
+        // v5.0.90: 前提の欄以外のボタンや種類を選んだら、キーボードを下げる
+        .onChange(of: kindRaw) { _, _ in hintsFocused = false }
+        .onChange(of: showCamera) { _, _ in hintsFocused = false }
+        .onChange(of: showContinuous) { _, _ in hintsFocused = false }
+        .onChange(of: showSample) { _, _ in hintsFocused = false }
+        .onChange(of: showDailyMail) { _, _ in hintsFocused = false }
+        .onChange(of: showFinder) { _, _ in hintsFocused = false }
+        .onChange(of: showBatchExport) { _, _ in hintsFocused = false }
+        .onChange(of: showSavedDXF) { _, _ in hintsFocused = false }
+        .onChange(of: showMailSettings) { _, _ in hintsFocused = false }
+        .onChange(of: importingDXF) { _, _ in hintsFocused = false }
+        .onChange(of: openID) { _, _ in hintsFocused = false }
+        .onChange(of: picks) { _, _ in hintsFocused = false }
         .smScreen() // v3.9: アマダの赤の背景
         // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
         .navigationTitle("SHEET MASTER")
@@ -325,6 +344,11 @@ struct HomeView: View {
         .toolbar {
             // v3.9: 右上に「使い方」(使う段取り・注意点・送るときの注意)
             ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            // v5.0.90: キーボードの上に「完了」(押すとキーボードを下げる)
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完了") { hintsFocused = false }.bold()
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { showHelp = true } label: {
                     HStack(spacing: 3) {
@@ -519,6 +543,7 @@ struct HomeView: View {
 
     /// v5.0.89: ペーストは1つにまとめた。Claudeへ送った図面があれば、その写真を付けて取り込む
     @MainActor private func pastePressed() {
+        hintsFocused = false
         pasteMessage = nil
         let center = ClaudeAutoCenter.shared
         if center.hasJob || center.hasBatch {
@@ -736,6 +761,7 @@ struct HomeView: View {
 
     /// v5.0.66: 何も読んでいなければすぐ読む。読み取り中なら順番待ちに入れる
     @MainActor private func readPressed() {
+        hintsFocused = false
         guard !images.isEmpty else {
             errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
             return
@@ -2067,11 +2093,12 @@ struct ClaudeAutoButton: View {
             }
             if center.hasJob {
                 HStack {
-                    Text(center.hasBatch ? "まとめて送った\(center.batchJobIDs.count)件の答えも、ここで取り込めます"
-                                         : "送った写真は覚えています(取り込むと自動で付きます)")
+                    // v5.0.90: 意味が分かりにくかったので言い方を直した(「やめる」→「取り消す」)
+                    Text(center.hasBatch ? "Claudeの答え待ち(\(center.batchJobIDs.count)件)。答えをコピーして「ペースト」を押すと、送った写真付きで取り込みます"
+                                         : "Claudeの答え待ち。答えをコピーして「ペースト」を押すと、送った写真付きで取り込みます")
                         .font(.caption).foregroundStyle(Theme.goldText)
                     Spacer()
-                    Button("やめる") { center.cancel(store: store); if center.hasBatch { center.cancelBatch() } }
+                    Button("取り消す") { center.cancel(store: store); if center.hasBatch { center.cancelBatch() } }
                         .font(.caption.bold())
                         .buttonStyle(.borderless)
                         .foregroundStyle(Theme.goldText)
