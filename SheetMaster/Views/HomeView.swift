@@ -74,8 +74,6 @@ struct HomeView: View {
     @State private var claudeCenter = ClaudeAutoCenter.shared
     /// v5.0.90: 前提の欄の入力中か(ほかを触ったらキーボードを下げる)
     @FocusState private var hintsFocused: Bool
-    /// v5.0.100: Claudeから戻ったら、コピーした答えを自動で取り込む
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
@@ -224,6 +222,8 @@ struct HomeView: View {
                     // v5.0.93: 「指示文コピー」は外した(③の「Claudeで読む」で写真と指示文が一緒に送られるため)
                 }
                 .padding(.vertical, 4)
+                // v5.0.100: Claudeで答えをコピーして戻ったら、自動でペーストして図面を表示する
+                .background(ReturnWatcher(onActive: autoImportOnReturn))
                 // v5.0.96: 「最後まで出てからコピー」の案内は、画面ではなく Claude の答えの最初と最後に出す(Prompts.copyNotice)
                 if let m = pasteMessage {
                     Text(m).font(.caption.bold()).foregroundStyle(.orange)
@@ -305,10 +305,6 @@ struct HomeView: View {
         .scrollDismissesKeyboard(.immediately)
         // v5.0.90: 前提の欄以外のボタンや種類を選んだら、キーボードを下げる
         .onChange(of: kindRaw) { _, _ in hintsFocused = false }
-        // v5.0.100: Claudeで答えをコピーして戻ったら、自動でペーストして図面を表示する
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { autoImportOnReturn() }
-        }
         .onChange(of: showCamera) { _, _ in hintsFocused = false }
         .onChange(of: showContinuous) { _, _ in hintsFocused = false }
         .onChange(of: showSample) { _, _ in hintsFocused = false }
@@ -2202,5 +2198,19 @@ struct ClaudeShareHost: ViewModifier {
             }
             .presentationDetents([.medium, .large])
         }
+    }
+}
+
+
+// MARK: - v5.0.100 アプリに戻ったことを知らせる(最初の画面の式が重くなりすぎないよう、小さな部品に分けた)
+struct ReturnWatcher: View {
+    @Environment(\.scenePhase) private var scenePhase
+    let onActive: @MainActor () -> Void
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { onActive() }
+            }
     }
 }
