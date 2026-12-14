@@ -76,6 +76,182 @@ struct HomeView: View {
     @FocusState private var hintsFocused: Bool
 
     var body: some View {
+        homeWithSheets
+        .modifier(ClaudeShareHost())   // v5.0.88
+        .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
+            Button("同意して読み取る") {
+                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
+                Task { await run() }
+            }
+            Button("やめる", role: .cancel) {}
+        } message: {
+            Text(AIAccess.consentText)
+        }
+        // v5.0.35: ZIPも選べる(中のDXFを全部取り込む)
+        .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType, ZipDXF.contentType],
+                      allowsMultipleSelection: true) { result in
+            importDXF(result)
+        }
+        // v5.0.15: 2つ以上選んだときは、まとめるか分けるかを聞く
+        .confirmationDialog("取り込み方を選んでください", isPresented: $askDXFGrouping, titleVisibility: .visible) {
+            Button("1つの図面にまとめる(同じ製品の部品)") {
+                let urls = pendingDXF; pendingDXF = []
+                importDXFFiles(urls, separate: false)
+            }
+            Button("1つずつ別の図面にする(違う製品)") {
+                let urls = pendingDXF; pendingDXF = []
+                importDXFFiles(urls, separate: true)
+            }
+            Button("やめる", role: .cancel) { pendingDXF = [] }
+        } message: {
+            Text("DXFを\(pendingDXF.count)個選びました。")
+        }
+        // v5.0.15: メールの添付などから「共有 → SHEET MASTER」で開かれたDXFを取り込む
+        .onOpenURL { url in
+            let ext = url.pathExtension.lowercased()
+            if ext == "dxf" {
+                importDXFFiles([url], separate: false)
+            } else if ext == "zip" {
+                // v5.0.35: メールのZIP → 共有 → SHEET MASTER。中のDXFを全部取り込む
+                importDXF(.success([url]))
+            }
+        }
+        // v5.0.91: 送った写真も①の写真も無いときだけ、図面の写真を選ぶ・撮る(写真は必ず付ける。付けずに進むは無し)
+        .confirmationDialog("図面の写真を付けてください", isPresented: $askPastePhoto, titleVisibility: .visible) {
+            // 確認の表示が閉じきってから開く(すぐ開くと出ないことがある)
+            Button("写真を選ぶ") {
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 350_000_000)
+                    pastePhotoPicker = true
+                }
+            }
+            if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                Button("撮る") {
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 350_000_000)
+                        pasteCamera = true
+                    }
+                }
+            }
+            Button("やめる", role: .cancel) { pendingPasted = nil }
+        } message: {
+            Text("この答えに付ける図面の写真が見つかりません。図面の写真を選ぶか撮ってください(結果の画面で見比べに使います)。")
+        }
+        .photosPicker(isPresented: $pastePhotoPicker, selection: $pastePhotoPick, matching: .images)
+        .onChange(of: pastePhotoPick) { _, item in
+            guard let item else { return }
+            pastePhotoLoading = true
+            pastePhotoPick = nil
+            Task { @MainActor in
+                var picked: [UIImage] = []
+                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { picked = [img] }
+                pastePhotoLoading = false
+                finishPasted(with: picked)
+            }
+        }
+        .onChange(of: pastePhotoPicker) { _, shown in
+            // 写真を選ばずに閉じたときは、取り込みをやめる(v5.0.91: 写真なしでは作らない)
+            guard !shown else { return }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                if pendingPasted != nil && pastePhotoPick == nil && !pastePhotoLoading { finishPasted(with: []) }
+            }
+        }
+        .sheet(isPresented: $pasteCamera) {
+            CameraPicker { img in
+                Task { @MainActor in finishPasted(with: img.map { [$0] } ?? []) }
+            }
+            .ignoresSafeArea()
+        }
+        .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
+        .navigationDestination(isPresented: $showFinder) { DXFFinderView() }
+        .navigationDestination(isPresented: $showBatchExport) { BatchExportView() }
+        .navigationDestination(isPresented: $showSavedDXF) { SavedDXFListView() }
+        .navigationDestination(isPresented: $showMailSettings) { MailSettingsView() }
+        .navigationDestination(item: $openID) { id in
+            ResultView(drawingID: id)
+        }
+    }
+
+    /// v5.0.100: 最初の画面の式が長すぎてビルドが止まるため、3つに分けた(中身は今まで通り)
+    private var homeWithSheets: some View {
+        homeList
+        .smScreen() // v3.9: アマダの赤の背景
+        // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
+        .navigationTitle("SHEET MASTER")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // v3.9: 右上に「使い方」(使う段取り・注意点・送るときの注意)
+            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
+            // v5.0.90: キーボードの上に「完了」(押すとキーボードを下げる)
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("完了") { hintsFocused = false }.bold()
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { showHelp = true } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "questionmark.circle")
+                        Text("使い方").font(.subheadline.bold())
+                    }
+                }
+                .accessibilityLabel("使い方")
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                    .accessibilityLabel("設定")
+            }
+        }
+        .onAppear { PhotoTally.roll(); checkStorage() }
+        .alert("\(StorageCheck.deviceName)の空きが少なくなっています", isPresented: Binding(
+            get: { storageWarning != nil }, set: { if !$0 { storageWarning = nil } })) {
+            Button("写真を移す") { storageWarning = nil; showDataMove = true }
+            Button("あとで", role: .cancel) { storageWarning = nil }
+        } message: {
+            Text(storageWarning ?? "")
+        }
+        .sheet(isPresented: $showDataMove) {
+            NavigationStack {
+                DataMoveView()
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { showDataMove = false } } }
+            }
+        }
+        .onChange(of: picks) { _, newValue in
+            Task {
+                var out: [UIImage] = []
+                for item in newValue {
+                    if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { out.append(img) }
+                }
+                images = Array(out.prefix(4))
+            }
+        }
+        .sheet(isPresented: $showCamera) {
+            CameraPicker { img in if let img { images.append(img) } }
+                .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack { SettingsView() }
+        }
+        .sheet(isPresented: $showChatGuide) {
+            NavigationStack { ChatGuideView() }
+        }
+        .sheet(isPresented: $showHelp) {
+            NavigationStack { HelpView() }
+        }
+        .sheet(isPresented: $showPlan) {
+            NavigationStack { PlanView(showsClose: true) }
+        }
+        // v5.0.64: 見本の図面・順番待ちの同意(別の小さな部品にして、この画面の式を軽くする)
+        .modifier(HomeExtrasSheets(showSample: $showSample, askQueueConsent: $askQueueConsent,
+                                   onOpen: { id in openID = id },
+                                   onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue },
+                                   onQueueConsent: {
+                                       if pendingContinuous { pendingContinuous = false; showContinuous = true } else { enqueue() }
+                                   }))
+        .fullScreenCover(isPresented: $showContinuous) {
+            ContinuousCameraView()
+        }
+    }
+
+    private var homeList: some View {
         List {
             // v5.0.1: アプリ名(金色のセリフ体)とサブタイトル。版の表示は設定の画面へ移した
             // v5.0.7: 上の余白を詰めた(名前を区切りの見出しに入れ、一覧の上の余白を0にした)。
@@ -316,174 +492,8 @@ struct HomeView: View {
         .onChange(of: importingDXF) { _, _ in hintsFocused = false }
         .onChange(of: openID) { _, _ in hintsFocused = false }
         .onChange(of: picks) { _, _ in hintsFocused = false }
-        .smScreen() // v3.9: アマダの赤の背景
-        // v5.0.1: 名前は画面の上の大きな金色の文字で出す(上の帯には出さない。戻るボタンの名前には使う)
-        .navigationTitle("SHEET MASTER")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // v3.9: 右上に「使い方」(使う段取り・注意点・送るときの注意)
-            ToolbarItem(placement: .principal) { Color.clear.frame(width: 1, height: 1) }
-            // v5.0.90: キーボードの上に「完了」(押すとキーボードを下げる)
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("完了") { hintsFocused = false }.bold()
-            }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { showHelp = true } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "questionmark.circle")
-                        Text("使い方").font(.subheadline.bold())
-                    }
-                }
-                .accessibilityLabel("使い方")
-                Button { showSettings = true } label: { Image(systemName: "gearshape") }
-                    .accessibilityLabel("設定")
-            }
-        }
-        .onAppear { PhotoTally.roll(); checkStorage() }
-        .alert("\(StorageCheck.deviceName)の空きが少なくなっています", isPresented: Binding(
-            get: { storageWarning != nil }, set: { if !$0 { storageWarning = nil } })) {
-            Button("写真を移す") { storageWarning = nil; showDataMove = true }
-            Button("あとで", role: .cancel) { storageWarning = nil }
-        } message: {
-            Text(storageWarning ?? "")
-        }
-        .sheet(isPresented: $showDataMove) {
-            NavigationStack {
-                DataMoveView()
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { showDataMove = false } } }
-            }
-        }
-        .onChange(of: picks) { _, newValue in
-            Task {
-                var out: [UIImage] = []
-                for item in newValue {
-                    if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { out.append(img) }
-                }
-                images = Array(out.prefix(4))
-            }
-        }
-        .sheet(isPresented: $showCamera) {
-            CameraPicker { img in if let img { images.append(img) } }
-                .ignoresSafeArea()
-        }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack { SettingsView() }
-        }
-        .sheet(isPresented: $showChatGuide) {
-            NavigationStack { ChatGuideView() }
-        }
-        .sheet(isPresented: $showHelp) {
-            NavigationStack { HelpView() }
-        }
-        .sheet(isPresented: $showPlan) {
-            NavigationStack { PlanView(showsClose: true) }
-        }
-        // v5.0.64: 見本の図面・順番待ちの同意(別の小さな部品にして、この画面の式を軽くする)
-        .modifier(HomeExtrasSheets(showSample: $showSample, askQueueConsent: $askQueueConsent,
-                                   onOpen: { id in openID = id },
-                                   onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue },
-                                   onQueueConsent: {
-                                       if pendingContinuous { pendingContinuous = false; showContinuous = true } else { enqueue() }
-                                   }))
-        .fullScreenCover(isPresented: $showContinuous) {
-            ContinuousCameraView()
-        }
-        .modifier(ClaudeShareHost())   // v5.0.88
-        .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
-            Button("同意して読み取る") {
-                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-                Task { await run() }
-            }
-            Button("やめる", role: .cancel) {}
-        } message: {
-            Text(AIAccess.consentText)
-        }
-        // v5.0.35: ZIPも選べる(中のDXFを全部取り込む)
-        .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType, ZipDXF.contentType],
-                      allowsMultipleSelection: true) { result in
-            importDXF(result)
-        }
-        // v5.0.15: 2つ以上選んだときは、まとめるか分けるかを聞く
-        .confirmationDialog("取り込み方を選んでください", isPresented: $askDXFGrouping, titleVisibility: .visible) {
-            Button("1つの図面にまとめる(同じ製品の部品)") {
-                let urls = pendingDXF; pendingDXF = []
-                importDXFFiles(urls, separate: false)
-            }
-            Button("1つずつ別の図面にする(違う製品)") {
-                let urls = pendingDXF; pendingDXF = []
-                importDXFFiles(urls, separate: true)
-            }
-            Button("やめる", role: .cancel) { pendingDXF = [] }
-        } message: {
-            Text("DXFを\(pendingDXF.count)個選びました。")
-        }
-        // v5.0.15: メールの添付などから「共有 → SHEET MASTER」で開かれたDXFを取り込む
-        .onOpenURL { url in
-            let ext = url.pathExtension.lowercased()
-            if ext == "dxf" {
-                importDXFFiles([url], separate: false)
-            } else if ext == "zip" {
-                // v5.0.35: メールのZIP → 共有 → SHEET MASTER。中のDXFを全部取り込む
-                importDXF(.success([url]))
-            }
-        }
-        // v5.0.91: 送った写真も①の写真も無いときだけ、図面の写真を選ぶ・撮る(写真は必ず付ける。付けずに進むは無し)
-        .confirmationDialog("図面の写真を付けてください", isPresented: $askPastePhoto, titleVisibility: .visible) {
-            // 確認の表示が閉じきってから開く(すぐ開くと出ないことがある)
-            Button("写真を選ぶ") {
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 350_000_000)
-                    pastePhotoPicker = true
-                }
-            }
-            if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                Button("撮る") {
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 350_000_000)
-                        pasteCamera = true
-                    }
-                }
-            }
-            Button("やめる", role: .cancel) { pendingPasted = nil }
-        } message: {
-            Text("この答えに付ける図面の写真が見つかりません。図面の写真を選ぶか撮ってください(結果の画面で見比べに使います)。")
-        }
-        .photosPicker(isPresented: $pastePhotoPicker, selection: $pastePhotoPick, matching: .images)
-        .onChange(of: pastePhotoPick) { _, item in
-            guard let item else { return }
-            pastePhotoLoading = true
-            pastePhotoPick = nil
-            Task { @MainActor in
-                var picked: [UIImage] = []
-                if let d = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: d) { picked = [img] }
-                pastePhotoLoading = false
-                finishPasted(with: picked)
-            }
-        }
-        .onChange(of: pastePhotoPicker) { _, shown in
-            // 写真を選ばずに閉じたときは、取り込みをやめる(v5.0.91: 写真なしでは作らない)
-            guard !shown else { return }
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                if pendingPasted != nil && pastePhotoPick == nil && !pastePhotoLoading { finishPasted(with: []) }
-            }
-        }
-        .sheet(isPresented: $pasteCamera) {
-            CameraPicker { img in
-                Task { @MainActor in finishPasted(with: img.map { [$0] } ?? []) }
-            }
-            .ignoresSafeArea()
-        }
-        .navigationDestination(isPresented: $showDailyMail) { DailyDXFMailView() }
-        .navigationDestination(isPresented: $showFinder) { DXFFinderView() }
-        .navigationDestination(isPresented: $showBatchExport) { BatchExportView() }
-        .navigationDestination(isPresented: $showSavedDXF) { SavedDXFListView() }
-        .navigationDestination(isPresented: $showMailSettings) { MailSettingsView() }
-        .navigationDestination(item: $openID) { id in
-            ResultView(drawingID: id)
-        }
     }
+
 
     /// v4.4.3: 種類と読み方の目安
     /// v5.0.10: どの種類も「正確」(チャットと同じ指示文)で読む。平板は考える量を減らして速め
