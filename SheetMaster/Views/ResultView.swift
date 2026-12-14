@@ -1820,7 +1820,7 @@ enum ClaudeRedo {
         if r.includeCurrent && !d.parts.isEmpty {
             t += "\n【今の答え(参考)】\n```json\n" + ClaudeCorrection.currentJSON(d) + "\n```\n"
         }
-        t += Prompts.copyNotice
+        t += Prompts.copyNoticeManual   // v5.0.100: こちらはボタンで置き換える
         return t
     }
 

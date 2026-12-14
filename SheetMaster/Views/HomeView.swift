@@ -74,6 +74,8 @@ struct HomeView: View {
     @State private var claudeCenter = ClaudeAutoCenter.shared
     /// v5.0.90: 前提の欄の入力中か(ほかを触ったらキーボードを下げる)
     @FocusState private var hintsFocused: Bool
+    /// v5.0.100: Claudeから戻ったら、コピーした答えを自動で取り込む
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         List {
@@ -303,6 +305,10 @@ struct HomeView: View {
         .scrollDismissesKeyboard(.immediately)
         // v5.0.90: 前提の欄以外のボタンや種類を選んだら、キーボードを下げる
         .onChange(of: kindRaw) { _, _ in hintsFocused = false }
+        // v5.0.100: Claudeで答えをコピーして戻ったら、自動でペーストして図面を表示する
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { autoImportOnReturn() }
+        }
         .onChange(of: showCamera) { _, _ in hintsFocused = false }
         .onChange(of: showContinuous) { _, _ in hintsFocused = false }
         .onChange(of: showSample) { _, _ in hintsFocused = false }
@@ -507,7 +513,7 @@ struct HomeView: View {
     }
 
     private var pasteHelp: String {
-        "Claudeの答えをコピーして戻り、「ペースト」を押すと図面が作られます(送った写真は自動で付きます)。\n読み取りが合わないとき:\n1. 結果の画面で、違う部品の「指示して読み直す」に一言添えて読み直す\n2. それでも合わなければ、Claudeの同じチャットで違っている所を書いて送り、新しい答えをコピーしてもう一度「ペースト」を押す"
+        "Claudeの答えをコピーして SHEET MASTER に戻ると、自動でペーストされて図面が作られます(送った写真も自動で付きます)。自動で取り込まれないときは「ペースト」を押してください。\n読み取りが合わないとき:\n1. 結果の画面で、違う部品の「指示して読み直す」に一言添えて読み直す\n2. それでも合わなければ、Claudeの同じチャットで違っている所を書いて送り、新しい答えをコピーしてもう一度「ペースト」を押す"
     }
 
     private var dxfHelp: String {
@@ -515,12 +521,12 @@ struct HomeView: View {
     }
 
     /// v5.0.89: ペーストは1つにまとめた。Claudeへ送った図面があれば、その写真を付けて取り込む
-    @MainActor private func pastePressed() {
+    @MainActor private func pastePressed(given: String? = nil) {
         hintsFocused = false
         pasteMessage = nil
         let center = ClaudeAutoCenter.shared
         if center.hasJob || center.hasBatch {
-            guard let text = PasteGuide.shared.readClipboard() else {
+            guard let text = given ?? PasteGuide.shared.readClipboard() else {
                 pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
                 return
             }
@@ -541,7 +547,7 @@ struct HomeView: View {
             }
             return
         }
-        guard let text = PasteGuide.shared.readClipboard(),
+        guard let text = given ?? PasteGuide.shared.readClipboard(),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             pasteMessage = "コピーされた文字がありません。Claudeの答え(JSON)をコピーしてから「ペースト」を押してください。"
             return
@@ -549,11 +555,29 @@ struct HomeView: View {
         importFromClipboard(text)
     }
 
+    /// v5.0.100: SHEET MASTER に戻ったとき、Claudeへ送った図面の答えがコピーされていれば、自動で取り込んで表示する。
+    ///  ・Claudeへ送った図面(1件・まとめて)を待っているときだけ動く
+    ///  ・コピーの中身が前と同じ(送ったときの指示文・前に取り込んだ答え)なら何もしない(changeCount で見分ける。確認は出ない)
+    ///  ・答えらしくない文字(JSON が無い・指示文)なら何もしない。途中までのコピーは案内を出す
+    ///  ・取り込めなかったときの知らせは「ペースト」の下に出す(ペーストのボタンは予備として残す)
+    @MainActor private func autoImportOnReturn() {
+        let center = ClaudeAutoCenter.shared
+        guard center.hasJob || center.hasBatch else { return }
+        let pb = UIPasteboard.general
+        guard pb.hasStrings else { return }
+        let count = pb.changeCount
+        guard count != ClaudeAuto.sentChangeCount, count != ClaudeAuto.autoReadChangeCount else { return }
+        ClaudeAuto.autoReadChangeCount = count
+        guard let text = PasteGuide.shared.readClipboard(), text.contains("{"),
+              !text.contains(Prompts.chatPromptMarker), !text.contains(ClaudeCorrection.marker) else { return }
+        pastePressed(given: text)
+    }
+
     private var readHint: String {
         if !inAppAIOn {
             return kind == .assembly
                 ? "Claudeのアプリで読みます。組立品は1件ずつ送ってください。"
-                : "Claudeのアプリで読みます。答えをコピーして戻り、「Claudeの答えをペーストして取り込む」を押します。"
+                : "Claudeのアプリで読みます。答えをコピーして SHEET MASTER に戻ると、自動でペーストされて図面が表示されます。"
         }
         switch kind {
         case .flat:
@@ -1037,7 +1061,7 @@ struct HelpView: View {
             "① 図面を入れる: 図面を撮るか、写真を選びます",
             "② 種類と前提: 図面の種類(平板・曲げ板・組立品)を選び、わかっていることを書きます(空でもよい)",
             "③ Claudeで読む: 写真と指示文を Claude のアプリへ送ります",
-            "④ 答えを取り込む: Claude の答えをコピーして戻り、「ペースト」を押します",
+            "④ 答えを取り込む: Claude の答えをコピーして SHEET MASTER に戻ると、自動でペーストされます(取り込まれないときは「ペースト」を押します)",
             "結果の画面で図面と見比べて確かめ、DXFを作ります",
             "⑤ DXFを送る・まとめる: 作ったDXFをメールで送る・探して送る・材質と板厚ごとにまとめる・パソコンのDXFを取り込む",
         ]),
@@ -1057,7 +1081,7 @@ struct HelpView: View {
             "「③ Claudeで読む」を押します。送る先の一覧が出るので、Claude を選びます(写真と指示文が一緒に入っています)",
             "Claude のアプリで送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。Claude は質問をせずに、最初の返事で JSON(データ)を出します",
             "答えが最後まで出終わってから(データの終わりの「```」が出てから)、答えの一番下のコピーのボタン(四角が2つ重なったマーク)を押します。答えが出ている途中で上の方に出るコピーを押すと、途中までしかコピーされず取り込めません。説明文ごとコピーして大丈夫です",
-            "SHEET MASTER に戻り、「④ 答えを取り込む」の「ペースト」を押します。送った図面の写真は自動で付き、結果の画面が開きます",
+            "SHEET MASTER に戻ると、自動でペーストされて結果の画面が開きます(送った図面の写真も自動で付きます)。取り込まれないときは「④ 答えを取り込む」の「ペースト」を押します",
             "答えができたことを知らせてほしいときは、Claude のアプリの設定 → 通知 →「返信」をオンにし、iPhoneの設定 → 通知 → Claude で「通知を許可」と「サウンド」をオンにします。Claude に送ったら SHEET MASTER などほかの画面に移って待つと、答えができたときに Claude から通知(音)が届きます。Claude のアプリを開いて見ている間は通知が出ません。マナーモード中は音が出ず、振動だけになります",
             "答えが合わないときは、Claude の同じチャットで違っている所を書いて送り(例:「部品2の右の穴は左端から50」「曲げは2カ所」)、新しい答えをコピーしてもう一度「ペースト」を押します。結果の画面の「数字で直してClaudeに送り直す」も使えます",
             "初めて「ペースト」を押すと、iOSの「ペーストを許可」が出ます。iPhoneの「設定」→「アプリ」(一番下の方)→「SHEET MASTER」→「ほかのAppからペースト」→「許可」にすると出なくなります(確認が出たときの案内の「設定を開く」からも開けます)",
@@ -1728,7 +1752,7 @@ struct ChatGuideView: View {
         ("Claudeで読む", "「③ Claudeで読む」を押します。送る先の一覧が出るので、Claude を選びます。写真と指示文が一緒に入ります。"),
         ("送る", "Claude のアプリで送信ボタン(上向きの矢印)を押します。答えが出るまで1〜3分待ちます。"),
         ("答えをコピーする", "答えが出終わったら、答えの下にあるコピーのボタン(四角が2つ重なったマーク)を押します。答えの全体がコピーされます。説明文が混ざっていても大丈夫です。"),
-        ("SHEET MASTER に戻って「ペースト」", "SHEET MASTER に戻り、「④ 答えを取り込む」の「ペースト」を押します。送った図面の写真が自動で付き、結果の画面が開きます。"),
+        ("SHEET MASTER に戻る(自動で取り込み)", "SHEET MASTER に戻ると、コピーした答えが自動でペーストされ、結果の画面が開きます。送った図面の写真も自動で付きます。取り込まれないときは「④ 答えを取り込む」の「ペースト」を押します。"),
     ]
 
     var body: some View {
@@ -1786,6 +1810,17 @@ enum ClaudeAuto {
     private static let jobKey = "claudeAutoJob"
     /// v5.0.88: まとめてClaudeに送る図面の数の上限(多いと取り違え・後ろの図面の読み落としが増える)
     static let batchMax = 3
+
+    /// v5.0.100: 送ったときにコピーした指示文の changeCount(戻ったときに、指示文を答えと取り違えないため)
+    static var sentChangeCount: Int {
+        get { UserDefaults.standard.integer(forKey: "claudeSentChangeCount") }
+        set { UserDefaults.standard.set(newValue, forKey: "claudeSentChangeCount") }
+    }
+    /// v5.0.100: 自動で読んだ最後のコピーの changeCount(同じ答えを2回取り込まないため)
+    static var autoReadChangeCount: Int {
+        get { UserDefaults.standard.integer(forKey: "claudeAutoReadChangeCount") }
+        set { UserDefaults.standard.set(newValue, forKey: "claudeAutoReadChangeCount") }
+    }
 
     /// v5.0.97: 送った図面の受付番号(Claude に JSON の "job" へ書き写してもらい、写真を正しい答えに結び付ける)
     static func tag(_ id: UUID) -> String { "SM-" + String(id.uuidString.prefix(6)) }
@@ -1881,6 +1916,7 @@ final class ClaudeAutoCenter {
         let text = ClaudeAuto.prompt(base: base, hints: hints, tag: ClaudeAuto.tag(jobID))
         // 共有の画面で指示文が入らなかったときのために、指示文はコピーもしておく(Claudeの入力欄に貼れる)
         UIPasteboard.general.string = text
+        ClaudeAuto.sentChangeCount = UIPasteboard.general.changeCount   // v5.0.100
         shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
         showShare = true
     }
@@ -1890,7 +1926,7 @@ final class ClaudeAutoCenter {
         showShare = false
         if completed {
             isError = false
-            message = "Claudeで送信してください。答えが出たら答えの下のコピーのボタンを押し、ここに戻って「Claudeの答えをペーストして取り込む」を押します。"
+            message = "Claudeで送信してください。答えが最後まで出たら答えの下のコピーのボタンを押し、SHEET MASTER に戻ると、自動でペーストされて図面が表示されます。"
         } else {
             isError = false
             message = "共有の画面を閉じました。もう一度「Claudeで読む」を押すか、Claudeのアプリで答えをコピーしてから「④ 答えを取り込む」の「ペースト」を押してください。(指示文はコピーしてあるので、Claudeの入力欄に貼り付けても送れます)"
@@ -1934,6 +1970,7 @@ final class ClaudeAutoCenter {
         let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
         let text = Prompts.batchPrompt(base: base, drawings: assign) + Prompts.copyNotice   // v5.0.96
         UIPasteboard.general.string = text
+        ClaudeAuto.sentChangeCount = UIPasteboard.general.changeCount   // v5.0.100
         ReadQueue.shared.markSentToClaude(batchJobIDs)
         shareItems = [text as Any] + images.map { ClaudeAuto.sendable($0) as Any }
         showShare = true
