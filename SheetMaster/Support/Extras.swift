@@ -10,6 +10,104 @@ import SwiftUI
 //  6. 直した所をお手本として使う(Lessons)
 //  8. 問い合わせ(SupportMail)
 
+// MARK: - v5.0.101 角の点検(AIが外形の角を1つ落とした間違いを見つける)
+
+/// 図面の角の指示(2-R10・8-C3 など。Claude の答えの corner_callouts)と、今の外形の角の数を比べる。
+/// 角を1つ落とすと、切り欠きが消えて斜めの線になる。そのときは指示より角が少なくなるか、寸法の無い斜めの線が残る。
+/// 直したあとの外形で毎回数えるので、直せば出なくなる。AIは使わない
+enum CornerCheck {
+    struct Callout: Hashable {
+        var type: CornerType
+        var size: Double
+        var count: Int
+    }
+
+    /// "2-R10" → R10が2、"C10" → C10が1、"2×4-R5" → R5が8。角の指示でなければ nil
+    static func parse(_ text: String) -> Callout? {
+        let t = (text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text)
+            .replacingOccurrences(of: " ", with: "").uppercased()
+        let pattern = "^(?:([0-9]+)[×X*])?(?:([0-9]+)[-−‐ー])?([CR])([0-9]+(?:\\.[0-9]+)?)"
+        guard let re = try? NSRegularExpression(pattern: pattern),
+              let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)) else { return nil }
+        func group(_ i: Int) -> String? {
+            guard let r = Range(m.range(at: i), in: t) else { return nil }
+            return String(t[r])
+        }
+        guard let kind = group(3), let size = Double(group(4) ?? ""), size > 0 else { return nil }
+        let a = Int(group(1) ?? "") ?? 1
+        let b = Int(group(2) ?? "") ?? 1
+        return Callout(type: kind == "C" ? .chamfer : .radius, size: size, count: max(1, a * b))
+    }
+
+    /// 外形にある、その大きさの角の数(C面取りを斜めの辺で、Rを円弧の辺で書いた分も数える)
+    static func count(_ type: CornerType, _ size: Double, in outline: [OutlineVertex]) -> Int {
+        var n = 0
+        for (i, v) in outline.enumerated() {
+            let next = outline[(i + 1) % outline.count]
+            if v.cornerType == type && abs(v.cornerSize - size) < 0.06 { n += 1 }
+            if type == .radius, let arc = v.arcToNext {
+                let dx = v.x - arc.cx
+                let dy = v.y - arc.cy
+                if abs((dx * dx + dy * dy).squareRoot() - size) < 0.1 { n += 1 }
+            }
+            if type == .chamfer, v.arcToNext == nil {
+                let dx = abs(next.x - v.x)
+                let dy = abs(next.y - v.y)
+                if abs(dx - size) < 0.1 && abs(dy - size) < 0.1 { n += 1 }
+            }
+        }
+        return n
+    }
+
+    /// 答えの中の corner_callouts(無い答えでは空)
+    static func callouts(rawJSON: String?) -> [Callout] {
+        guard let data = rawJSON?.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let list = o["corner_callouts"] as? [Any] else { return [] }
+        var out: [Callout] = []
+        for item in list {
+            guard let s = item as? String, let c = parse(s) else { continue }
+            if let i = out.firstIndex(where: { $0.type == c.type && abs($0.size - c.size) < 0.01 }) {
+                out[i].count += c.count
+            } else {
+                out.append(c)
+            }
+        }
+        return out
+    }
+
+    static func issues(_ part: Part) -> [DXFCheck.Issue] {
+        guard let f = part.flat else { return [] }
+        return issues(f)
+    }
+
+    static func issues(_ f: FlatPattern) -> [DXFCheck.Issue] {
+        // 面・前板+側壁で書いた部品は、外形をアプリが組み立てるので対象にしない
+        guard f.faces == nil, f.plate == nil, f.outline.count >= 3 else { return [] }
+        var out: [DXFCheck.Issue] = []
+        for c in callouts(rawJSON: f.rawJSON) {
+            let n = count(c.type, c.size, in: f.outline)
+            guard n < c.count else { continue }
+            let name = (c.type == .chamfer ? "C" : "R") + Fmt.num(c.size)
+            out.append(DXFCheck.Issue(level: .error,
+                                      text: "\(name) の角が足りません(図面の指示は\(c.count)か所、読み取った形は\(n)か所)。切り欠きの角が抜けていないか、図面と見比べてください"))
+        }
+        // 寸法の無い斜めの線(45°は面取りや斜めの辺でよく使うので外す)
+        for (i, v) in f.outline.enumerated() where v.arcToNext == nil {
+            let w = f.outline[(i + 1) % f.outline.count]
+            let dx = abs(w.x - v.x)
+            let dy = abs(w.y - v.y)
+            guard dx > 0.5, dy > 0.5, abs(dx - dy) > 0.5 else { continue }
+            let from = "(\(Fmt.num(v.x)), \(Fmt.num(v.y)))"
+            let to = "(\(Fmt.num(w.x)), \(Fmt.num(w.y)))"
+            out.append(DXFCheck.Issue(level: .warn,
+                                      text: "\(from) から \(to) が斜めの線になっています。図面が斜めでなければ、角が1つ抜けています",
+                                      stop: true))
+        }
+        return out
+    }
+}
+
 // MARK: - 1. DXFの自動チェック
 
 enum DXFCheck {
@@ -18,6 +116,8 @@ enum DXFCheck {
     struct Issue: Hashable {
         var level: Level
         var text: String
+        /// v5.0.101: 注意でも、DXFを作る前に必ず見せる
+        var stop = false
     }
 
     /// 1つの部品の形(DXFに書く線)を機械的に点検する
@@ -142,7 +242,7 @@ enum DXFCheck {
         parts.compactMap { p in
             let b = Geometry.build(part: p, settings: settings)
             guard b.blocking.isEmpty else { return nil }   // 作れない部品は、もともとDXFにならない
-            let i = check(b, thickness: p.thickness)
+            let i = CornerCheck.issues(p) + check(b, thickness: p.thickness)   // v5.0.101: 角の点検
             return i.isEmpty ? nil : PartIssues(part: p, issues: i)
         }
     }

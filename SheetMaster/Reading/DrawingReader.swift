@@ -1563,6 +1563,9 @@ extension DrawingReader {
             let problems = simpleCheck(p, f, kind: kind)
             if !problems.isEmpty { f.uncertain = problems.map { "検算が合いません: " + $0 } + f.uncertain }
             f.rawJSON = J.pretty(p)
+            // v5.0.101: 角の数・寸法の無い斜めの線
+            let corners = CornerCheck.issues(f).map { "角の点検: " + $0.text }
+            if !corners.isEmpty { f.uncertain = corners + f.uncertain }
             part.flat = f
             part.viewHint = Self.parseViewHint(p)  // v5.0.76
             rec.parts.append(part)

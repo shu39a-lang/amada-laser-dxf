@@ -165,7 +165,7 @@ struct ResultView: View {
                     Button {
                         // v5.0.64: 先に形を自動で点検し、「問題」があれば知らせる(注意だけなら、そのまま作る)
                         let found = DXFCheck.checkParts(laser.filter { $0.include }, settings: store.settings)
-                        if found.contains(where: { $0.issues.contains { $0.level == .error } }) {
+                        if found.contains(where: { $0.issues.contains { $0.level == .error || $0.stop } }) {
                             checkResults = found
                         } else {
                             showExport = true
