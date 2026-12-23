@@ -251,6 +251,35 @@ struct HomeView: View {
         }
     }
 
+    /// ② 種類と前提
+    private var kindSection: some View {
+        Section {
+            StepRow(number: 2, title: "種類と前提", help: kindHelp)
+            // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
+            ReadKindPicker(kindRaw: $kindRaw)
+            // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
+            TextField(kind == .assembly
+                      ? "前提(空でもOK) 例: 部品は2種類。曲げ板1枚と三角のリブ1枚"
+                      : "前提(空でもOK) 例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
+                .lineLimit(1...8)
+                .focused($hintsFocused)
+            // v4.1: 定型文・よく使う文・見本(v5.0.89: 折りたたみ)
+            DisclosureGroup(isExpanded: $showTemplates) {
+                TemplateBar(set: .hints(kind), text: $hints)
+            } label: {
+                Label("定型文・見本・よく使う文", systemImage: "text.badge.plus")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.goldText)
+            }
+            .tint(Theme.gold)
+            // v5.0.102: 組立品を選んだときだけ、伝え方の例を折りたたみで出す
+            if kind == .assembly {
+                AssemblyGuide(hints: $hints)
+            }
+        }
+        .listRowSeparator(.hidden)
+    }
+
     private var homeList: some View {
         List {
             // v5.0.1: アプリ名(金色のセリフ体)とサブタイトル。版の表示は設定の画面へ移した
@@ -315,28 +344,8 @@ struct HomeView: View {
             }
             .listRowSeparator(.hidden)
 
-            // ② 種類と前提
-            Section {
-                StepRow(number: 2, title: "種類と前提", help: kindHelp)
-                // v4.1: 図面の種類を選ぶ(種類ごとに読み方を分ける)
-                ReadKindPicker(kindRaw: $kindRaw)
-                // v3.6: 図面の前提を先に伝える(部品の分け方の読み違いを減らす)
-                TextField(kind == .assembly
-                          ? "前提(空でもOK) 例: 部品は2種類。曲げ板1枚と三角のリブ1枚"
-                          : "前提(空でもOK) 例: 板厚は t3。曲げは2回", text: $hints, axis: .vertical)
-                    .lineLimit(1...6)
-                    .focused($hintsFocused)
-                // v4.1: 定型文・よく使う文・見本(v5.0.89: 折りたたみ)
-                DisclosureGroup(isExpanded: $showTemplates) {
-                    TemplateBar(set: .hints(kind), text: $hints)
-                } label: {
-                    Label("定型文・見本・よく使う文", systemImage: "text.badge.plus")
-                        .font(.subheadline.bold())
-                        .foregroundStyle(Theme.goldText)
-                }
-                .tint(Theme.gold)
-            }
-            .listRowSeparator(.hidden)
+            // ② 種類と前提(v5.0.102: 式を軽くするため kindSection に分けた)
+            kindSection
 
             // ③ 読む(初期値: Claudeで読む)
             Section {
@@ -506,7 +515,7 @@ struct HomeView: View {
     }
 
     private var kindHelp: String {
-        "図面の種類(平板・曲げ板・組立品)を選びます。前回選んだものを覚えています。\n前提の欄には、わかっていること(板厚・曲げの数・部品の数など)を1行に1つずつ書くと、より正確に読み取れます。空でも読めます。「定型文・見本・よく使う文」から選んで入れることもできます。"
+        "図面の種類(平板・曲げ板・組立品)を選びます。前回選んだものを覚えています。\n前提の欄には、わかっていること(板厚・曲げの数・部品の数など)を1行に1つずつ書くと、より正確に読み取れます。空でも読めます。「定型文・見本・よく使う文」から選んで入れることもできます。\n組立品を選ぶと、「組立品の伝え方(例つき)」が出ます。"
     }
 
     private var readHelp: String {
@@ -977,6 +986,146 @@ struct StepHeader: View {
                 .shadow(color: .black.opacity(0.45), radius: 2, y: 2)
             Text(title).font(.title3.bold()).foregroundStyle(.white)
         }
+    }
+}
+
+// MARK: - v5.0.102 組立品の伝え方(折りたたみ)
+
+/// 種類で「組立品」を選んだときだけ、②に出す。使う人は板金に詳しいので、
+/// 板の分け方を最初に伝える書き方と、答えが違ったときの直し方を例で見せる
+struct AssemblyGuide: View {
+    @Binding var hints: String
+    @State private var open = false
+    @State private var added = false
+
+    /// ひな形の書きこむ所。これが残っている行は Claude に送らない
+    static let blank = "＿＿"
+
+    static let template = """
+板は全部で＿＿枚
+1枚目(曲げでつながる面): ＿＿
+2枚目(曲げでつながる面): ＿＿
+3枚目(曲げでつながる面): ＿＿
+別の板として溶接する所: ＿＿
+図面で分かりにくい寸法: ＿＿
+入れない物(別図面の板・購入品): ＿＿
+"""
+
+    /// 書きこんでいない行を除いた前提
+    static func filled(_ text: String) -> String {
+        text.components(separatedBy: .newlines)
+            .filter { !$0.contains(blank) }
+            .joined(separator: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 14) {
+                before
+                AssemblyFixGuide()
+                ending
+            }
+            .padding(.vertical, 6)
+        } label: {
+            Label("組立品の伝え方(例つき)", systemImage: "square.stack.3d.up")
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.goldText)
+        }
+        .tint(Theme.gold)
+    }
+
+    private var before: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GuideTitle(text: "1. 送る前に、板の分け方を伝える")
+            GuideText(text: "組立品は「どの面が1枚の板か」で間違えやすいです。前提の欄に、板の枚数と、曲げでつながる面を書いてください。")
+            GuideExample(text: "板は全部で3枚\n1枚目: 前板と左側板。前板の左の辺で曲げてつながる\n2枚目: 右側板。斜めの所も含めて曲げ2回の1枚\n3枚目: 天板。別の板で溶接\n底板は別の図面なので入れない")
+            Button {
+                let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+                hints = h.isEmpty ? Self.template : h + "\n" + Self.template
+                added = true
+            } label: {
+                Label("ひな形を前提に入れる", systemImage: "text.badge.plus").font(.footnote.bold())
+            }
+            .buttonStyle(.smRaised)
+            .disabled(hints.contains(Self.blank))
+            if added {
+                GuideText(text: "前提の欄の「＿＿」を書きかえてください。書かなかった行は送りません。")
+            }
+        }
+    }
+
+    private var ending: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GuideTitle(text: "3. Claudeの画面で選ぶAI")
+            GuideText(text: "組立品は「Opus」がおすすめです。選べないときは「Sonnet」のままで大丈夫です。平板・曲げ板は「Sonnet」で読めます。")
+        }
+    }
+}
+
+/// 答えが違ったときの直し方(②の組立品の伝え方と、「数字で直す」の画面で使う)
+struct AssemblyFixGuide: View {
+    var numbered = true
+
+    private struct Pair: Identifiable {
+        let bad: String
+        let good: String
+        var id: String { good }
+    }
+
+    private let pairs: [Pair] = [
+        Pair(bad: "板の分け方が違う", good: "部品1の前板と部品2の左側板は、曲げでつながった1枚。1つにまとめる"),
+        Pair(bad: "板が足りない", good: "奥の上に 550×25 の平板が1枚足りない。足す"),
+        Pair(bad: "余計な板がある", good: "部品4は無い。消す"),
+        Pair(bad: "曲げがおかしい", good: "部品2の曲げは2回。下から310と451.4の所で、どちらも45°"),
+        Pair(bad: "穴の位置が違う", good: "部品3のφ7は、左の端から50・275・500、手前の曲げの外側から25"),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            GuideTitle(text: (numbered ? "2. " : "") + "答えが違ったときの直し方")
+            if numbered {
+                GuideText(text: "結果の画面の「数字で直してClaudeに送り直す」を押し、違う所を書いて送ります。新しい答えをコピーして戻り、「出し直した答えをペーストして置き換える」を押します。")
+            }
+            GuideText(text: "「もう一度確かめて」だけでは直りにくいです。どの部品の、どこを、どうするかを書いてください。")
+            ForEach(pairs) { p in
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(p.bad, systemImage: "xmark").foregroundStyle(.secondary)
+                    Label(p.good, systemImage: "checkmark").foregroundStyle(Theme.goldText)
+                }
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            GuideText(text: "・直す順番は、板の分け方 → 大きさと曲げ → 穴\n・気づいた所は、1回にまとめて送る\n・2〜3回で合わなければ、残りは「確認・変更」で直す\n・最後は必ず、元の図面と見比べて確認する")
+        }
+    }
+}
+
+private struct GuideTitle: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.subheadline.bold()).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct GuideText: View {
+    let text: String
+    var body: some View {
+        Text(text).font(.footnote).foregroundStyle(Theme.goldText)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct GuideExample: View {
+    let text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("書き方の例").font(.caption.bold()).foregroundStyle(.secondary)
+            Text(text).font(.footnote).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.gold.opacity(0.5), lineWidth: 1))
     }
 }
 
@@ -1875,7 +2024,8 @@ enum ClaudeAuto {
     /// 指示文(今までの「A 指示文をコピー」と同じ)+前提+返し方
     static func prompt(base: String, hints: String, tag: String? = nil) -> String {
         var p = base
-        let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
+        // v5.0.102: ひな形の、書きこんでいない行は送らない
+        let h = AssemblyGuide.filled(hints)
         if !h.isEmpty {
             p += "\n\n【前提(作業者から。図面と合わない所は questions に書く)】\n" + h
         }
@@ -1967,7 +2117,7 @@ final class ClaudeAutoCenter {
                 owner.append(k)
                 nums.append(images.count)
             }
-            assign.append((nums, j.kind, j.hints))
+            assign.append((nums, j.kind, AssemblyGuide.filled(j.hints)))
         }
         batchJobIDs = picked.map(\.id)
         batchPhotoOwner = owner

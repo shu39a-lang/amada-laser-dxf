@@ -1634,6 +1634,14 @@ struct ClaudeCorrectionView: View {
                     .font(.subheadline)
                 Text("例: 「左側板の上の欠きの高さは120」「幅は235ではなく230」「この部品は無い(消す)」")
                     .font(.caption).foregroundStyle(Theme.goldText)
+                // v5.0.102: 組立品の直し方の例(折りたたみ)
+                if (drawing?.parts.count ?? 0) > 1 {
+                    DisclosureGroup("組立品の直し方の例") {
+                        AssemblyFixGuide(numbered: false).padding(.vertical, 6)
+                    }
+                    .font(.subheadline.bold())
+                    .tint(Theme.gold)
+                }
             }
             if let d = drawing {
                 Section {
