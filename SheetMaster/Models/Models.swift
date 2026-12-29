@@ -265,7 +265,7 @@ enum PartProcess: String, Codable, CaseIterable, Identifiable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .laser: return "レーザー(板)"
+        case .laser: return "板(切り出し)"
         case .machined: return "機械加工品"
         case .purchased: return "購入品"
         case .other: return "その他"
@@ -448,7 +448,7 @@ struct TapDrillRow: Codable, Hashable, Identifiable {
 }
 
 enum AppInfo {
-    static let version = "5.1.1"
+    static let version = "5.1.2"
     /// v4.0: ビルド番号(TestFlight に上げるたびに増える番号)。新しい版が入ったかを見分けるため画面に出す
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
     /// 画面に出す版の表記(例: 4.0(ビルド 12)・検索/DXF取り込み対応)

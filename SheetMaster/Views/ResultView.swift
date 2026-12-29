@@ -99,7 +99,7 @@ struct ResultView: View {
 
                     if !others.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("レーザー対象外(データは作りません)").font(.subheadline.bold())
+                            Text("切り出しの対象外(データは作りません)").font(.subheadline.bold())
                             ForEach(others) { p in
                                 HStack {
                                     Text("・\(p.name)(\(p.process.label))").font(.footnote)
@@ -654,7 +654,7 @@ struct InventoryReviewView: View {
                                       onDelete: { deleting = PartRef(id: pair.element.id) })
                     }
                 } header: {
-                    Text("板(レーザー)\(laser.count)種類")
+                    Text("切り出す板\(laser.count)種類")
                 } footer: {
                     Text("左の丸をタップすると選べます。2つ以上選ぶと「まとめる」が使えます。")
                 }
@@ -709,7 +709,7 @@ struct InventoryReviewView: View {
                             }
                         }
                     } header: {
-                        Text("レーザー対象外(データは作りません)")
+                        Text("切り出しの対象外(データは作りません)")
                     }
                 }
 

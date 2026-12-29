@@ -187,7 +187,7 @@ enum DXFCheck {
             }
             if let circle = s.circle, t > 0, circle.1 * 2 < t - 0.001 {
                 let r = circle.1
-                out.append(Issue(level: .warn, text: "\(pos)の穴(φ\(Fmt.num(r * 2)))が板厚(t\(Fmt.num(t)))より小さく、レーザーで抜きにくい大きさです"))
+                out.append(Issue(level: .warn, text: "\(pos)の穴(φ\(Fmt.num(r * 2)))が板厚(t\(Fmt.num(t)))より小さく、抜きにくい大きさです"))
             }
         }
 

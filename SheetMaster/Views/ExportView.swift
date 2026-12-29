@@ -706,7 +706,7 @@ struct BatchExportView: View {
                 Text("同じ材質・板厚の部品を、図面をまたいでまとめます。押すと、その材質・板厚の部品の一覧とDXFの作成に進みます。「確認・変更」で「すべて確認しました」を押した部品だけが入ります。")
             }
             if groups.isEmpty {
-                Text("まとめられる部品がありません(展開まで済んだ図面の、レーザーの部品が対象です)。").font(.footnote)
+                Text("まとめられる部品がありません(展開まで済んだ図面の、切り出す板の部品が対象です)。").font(.footnote)
             }
             ForEach(groups) { g in
                 NavigationLink {
