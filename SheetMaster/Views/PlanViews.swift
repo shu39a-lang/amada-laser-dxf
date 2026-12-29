@@ -24,7 +24,9 @@ struct PlanView: View {
                 // v5.0.11: 日本語の利用規約・プライバシーポリシーをアプリの中で表示する
                 NavigationLink("利用規約") { LegalTextView(title: "利用規約", sections: LegalText.terms) }
                 NavigationLink("プライバシーポリシー") { LegalTextView(title: "プライバシーポリシー", sections: LegalText.privacy) }
-                Link("Apple の標準の使用許諾契約(EULA)", destination: PlanConfig.termsURL)
+                Link("Apple の使用許諾契約(日本語)", destination: PlanConfig.termsURL)
+            } footer: {
+                Text("Apple のページでは、「App Storeの追加条項」の中の「ライセンスアプリケーションのエンドユーザー使用許諾契約」をご覧ください。")
             }
         }
         .smScreen()

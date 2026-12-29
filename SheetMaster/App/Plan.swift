@@ -23,7 +23,7 @@ enum PlanConfig {
     /// 無料のお試し(App Store Connect のお試しオファーと合わせる)
     static let trialText = "1週間"
     /// Apple 標準の利用規約(アプリの利用規約・プライバシーポリシーは LegalText)
-    static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
+    static let termsURL = URL(string: "https://www.apple.com/legal/internet-services/itunes/jp/terms.html")!
 }
 
 @MainActor
