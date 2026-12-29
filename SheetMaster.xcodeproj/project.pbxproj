@@ -24,6 +24,8 @@
 		0219BA76DE463BF4EC6D22B3 /* ResultView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 374AAE2621A54A5AF25BCF19 /* ResultView.swift */; };
 		1E1E98D4F21C91D955E191DD /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D2DF00811DAD3073C7EC8C1E /* SettingsViews.swift */; };
 		6EEEE39B1AB4355FA617C29C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 926215B008EBBA578C8620F6 /* Assets.xcassets */; };
+		5A00000000000000000000A1 /* guide_first.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 5A00000000000000000000B1 /* guide_first.mp4 */; };
+		5A00000000000000000000A2 /* guide_buttons.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = 5A00000000000000000000B2 /* guide_buttons.mp4 */; };
 		5A0000000000000000000001 /* Plan.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000011 /* Plan.swift */; };
 		5A0000000000000000000002 /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000012 /* PlanViews.swift */; };
 		5A0000000000000000000003 /* Extras.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000013 /* Extras.swift */; };
@@ -48,6 +50,8 @@
 		374AAE2621A54A5AF25BCF19 /* ResultView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultView.swift; sourceTree = "<group>"; };
 		D2DF00811DAD3073C7EC8C1E /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
 		926215B008EBBA578C8620F6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		5A00000000000000000000B1 /* guide_first.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = guide_first.mp4; sourceTree = "<group>"; };
+		5A00000000000000000000B2 /* guide_buttons.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file; path = guide_buttons.mp4; sourceTree = "<group>"; };
 		16A2199B7E72237C3C0B49E7 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		8B4DC3F4470964BD6CCFAEE2 /* SheetMaster.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SheetMaster.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5A0000000000000000000011 /* Plan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Plan.swift; sourceTree = "<group>"; };
@@ -95,6 +99,8 @@
 				2FD81C8F88E3BCE2D8E187D9,
 				9CB6E6C20D5D2DF1865C29CA,
 				926215B008EBBA578C8620F6,
+				5A00000000000000000000B1 /* guide_first.mp4 */,
+				5A00000000000000000000B2 /* guide_buttons.mp4 */,
 			);
 			path = SheetMaster; sourceTree = "<group>";
 		};
@@ -220,6 +226,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				6EEEE39B1AB4355FA617C29C /* Assets.xcassets in Resources */,
+				5A00000000000000000000A1 /* guide_first.mp4 in Resources */,
+				5A00000000000000000000A2 /* guide_buttons.mp4 in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -322,7 +330,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.1.2;
+				MARKETING_VERSION = 5.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -357,7 +365,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 5.1.2;
+				MARKETING_VERSION = 5.1.3;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(SM_BUNDLE_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

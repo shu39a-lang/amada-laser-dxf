@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 import StoreKit
 
 // MARK: - v5.1.0 プラン(1週間の無料お試し → 月額・年額)
@@ -341,6 +342,72 @@ struct FirstGuideView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("\(n)").font(.title2.bold()).foregroundStyle(Theme.gold)
             Text(t).font(.body.bold()).foregroundStyle(.white)
+        }
+    }
+}
+
+// MARK: - v5.1.3 使い方の動画
+
+enum GuideVideo: String, CaseIterable, Identifiable {
+    case first = "guide_first"
+    case buttons = "guide_buttons"
+
+    var id: String { rawValue }
+    var title: String { self == .first ? "はじめての使い方" : "ボタンの説明" }
+    var detail: String { self == .first ? "撮ってからDXFを送るまで(約1分)" : "困ったときに見る(約2分)" }
+    var url: URL? { Bundle.main.url(forResource: rawValue, withExtension: "mp4") }
+}
+
+struct GuideVideoRow: View {
+    let video: GuideVideo
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "play.circle.fill").font(.title).foregroundStyle(Theme.gold)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(video.title).font(.headline).foregroundStyle(.white)
+                Text(video.detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+struct GuideVideoView: View {
+    @Environment(\.dismiss) private var dismiss
+    let video: GuideVideo
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                if let player {
+                    VideoPlayer(player: player)
+                } else {
+                    Text("動画を開けませんでした。").foregroundStyle(.white)
+                }
+            }
+            .navigationTitle(video.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } }
+            }
+        }
+        .onAppear {
+            guard player == nil, let url = video.url else { return }
+            // マナーモードでも説明の声が聞こえるようにする
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            let p = AVPlayer(url: url)
+            player = p
+            p.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            // 止めていたほかのアプリの音楽などを戻す
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 }

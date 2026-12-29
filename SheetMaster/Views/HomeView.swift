@@ -1013,6 +1013,7 @@ struct SpinningGear: View {
 struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showGuide = false   // v5.1.1
+    @State private var video: GuideVideo?   // v5.1.3
 
     private struct Topic: Identifiable {
         let id = UUID()
@@ -1134,6 +1135,16 @@ struct HelpView: View {
 
     var body: some View {
         List {
+            // v5.1.3: 使い方の動画(アプリの中に入っているので、電波がなくても見られる)
+            Section {
+                ForEach(GuideVideo.allCases) { v in
+                    Button { video = v } label: { GuideVideoRow(video: v) }
+                }
+            } header: {
+                Label("動画で見る", systemImage: "play.rectangle.fill").font(.headline).foregroundStyle(.white)
+            } footer: {
+                Text("音が出ます。字幕も付いています。(音声: VOICEVOX Nemo)")
+            }
             Section {
                 Button { showGuide = true } label: {
                     Label("はじめての案内を見る", systemImage: "hand.wave.fill").font(.headline)
@@ -1156,6 +1167,7 @@ struct HelpView: View {
             // v5.0.19: 「会社のパソコンへの送り方」は上の「データを送るときの注意」にまとめ、バージョンは設定の画面だけにした
         }
         .smScreen()
+        .sheet(item: $video) { v in GuideVideoView(video: v) }
         .fullScreenCover(isPresented: $showGuide) { FirstGuideView(allowsSample: false) { _ in showGuide = false } }
         .navigationTitle("使い方")
         .navigationBarTitleDisplayMode(.inline)

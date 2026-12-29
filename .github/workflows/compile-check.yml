@@ -23,3 +23,5 @@ jobs:
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO SHEET_MASTER_BUILD_NUMBER=1 SHEET_MASTER_SIGNING_TEAM= build 2>&1 | tee build.log | grep -E "error:|warning: .*Plan|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
+          # 使い方の動画がアプリの中に入っているか
+          for f in guide_first guide_buttons; do find ~/Library/Developer/Xcode/DerivedData -path "*.app/$f.mp4" | grep . ; done
