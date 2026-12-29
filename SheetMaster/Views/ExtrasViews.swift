@@ -133,20 +133,20 @@ struct SampleDrawingSheet: View {
                     .buttonStyle(.smRaisedProminent)
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Text("読み取り済みの結果をすぐに開きます。形の確認 →「確認・変更」→ DXFを作る、の流れを試せます。無料の件数は使いません。")
+                    Text("読み取り済みの結果をすぐに開きます。形の確認 →「確認・変更」→ DXFを作る、の流れを試せます。プランがなくても使えます。")
                 }
                 Section {
                     Button {
                         onUsePhoto(SampleDrawing.image())
                         dismiss()
                     } label: {
-                        Label("この見本をAIで読み取ってみる", systemImage: "sparkles")
+                        Label("この見本をClaudeで読んでみる", systemImage: "sparkles")
                             .frame(maxWidth: .infinity).font(.subheadline.bold())
                     }
                     .buttonStyle(.smRaised)
                     .listRowBackground(Color.clear)
                 } footer: {
-                    Text("見本の写真を「① 図面を入れる」に入れます。「読み取る」を押すと、本番と同じように読み取ります(1件として数えます)。")
+                    Text("見本の写真を「① 図面を入れる」に入れます。「Claudeで読む」を押すと、本番と同じように読み取れます(プランが必要です)。")
                 }
             }
             .smScreen()
@@ -183,7 +183,7 @@ struct BackupView: View {
             } header: {
                 Text("バックアップ")
             } footer: {
-                Text("図面の記録・写真・取り込んだDXF・作ったDXF・設定(控除表・下穴表・メールの送り先・お手本)を、1つのフォルダ「SHEETMASTER_バックアップ_日付」にまとめて書き出します。保存先は iCloud Drive・OneDrive・Googleドライブ・USBメモリなどを選んでください(「このiPhone内」に保存すると、iPhoneが壊れたときに一緒に失われます)。\n月に1回ほど書き出しておくと安心です。APIキーは安全のため入れていません。")
+                Text("図面の記録・写真・取り込んだDXF・作ったDXF・設定(控除表・下穴表・メールの送り先・お手本)を、1つのフォルダ「SHEETMASTER_バックアップ_日付」にまとめて書き出します。保存先は iCloud Drive・OneDrive・Googleドライブ・USBメモリなどを選んでください(「このiPhone内」に保存すると、iPhoneが壊れたときに一緒に失われます)。\n月に1回ほど書き出しておくと安心です。")
             }
             Section {
                 Toggle("設定もバックアップの内容に戻す", isOn: $settingsToo)
@@ -247,7 +247,7 @@ struct ReadQueueSection: View {
     @State private var editing: ReadQueue.Job?
     /// v5.0.88: Claudeでまとめて読む
     @State private var claude = ClaudeAutoCenter.shared
-    @AppStorage(InAppAI.key) private var inAppAIOn = false
+    private var inAppAIOn: Bool { InAppAI.isOn }
 
     var body: some View {
         // v5.0.67: 「連続で撮る」「読み取る」で入れた図面を、待ち・読み取り中・できた まで1つの枠で見る
@@ -710,24 +710,6 @@ struct LessonsView: View {
 struct HomeCostRow: View {
     // v5.0.99: 金額の表示はアプリから外した(呼ばれても何も出さない)
     var body: some View { EmptyView() }
-    @ViewBuilder var oldBody: some View {
-        let _ = CostBoard.shared.version   // 費用が増えたら描き直す
-        let month = CostLedger.shared.usdThisMonth()
-        let avg = CostLedger.shared.averagePerDrawing()
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Image(systemName: "yensign.circle")
-                Text("今月のAI費用(目安)")
-                Spacer()
-                Text(CostLedger.text(month)).font(.subheadline.bold().monospacedDigit())
-            }
-            if avg.count > 0 {
-                Text("1図面あたり平均 \(CostLedger.text(avg.usd))(\(avg.count)件)")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .font(.footnote)
-    }
 }
 
 // MARK: - 8. 問い合わせ
@@ -895,10 +877,8 @@ struct TodayPhotoRow: View {
 
 struct HomeExtrasSheets: ViewModifier {
     @Binding var showSample: Bool
-    @Binding var askQueueConsent: Bool
     let onOpen: (UUID) -> Void
     let onUsePhoto: (UIImage) -> Void
-    let onQueueConsent: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -906,15 +886,6 @@ struct HomeExtrasSheets: ViewModifier {
                 SampleDrawingSheet(onOpen: { id in
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { onOpen(id) }
                 }, onUsePhoto: onUsePhoto)
-            }
-            .alert("図面の写真をAIに送ります", isPresented: $askQueueConsent) {
-                Button("同意して進む") {
-                    UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-                    onQueueConsent()
-                }
-                Button("やめる", role: .cancel) {}
-            } message: {
-                Text(AIAccess.consentText)
             }
     }
 }

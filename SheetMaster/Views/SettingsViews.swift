@@ -8,10 +8,6 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var keyText = ""
-    @State private var saved = false
-    /// v5.0.88: アプリ内のAI(API)で読むか。初期値オフ
-    @AppStorage(InAppAI.key) private var inAppAIOn = false
 
     var body: some View {
         @Bindable var store = store
@@ -26,33 +22,6 @@ struct SettingsView: View {
                         Text(PlanStore.shared.statusText).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-            }
-            // v5.0.88: 読み方の切り替え(初期値はClaudeのアプリで読む。AI代なし)
-            Section {
-                Toggle(isOn: $inAppAIOn) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("アプリの中のAIで読む").font(.headline)
-                        Text(inAppAIOn ? "オン: APIで読みます" : "オフ: Claudeのアプリで読みます")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            } header: {
-                Text("読み方")
-            } footer: {
-                Text("オフ(おすすめ)のときは、「読み取る」「連続で撮る」の図面を、Claudeのアプリに写真と指示文を送って読みます。答えをコピーして SHEET MASTER に戻ると、自動でペーストされて取り込まれます。オンにすると、APIキー(または中継サーバー)でアプリの中で読みます。")
-            }
-            Section {
-                SecureField("sk-ant-…", text: $keyText)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button(saved ? "保存しました" : "保存") {
-                    store.apiKey = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    saved = true
-                }
-                Text(store.apiKey.isEmpty ? "未設定" : "設定済み").font(.caption).foregroundStyle(.secondary)
-            } header: {
-                Text("Claude APIキー")
-            } footer: {
-                Text("プラン中の自動読み取りに使う、ご自分の Anthropic のキーです(作り方は「プラン」の画面)。無料体験の\(PlanConfig.freeDrawings)件は、キーがなくても読み取れます。\n自動読み取りでは、図面の写真を Anthropic社の Claude に送ります(初めて読み取るときに確認します)。")
             }
             // v5.0.9: Google Gemini の欄は外した(読み取りは Claude だけ)
             // v5.0.10: 「平板・曲げ板の読み方」(自動・速い・正確)は外した。どれも「正確」で読む
@@ -91,15 +60,6 @@ struct SettingsView: View {
             }
             // v4.0.2: AIの費用の目安
             AICostSettingsSection()
-
-            // v5.0.77: 拡大した写真も送る
-            Section {
-                Toggle("細かい数字を拡大して読む", isOn: Binding(
-                    get: { store.settings.zoomTilesOn },
-                    set: { store.settings.zoomTiles = $0 }))
-            } footer: {
-                Text("写真の全体に加えて、4つに分けて拡大した写真もAIに送り、小さな寸法の数字を読みやすくします。写真が3枚のときは全体だけを送ります。")
-            }
 
             // v5.0.64: 直した所をお手本として使う
             Section {
@@ -146,7 +106,6 @@ struct SettingsView: View {
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("閉じる") { dismiss() } } }
-        .onAppear { keyText = store.apiKey }
     }
 }
 

@@ -113,17 +113,6 @@ final class AppStore {
     var drawings: [DrawingRecord] = []
     var settings = AppSettings() { didSet { saveSettings() } }
 
-    var apiKey: String {
-        get { Keychain.read("claude_api_key") ?? "" }
-        set { Keychain.write("claude_api_key", value: newValue) }
-    }
-
-    /// v4.3.0: Google Gemini の APIキー
-    var geminiKey: String {
-        get { Keychain.read("gemini_api_key") ?? "" }
-        set { Keychain.write("gemini_api_key", value: newValue) }
-    }
-
     private let fm = FileManager.default
     private var docs: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
     /// v3.5: 「書類」フォルダは「ファイル」アプリに見えるようにしたので、アプリのデータは見えない場所へ移す

@@ -344,7 +344,7 @@ struct RereadSheet: View {
                     Text("違っている所を1行に1つずつ書いてください。下のボタンで決まった言い回しが入ります。この部品だけ読み直します。")
                 }
                 // v4.0: 読み直し方を選ぶ
-                if hasPrevious {
+                if hasPrevious && InAppAI.isOn {
                     Section {
                         Picker("読み直し方", selection: $onlyFix) {
                             Text("指示した所だけ直す(速い)").tag(true)
@@ -373,7 +373,7 @@ struct RereadSheet: View {
                     }
                     if let e = errorText { Text(e).foregroundStyle(.red).font(.footnote) }
                 } footer: {
-                    Text("押すとこの画面を閉じて、裏で読み直します。その間もほかの部品の確認や見比べができます。終わると部品の形が入れ替わります。")
+                    Text("Claude のアプリに、写真と今の答え・指示を送ります。新しい答えをコピーして戻ると、部品の形が入れ替わります。")
                 }
             }
             .smScreen() // v3.9: アマダの赤の背景

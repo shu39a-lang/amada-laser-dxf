@@ -56,16 +56,13 @@ struct HomeView: View {
     @State private var storageWarning: String?
     @State private var showDataMove = false
     /// v5.0.0: 図面の写真をAIに送ることへの同意(初回だけ)
-    @State private var askConsent = false
     /// v5.0.64: 見本の図面・順番待ち
     @State private var showSample = false
-    @State private var askQueueConsent = false
     @State private var queueMessage: String?
     /// v5.0.67: 連続で撮る(1枚 = 図面1件)
     @State private var showContinuous = false
-    @State private var pendingContinuous = false
     /// v5.0.88: アプリ内のAI(API)で読むか。初期値オフ = すべてClaudeのアプリで読む
-    @AppStorage(InAppAI.key) private var inAppAIOn = false
+    private var inAppAIOn: Bool { InAppAI.isOn }
     /// v5.0.89: 定型文の折りたたみ・⑤のボタンから開く画面
     @State private var showTemplates = false
     @State private var showBatchExport = false
@@ -78,15 +75,6 @@ struct HomeView: View {
     var body: some View {
         homeWithSheets
         .modifier(ClaudeShareHost())   // v5.0.88
-        .alert("図面の写真をAIに送ります", isPresented: $askConsent) {
-            Button("同意して読み取る") {
-                UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-                Task { await run() }
-            }
-            Button("やめる", role: .cancel) {}
-        } message: {
-            Text(AIAccess.consentText)
-        }
         // v5.0.35: ZIPも選べる(中のDXFを全部取り込む)
         .fileImporter(isPresented: $importingDXF, allowedContentTypes: [ImportedDXF.contentType, ZipDXF.contentType],
                       allowsMultipleSelection: true) { result in
@@ -240,12 +228,9 @@ struct HomeView: View {
             NavigationStack { PlanView(showsClose: true) }
         }
         // v5.0.64: 見本の図面・順番待ちの同意(別の小さな部品にして、この画面の式を軽くする)
-        .modifier(HomeExtrasSheets(showSample: $showSample, askQueueConsent: $askQueueConsent,
+        .modifier(HomeExtrasSheets(showSample: $showSample,
                                    onOpen: { id in openID = id },
-                                   onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue },
-                                   onQueueConsent: {
-                                       if pendingContinuous { pendingContinuous = false; showContinuous = true } else { enqueue() }
-                                   }))
+                                   onUsePhoto: { img in images = [img]; kindRaw = ReadKind.flat.rawValue }))
         .fullScreenCover(isPresented: $showContinuous) {
             ContinuousCameraView()
         }
@@ -510,7 +495,7 @@ struct HomeView: View {
 
     private var inputHelp: String {
         "図面全体を真上から撮ってください。数字が小さい図面は、部分のアップ写真を足すと精度が上がります(最大4枚)。以前に抜いた実物の板の写真があれば一緒に入れると、板の分け方が正確になります。\n「連続で撮る」は 1枚 = 図面1件。"
-        + (inAppAIOn ? "撮った順に自動で読み取ります。" : "撮りためて、3件ずつClaudeで読みます。")
+        + "撮りためて、3件ずつClaudeで読みます。"
         + "\n「見本で試す」は、撮らなくても見本の図面で試せます。"
     }
 
@@ -520,7 +505,7 @@ struct HomeView: View {
 
     private var readHelp: String {
         var t = readHint
-        t += "\n読み取りを待たずに、次の図面を撮って押せます(順番待ちに入ります)。"
+        t += "\n何件も続けて読むときは「連続で撮る」を使います(3件ずつまとめて送れます)。"
         if !inAppAIOn {
             t += "\n答えができたことは、Claude のアプリの通知で知らせます(Claude のアプリの設定 → 通知 →「返信」をオン。iPhoneの設定 → 通知 → Claude で「通知を許可」と「サウンド」をオン)。Claude のアプリを開いたまま見ている間は通知が出ないので、送ったら SHEET MASTER に戻って待ちます。マナーモード中は音が出ず、振動だけになります。"
         }
@@ -589,19 +574,9 @@ struct HomeView: View {
     }
 
     private var readHint: String {
-        if !inAppAIOn {
-            return kind == .assembly
-                ? "Claudeのアプリで読みます。組立品は1件ずつ送ってください。"
-                : "Claudeのアプリで読みます。答えをコピーして SHEET MASTER に戻ると、自動でペーストされて図面が表示されます。"
-        }
-        switch kind {
-        case .flat:
-            return "読み取りに1〜2分かかります。"
-        case .bent:
-            return "読み取りに2〜3分かかります。"
-        case .assembly:
-            return "読み取りに2〜3分かかります。とても複雑な組立品は読み切れない所が出ることがあります。そのときは設定でアプリ内のAIをオフにし、「Claudeで読む」で読んでください。"
-        }
+        kind == .assembly
+            ? "Claudeのアプリで読みます。組立品は1件ずつ送ってください。"
+            : "Claudeのアプリで読みます。答えをコピーして SHEET MASTER に戻ると、自動でペーストされて図面が表示されます。"
     }
 
     // MARK: v4.2.6 コピーしたClaudeの答えから、すぐ図面を作る
@@ -652,7 +627,6 @@ struct HomeView: View {
         rec.imageFiles = names
         rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)   // v5.0.64: お手本の比べる元
         store.upsert(rec)
-        PlanStore.shared.countNewDrawing()
         openID = rec.id
     }
 
@@ -765,7 +739,6 @@ struct HomeView: View {
         rec.analysis = "パソコンで作ったDXFを取り込んで作成"
         rec.appVersion = AppInfo.version
         store.upsert(rec)
-        PlanStore.shared.countNewDrawing()
         return rec.id
     }
 
@@ -777,7 +750,7 @@ struct HomeView: View {
         return "読み取る"
     }
 
-    /// v5.0.67: 連続で撮る画面を開く(初めてなら、写真をAIに送る同意を先に聞く)
+    /// v5.0.67: 連続で撮る画面を開く
     @MainActor private func startContinuous() {
         errorText = nil
         guard PlanStore.shared.canCreateDrawing else {
@@ -785,45 +758,27 @@ struct HomeView: View {
             showPlan = true
             return
         }
-        // v5.0.88: アプリ内のAIを使わないときは、AIへの送信の同意は要らない
-        if !inAppAIOn { showContinuous = true; return }
-        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
-            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-        }
-        guard AIAccess.hasConsent else {
-            pendingContinuous = true
-            askQueueConsent = true
-            return
-        }
         showContinuous = true
     }
 
-    /// v5.0.66: 何も読んでいなければすぐ読む。読み取り中なら順番待ちに入れる
+    /// ①の写真を Claude のアプリへ送る
     @MainActor private func readPressed() {
         hintsFocused = false
         guard !images.isEmpty else {
             errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
             return
         }
-        // v5.0.88: アプリ内のAIがオフ(初期値)なら、Claudeのアプリで読む(共有の画面で写真と指示文を送る)
-        if !inAppAIOn {
-            errorText = nil
-            guard PlanStore.shared.canCreateDrawing else {
-                errorText = AIAccessError.needPlan.localizedDescription
-                showPlan = true
-                return
-            }
-            PhotoTally.add(images.count)
-            ClaudeAutoCenter.shared.prepare(images: images, hints: hints, kind: kind, store: store)
-            clearInput()
+        errorText = nil
+        queueMessage = nil
+        guard PlanStore.shared.canCreateDrawing else {
+            errorText = AIAccessError.needPlan.localizedDescription
+            showPlan = true
             return
         }
-        if running || ReadQueue.shared.activeCount > 0 {
-            enqueue()
-        } else {
-            queueMessage = nil
-            Task { await run() }
-        }
+        // Claudeのアプリで読む(共有の画面で写真と指示文を送る)
+        PhotoTally.add(images.count)
+        ClaudeAutoCenter.shared.prepare(images: images, hints: hints, kind: kind, store: store)
+        clearInput()
     }
 
     /// v5.0.88: ①の写真・前提を空にする(Claudeに送ったあと、次の図面を撮れるように)
@@ -833,142 +788,6 @@ struct HomeView: View {
         hints = ""
     }
 
-    /// v5.0.64: 今の写真を順番待ちに入れ、①を空にして次の図面を撮れるようにする
-    @MainActor private func enqueue() {
-        errorText = nil
-        guard !images.isEmpty else {
-            errorText = "先に「① 図面を入れる」で、図面の写真を撮るか選んでください。"
-            return
-        }
-        // 待っている分も数えて、無料の件数を超えないか
-        guard PlanStore.shared.canCreateDrawing else {
-            errorText = AIAccessError.needPlan.localizedDescription
-            showPlan = true
-            return
-        }
-        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
-            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-        }
-        guard AIAccess.hasConsent else {
-            askQueueConsent = true
-            return
-        }
-        if chimeOn { DoneChime.shared.requestPermission() }
-        PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
-        ReadQueue.shared.add(images: images, kind: kind, hints: hints, store: store)
-        queueMessage = "順番待ちに入れました。続けて次の図面を撮れます。"
-        images = []
-        picks = []
-        hints = ""
-    }
-
-    @MainActor private func run() async {
-        errorText = nil
-        // v5.0.0: 無料の件数を使い切っていたら、プランの画面を出す
-        guard PlanStore.shared.canCreateDrawing else {
-            errorText = AIAccessError.needPlan.localizedDescription
-            showPlan = true
-            return
-        }
-        running = true
-        // v3.9: 「読み取る」を押した写真の枚数を今月の分に足す(読み取りに失敗しても数える)
-        PhotoTally.add(images.count)   // v5.0.65: 今日・今月の分に足す
-        let keep = KeepAwake()
-        keep.begin()
-        ReadQueue.shared.directBusy = true   // v5.0.66: この読み取りが終わるまで順番待ちは待つ
-        defer { running = false; ReadQueue.shared.directBusy = false; keep.end() }
-        // v4.2: 別のアプリを見ている間に終わったとき用に、通知の許可を求めておく(初回だけ確認が出る)
-        if chimeOn { DoneChime.shared.requestPermission() }
-        // v5.0.0: Gemini はプラン中(またはテスト版)で、自分のキーがあるときだけ使う
-        let useGemini = store.settings.provider == .gemini && PlanStore.shared.ownKeysAllowed
-        // v5.0.12: テスト版では「図面の写真をAIに送ります」の確認を出さずに、すぐ読む
-        //  (販売版は App Store の決まり(5.1.2)で、最初の1回だけ確認を出す)
-        if PlanStore.shared.isTestBuild && !AIAccess.hasConsent {
-            UserDefaults.standard.set(true, forKey: AIAccess.consentKey)
-        }
-        // v5.0.0: 自分のキー、または無料体験の受付(作者の中継サーバー)
-        let claudeKey: String
-        if useGemini {
-            claudeKey = store.apiKey
-        } else {
-            do {
-                claudeKey = try await AIAccess.claudeKey(store)
-            } catch AIAccessError.needConsent {
-                // 初めての読み取り: 同意を確かめてから読み直す
-                askConsent = true
-                return
-            } catch {
-                errorText = error.localizedDescription
-                // v5.0.11: プランが無い・キーが無いときは、プランの画面(申し込み・キーの入力)を自動で開く
-                if case AIAccessError.needPlan = error { showPlan = true }
-                if case AIAccessError.needOwnKey = error { showPlan = true }
-                DoneChime.shared.done(success: false)
-                return
-            }
-        }
-        // v5.0.66: 今の写真・種類・前提を控えて①を空にする(読み取り中に次の図面を撮れるように)
-        let images = self.images
-        let hints = self.hints
-        let kind = self.kind
-        self.images = []
-        self.picks = []
-        self.hints = ""
-        var rec = DrawingRecord()
-        rec.imageFiles = images.compactMap { store.storeImage($0) }
-        // v4.4.7: 読み取りにかかった時間を測る(写真の準備からAIの答えまで)
-        let started = Date()
-        let reader = DrawingReader(apiKey: claudeKey, settings: store.settings)
-        do {
-            let result: DrawingRecord
-            if useGemini {
-                // v4.3.0: Google Gemini に1回だけ送って、全部の部品を読む(答えは sheetmaster-1 の JSON だけ)
-                progressText = "Gemini で読み取り中…"
-                let gem = GeminiReader(apiKey: store.geminiKey, model: store.settings.geminiModelID,
-                                       effort: store.settings.geminiEffortID)
-                let prepared = ImagePreprocessor.prepareSimple(images)
-                var prompt = Prompts.chatPrompt(tapTable: store.settings.tapDrills, burring: store.settings.burringDrillsValue)
-                prompt += "\n\n【作業者が選んだ図面の種類】" + kind.label
-                let h = hints.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !h.isEmpty { prompt += "\n\n【作業者からの前提(最優先)】\n" + h }
-                let id = rec.id
-                let text = try await CostLedger.$drawingID.withValue(id) {
-                    try await gem.read(images: prepared, prompt: prompt)
-                }
-                var r = try DrawingReader.importPasted(text)
-                r.id = id
-                r.imageFiles = rec.imageFiles
-                r.hints = h.isEmpty ? nil : h
-                r.analysis = "Gemini(\(gem.model))で読み取り"
-                result = r
-                store.upsert(result)
-            } else {
-                // v5.0.10: 平板・曲げ板・組立品のどれも「正確」(チャットと同じ指示文)で1回で読む。
-                //  不正確なまま速く出すより、正確に出す方を優先(作者の判断)。平板だけ考える量を減らして速め
-                result = try await reader.readChatStyle(kind: kind, images: images, into: rec, hints: hints,
-                                                        fast: kind == .flat, previous: store.drawings) { text in progressText = text }
-                store.upsert(result)
-            }
-            CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
-            PlanStore.shared.countNewDrawing()
-            DoneChime.shared.done(success: true, title: result.title)
-            // v5.0.66: 次の図面を撮っている途中・順番待ちがあるときは、結果を勝手に開かず一覧に載せる
-            if self.images.isEmpty && ReadQueue.shared.activeCount == 0 {
-                openID = result.id
-            } else {
-                ReadQueue.shared.addFinished(resultID: result.id, drawingNumber: result.drawingNumber, title: result.title)
-                queueMessage = "1件読み終わりました。下の「順番待ち」の一覧から開けます。"
-            }
-        } catch {
-            errorText = error.localizedDescription
-            DoneChime.shared.done(success: false)
-            // v5.0.66: 失敗したら、まだ次の写真を入れていなければ写真と前提を①に戻す(そのまま読み直せる)
-            if self.images.isEmpty && ReadQueue.shared.activeCount == 0 {
-                self.images = images
-                if self.hints.isEmpty { self.hints = hints }
-            }
-            for f in rec.imageFiles { try? FileManager.default.removeItem(at: store.imagesDir.appendingPathComponent(f)) }
-        }
-    }
 }
 
 struct StepHeader: View {
@@ -1205,8 +1024,8 @@ struct HelpView: View {
     private let topics: [Topic] = [
         // v5.0.94: 最初の画面を ①〜⑤ の流れに作り直したのに合わせて書き直した
         Topic(title: "はじめに(最初の1回だけ)", icon: "gearshape", items: [
-            "図面は Claude のアプリ(月額のプラン)で読みます。Claude のアプリを iPhone に入れて、ログインしておいてください",
-            "図面は無料で\(PlanConfig.freeDrawings)件まで作れます。使い切ると、次に図面を作ろうとしたときにプランの画面が自動で開きます。月額\(PlanConfig.monthlyPriceText)か年額\(PlanConfig.yearlyPriceText)のプランを選んで購入します(右上の歯車 →「プラン」からも開けます)",
+            "図面は「Claude」のアプリで読みます。App Store で Claude のアプリ(Anthropic社)を iPhone に入れて、ログインしておいてください。無料の登録でも読めますが、続けて読める回数には Claude 側の上限があります",
+            "SHEET MASTER は、はじめの\(PlanConfig.trialText)を無料で、件数の制限なく使えます。右上の歯車 →「プラン」で、月額\(PlanConfig.monthlyPriceText)か年額\(PlanConfig.yearlyPriceText)のプランを選んで申し込みます。お試しが終わる24時間前までに解約すれば、料金はかかりません",
             "歯車 →「曲げ控除表」を確かめます。初期値はアマダ公表の伸び補正値(参考値)です。会社の曲げ控除表があれば、その数値に入れ替えて「仮マークをすべて外す」を押します。いらない行は右端のゴミ箱で消せます",
             "歯車 →「タップ下穴表」で下穴の径を確かめます(例: M3 → φ2.5)",
             "DXFをメールで送るときは、最初の画面の「⑤」の「メール設定」で送り先を登録します(いくつでも登録できます)",
@@ -1247,12 +1066,6 @@ struct HelpView: View {
             "「待っている図面をClaudeで読む」を押すと、上から3件ずつ(組立品は1件ずつ)まとめて Claude に送ります。1枚1枚を別の図面として読みます",
             "答えをコピーして戻り、「Claudeの答えをペーストして取り込む」を押すと、送った図面にそれぞれの写真が付いて、まとめて取り込まれます",
             "アプリを閉じると、待っている図面は消えます",
-        ]),
-        Topic(title: "アプリの中のAIで読む(設定でオンにしたときだけ)", icon: "camera.viewfinder", items: [
-            "歯車 →「読み方」の「アプリの中のAIで読む」をオンにすると、③のボタンが「読み取る」に変わり、写真を入れて押すだけで読みます",
-            "APIキーは歯車 →「Claude APIキー」に入れます",
-            "読み取りには、平板で1〜2分、曲げ板・組立品で2〜3分かかります。終わるとアプリが控えめな音で知らせます。組立品は読み切れない所が出ることがあるので、Claude のアプリで読む方が正確です",
-            "組立品のときは、先に部品の一覧が出ます。いらない部品は削除、足りない部品は「形から部品を作る」、1枚の板を曲げて作る部品は2つ以上選んで「1枚にまとめる」。よければ「この部品で展開を読む」を押します",
         ]),
         Topic(title: "パソコンで作ったDXFを取り込む", icon: "square.and.arrow.down", items: [
             "手入力でしか作れない複雑な板などは、パソコンで作ったDXFを取り込みます",
@@ -1659,7 +1472,6 @@ struct PasteImportSheet: View {
             var rec = try DrawingReader.importPasted(text)
             if let p = photo, let name = store.storeImage(p) { rec.imageFiles = [name] }
             store.upsert(rec)
-            PlanStore.shared.countNewDrawing()
             onDone(rec.id)
             dismiss()
         } catch {
@@ -2029,6 +1841,9 @@ enum ClaudeAuto {
         if !h.isEmpty {
             p += "\n\n【前提(作業者から。図面と合わない所は questions に書く)】\n" + h
         }
+        // v5.1.0: お手本(前に作業者が直した所)を参考に付ける
+        let lessons = Lessons.promptBlock()
+        if !lessons.isEmpty { p += "\n\n" + lessons }
         p += "\n\n【返し方】\n答えはアプリに貼り付けて取り込みます。説明は短くし、最後に JSON を1つだけ返してください。"
         if let tag {
             // v5.0.97: 受付番号(写真を正しい答えに結び付ける)
@@ -2124,7 +1939,8 @@ final class ClaudeAutoCenter {
         hasJob = true
         let kind: ReadKind = picked.count == 1 ? picked[0].kind : .bent
         let base = Prompts.chatPrompt(tapTable: store.settings.tapDrills, kind: kind, burring: store.settings.burringDrillsValue)
-        let text = Prompts.batchPrompt(base: base, drawings: assign) + Prompts.copyNotice   // v5.0.96
+        let lessons = Lessons.promptBlock()   // v5.1.0: お手本
+        let text = Prompts.batchPrompt(base: base + (lessons.isEmpty ? "" : "\n\n" + lessons), drawings: assign) + Prompts.copyNotice   // v5.0.96
         UIPasteboard.general.string = text
         ClaudeAuto.sentChangeCount = UIPasteboard.general.changeCount   // v5.0.100
         ReadQueue.shared.markSentToClaude(batchJobIDs)
@@ -2179,7 +1995,6 @@ final class ClaudeAutoCenter {
                 rec.imageFiles = job.images.compactMap { store.storeImage($0) }
                 rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)
                 store.upsert(rec)
-                PlanStore.shared.countNewDrawing()
                 ReadQueue.shared.finishFromClaude(jobID, resultID: rec.id, drawingNumber: rec.drawingNumber, title: rec.title)
                 used.insert(jobID)
                 made += 1
@@ -2234,7 +2049,6 @@ final class ClaudeAutoCenter {
             if let job = ClaudeAuto.pendingJob { rec.imageFiles = job.imageFiles }
             rec.aiSummary = Lessons.snapshot(rec, settings: store.settings)
             store.upsert(rec)
-            PlanStore.shared.countNewDrawing()
             ClaudeAuto.pendingJob = nil
             hasJob = hasBatch
             isError = false

@@ -15,11 +15,11 @@ enum ClaudeError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noAPIKey: return "APIキーが設定されていません(設定タブで入力してください)"
+        case .noAPIKey: return "「Claudeで読む」をお使いください"
         case .http(let code, let msg):
             switch code {
-            case 401: return "APIキーが正しくありません(401)"
-            case 403: return "このAPIキーでは使えません(403): \(msg)"
+            case 401: return "読み取れませんでした(401)"
+            case 403: return "読み取れませんでした(403): \(msg)"
             case 413: return "画像が大きすぎます(413)。写真の枚数を減らしてください"
             case 429: return "利用制限に達しました(429)。少し待ってから再実行してください"
             case 529: return "AIが混み合っています(529)。少し待ってから再実行してください"
@@ -86,7 +86,7 @@ final class DisableThinkingParamSwitch: @unchecked Sendable {
     }
 }
 
-/// 「考える機能(thinking)」がこのAPIキー・モデルで使えないと分かったら、以後は使わない
+/// 「考える機能(thinking)」がこのモデルで使えないと分かったら、以後は使わない
 final class ThinkingSwitch: @unchecked Sendable {
     static let shared = ThinkingSwitch()
     private let lock = NSLock()
@@ -195,10 +195,9 @@ struct ClaudeClient {
             ]
             // v4.4.2: 考える量(thinking / output_config)
             for (k, v) in tf.fields { body[k] = v }
-            // v5.0.0: 無料体験のときは中継サーバーへ送る(作者のキーは中継サーバーの中だけ)
-            var req = URLRequest(url: AIEndpoint.messagesURL(apiKey: apiKey))
+            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
-            AIEndpoint.authorize(&req, apiKey: apiKey)
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -747,126 +746,6 @@ enum AIProvider: String, CaseIterable, Identifiable {
     var label: String { self == .claude ? "Claude" : "Google Gemini(安い・速い)" }
 }
 
-/// Gemini に図面の写真と指示文(sheetmaster-1)を送り、答えの JSON の文字列を受け取る。
-///  答えは responseMimeType = application/json で、JSON だけが返る(前置きの文章が付かない)
-struct GeminiReader {
-    let apiKey: String
-    let model: String
-    /// v4.3.1: 考える量("low" 速い / "medium" 標準 / "high" 丁寧)
-    var effort: String = "medium"
-
-    private static let session: URLSession = {
-        let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 300
-        c.timeoutIntervalForResource = 900
-        return URLSession(configuration: c)
-    }()
-
-    func read(images: [PreparedImage], prompt: String) async throws -> String {
-        guard !apiKey.isEmpty else { throw ClaudeError.noAPIKey }
-        var parts: [[String: Any]] = []
-        for img in images {
-            parts.append(["text": "【\(img.label)】"])
-            parts.append(["inline_data": ["mime_type": "image/jpeg", "data": img.jpeg.base64EncodedString()]])
-        }
-        parts.append(["text": prompt])
-
-        func body(withThinking: Bool) -> [String: Any] {
-            // v4.3.1: 考える分も上限に含まれるので、上限を大きめにする(料金は実際に使った分だけ)
-            var gen: [String: Any] = ["responseMimeType": "application/json", "maxOutputTokens": 32768, "temperature": 0.2]
-            if withThinking {
-                // 考える量(モデルの世代で書き方が違う)
-                // v4.3.3: 考えている途中の要約も流してもらう(includeThoughts)。
-                //  考えている間も通信にデータが流れ続けるので、無言で切られない(要約は答えには使わない)
-                if model.contains("gemini-3") {
-                    gen["thinkingConfig"] = ["thinkingLevel": effort, "includeThoughts": effort != "low"] as [String: Any]
-                } else if model.contains("2.5") {
-                    let budget = effort == "low" ? 0 : (effort == "high" ? 8192 : 2048)
-                    gen["thinkingConfig"] = ["thinkingBudget": budget, "includeThoughts": budget > 0] as [String: Any]
-                }
-            }
-            return ["contents": [["role": "user", "parts": parts]], "generationConfig": gen]
-        }
-
-        // v4.3.2: 少しずつ受け取る(ストリーミング)。4.3.1 までは答えが全部できるまで通信が無言になり、
-        //  考える量を増やすと待ちが長くなって「ネットワーク接続が切れました」になっていた。
-        //  それでも通信が切れたときは、1回だけ自動で送り直す
-        var useThinkingConfig = true
-        var networkRetried = false
-        var attempts = 0
-        while attempts < 4 {
-            attempts += 1
-            guard let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):streamGenerateContent?alt=sse") else {
-                throw ClaudeError.noToolResult("Gemini のモデル名が正しくありません: \(model)")
-            }
-            var req = URLRequest(url: url)
-            req.httpMethod = "POST"
-            req.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-            req.setValue("application/json", forHTTPHeaderField: "content-type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body(withThinking: useThinkingConfig))
-            do {
-                let (bytes, resp) = try await Self.session.bytes(for: req)
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                if code != 200 {
-                    var buf = Data()
-                    for try await b in bytes { buf.append(b); if buf.count > 20000 { break } }
-                    let obj = ((try? JSONSerialization.jsonObject(with: buf)) as? [String: Any])
-                        ?? (((try? JSONSerialization.jsonObject(with: buf)) as? [[String: Any]])?.first ?? [:])
-                    let err = obj["error"] as? [String: Any]
-                    let msg = (err?["message"] as? String) ?? (String(data: buf.prefix(300), encoding: .utf8) ?? "")
-                    // 考える量の指定に対応していないモデルなら、指定を外してすぐ送り直す
-                    if code == 400, useThinkingConfig, msg.lowercased().contains("think") {
-                        useThinkingConfig = false
-                        continue
-                    }
-                    throw ClaudeError.http(code, "Gemini: " + msg)
-                }
-                var text = ""
-                var finish = ""
-                var usage: [String: Any]? = nil
-                for try await line in bytes.lines {
-                    guard line.hasPrefix("data:") else { continue }
-                    let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-                    guard let d = payload.data(using: .utf8),
-                          let ev = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
-                    if let u = ev["usageMetadata"] as? [String: Any] { usage = u }
-                    let cands = ev["candidates"] as? [[String: Any]] ?? []
-                    if let f = cands.first?["finishReason"] as? String, !f.isEmpty { finish = f }
-                    let content = cands.first?["content"] as? [String: Any] ?? [:]
-                    let ps = content["parts"] as? [[String: Any]] ?? []
-                    for p in ps where (p["thought"] as? Bool) != true {
-                        if let t = p["text"] as? String { text += t }
-                    }
-                }
-                // 費用の記録(図面ごと・日ごと)
-                if let u = usage {
-                    var cu = CallUsage()
-                    cu.input = (u["promptTokenCount"] as? NSNumber)?.intValue ?? 0
-                    cu.output = ((u["candidatesTokenCount"] as? NSNumber)?.intValue ?? 0)
-                        + ((u["thoughtsTokenCount"] as? NSNumber)?.intValue ?? 0)
-                    CostLedger.shared.record(cu, model: model)
-                }
-                if finish == "MAX_TOKENS" { throw ClaudeError.truncated }
-                if text.isEmpty {
-                    if finish == "SAFETY" || finish == "PROHIBITED_CONTENT" { throw ClaudeError.refused }
-                    throw ClaudeError.noToolResult("Gemini の答えが空でした(\(finish))")
-                }
-                return text
-            } catch let e as ClaudeError {
-                throw e
-            } catch {
-                if (error as? URLError)?.code == .cancelled || error is CancellationError { throw error }
-                if !networkRetried {
-                    networkRetried = true
-                    try await Task.sleep(nanoseconds: 2_000_000_000)
-                    continue
-                }
-                throw ClaudeError.network(error.localizedDescription)
-            }
-        }
-        throw ClaudeError.network("Gemini に送れませんでした")
-    }
-}
 
 // MARK: - v4.4.0 ツールも考える機能も使わず、JSON の文章だけを受け取る(初期の版と同じ速い送り方)
 
@@ -888,10 +767,9 @@ extension ClaudeClient {
             let tf = Self.thinkingFields(model: model, level: ThinkLevel.from(budget: thinkingBudget),
                                          dropThinking: dropThinking, dropEffort: dropEffort)
             for (k, v) in tf.fields { body[k] = v }
-            // v5.0.0: 無料体験のときは中継サーバーへ送る(作者のキーは中継サーバーの中だけ)
-            var req = URLRequest(url: AIEndpoint.messagesURL(apiKey: apiKey))
+            var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
             req.httpMethod = "POST"
-            AIEndpoint.authorize(&req, apiKey: apiKey)
+            req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             req.setValue("application/json", forHTTPHeaderField: "content-type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)

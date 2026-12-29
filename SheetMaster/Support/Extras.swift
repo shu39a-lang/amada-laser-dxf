@@ -694,7 +694,6 @@ enum Backup {
             if skipped > 0 { s += "\nすでにある図面 \(skipped)件は、そのままにしました。" }
             if files > 0 { s += "\n写真・DXFなど \(files)個のファイルを戻しました。" }
             if settings { s += "\n設定(控除表・下穴表・メールの送り先など)もバックアップの内容に戻しました。" }
-            s += "\nAPIキーは安全のためバックアップに入れていません。必要なら設定で入れ直してください。"
             return s
         }
     }
@@ -933,7 +932,6 @@ final class ReadQueue {
             }
             store.upsert(result)
             CostLedger.shared.addSeconds(Date().timeIntervalSince(started), for: result.id)
-            PlanStore.shared.countNewDrawing()
             let title = [result.drawingNumber, result.title].filter { !$0.isEmpty }.joined(separator: " ")
             update(jobID) {
                 $0.status = .done
@@ -1038,13 +1036,11 @@ enum SupportMail {
 }
 
 
-// MARK: - v5.0.88 アプリ内のAI(API)で読むか
+// MARK: - v5.1.0 読み方は「Claude のアプリで読む」だけ
 
-/// 初期値はオフ。オフのときは、すべて Claude のアプリ(利用者の月額プラン)で読む。AI代はかからない。
-/// オンのときだけ、今までどおり APIキー・中継サーバーで読む(費用がかかる)。設定の画面で切り替える
+/// アプリの中で直接読む方法は外した。残っている部品が切り替えを見ても、必ずオフになる
 enum InAppAI {
-    static let key = "inAppAIOn"
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: key) }
+    static var isOn: Bool { false }
 }
 
 // MARK: - v5.0.96 ペーストの確認(iPhoneの「ペーストを許可」)をなくす設定の案内

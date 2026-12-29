@@ -875,7 +875,7 @@ struct InventoryReviewView: View {
         // v5.0.0: AIで読むときだけ、自分のキーか無料体験の受付を用意する
         let reader: DrawingReader
         do {
-            let key = needsAI ? (try await AIAccess.claudeKey(store)) : store.apiKey
+            let key = needsAI ? (try await AIAccess.claudeKey(store)) : ""
             reader = DrawingReader(apiKey: key, settings: store.settings)
         } catch {
             errorText = error.localizedDescription
@@ -1264,26 +1264,6 @@ struct AICostLine: View {
 
     // v5.0.99: 金額の表示はアプリから外した(呼ばれても何も出さない)
     var body: some View { EmptyView() }
-    @ViewBuilder var oldBody: some View {
-        let _ = CostBoard.shared.version   // 費用が増えたら表示し直す
-        if let e = CostLedger.shared.entry(drawingID), e.usd > 0 {
-            if compact {
-                Text("AI費用 " + CostLedger.text(e.usd))
-                    .font(.caption2).foregroundStyle(.secondary)
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: "yensign.circle")
-                    Text("この図面のAI費用 " + CostLedger.text(e.usd))
-                    // v4.3.4: 答えの長さ(出力トークン)も出す。高くなった原因が分かるように
-                    // v4.4.7: 読み取りにかかった時間も出す
-                    Text("(AIに\(e.calls)回・答え\(e.outputTokens)トークン" + (e.seconds.map { "・" + CostLedger.timeText($0) } ?? "") + ")")
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-                .font(.footnote)
-                .foregroundStyle(.white)
-            }
-        }
-    }
 }
 
 /// v4.1: 平板・曲げ板で読んだ図面を、別の種類で読み直す
