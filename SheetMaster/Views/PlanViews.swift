@@ -45,7 +45,7 @@ struct PlanView: View {
         Section {
             Label(plan.statusText, systemImage: plan.isSubscribed ? "checkmark.seal.fill" : "gift.fill")
                 .font(.headline)
-            if let e = plan.expiresAt, plan.isSubscribed {
+            if let e = plan.expiresAt, plan.isSubscribed, plan.willRenew {
                 Text(plan.inTrial
                      ? "無料のお試しは \(Self.dateText(e)) までです。その24時間前までに解約すれば、料金はかかりません。"
                      : "次の更新日: \(Self.dateText(e))")
@@ -133,7 +133,8 @@ struct PlanView: View {
             if plan.trialAvailable {
                 Text("1. 月額か年額のプランを選んで申し込みます。最初の\(PlanConfig.trialText)は無料です。")
                 Text("2. \(PlanConfig.trialText)のあいだ、すべての機能を件数の制限なく使えます。")
-                Text("3. 合わなければ、お試しが終わる24時間前までに解約します。料金はかかりません。")
+                Text("3. お試しが終わる2日前に、通知でお知らせします(通知を許可した場合)。")
+                Text("4. 合わなければ、お試しが終わる24時間前までに解約します。料金はかかりません。")
             }
             Text("プランがなくても、「見本で試す」と、前に作った図面を見る・直す・DXFを作る・メールで送ることは、いつでもできます。")
         } header: {
@@ -181,8 +182,14 @@ struct PlanBanner: View {
     @Binding var showPlan: Bool
     private var plan: PlanStore { PlanStore.shared }
 
+    /// 申し込み前と、お試しが終わる2日前から出す(通知を許可していない人にも分かるように)
+    private var visible: Bool {
+        if !plan.isSubscribed { return true }
+        return plan.willRenew && (plan.trialDaysLeft ?? 99) <= TrialReminder.daysBefore
+    }
+
     var body: some View {
-        if !plan.isSubscribed {
+        if visible {
             Button { showPlan = true } label: {
                 HStack(spacing: 8) {
                     Image(systemName: plan.trialAvailable ? "gift.fill" : "creditcard.fill")
@@ -199,6 +206,144 @@ struct PlanBanner: View {
     }
 }
 
+
+// MARK: - v5.1.1 はじめての案内(初めて開いたときに1回だけ。「使い方」からもう一度見られる)
+
+@MainActor
+@Observable
+final class FirstGuide {
+    static let shared = FirstGuide()
+    nonisolated static let doneKey = "firstGuideDone"
+    /// 案内の「見本で試す」が押された(最初の画面が受け取って、見本の画面を開く)
+    var wantsSample = false
+}
+
+struct FirstGuideHost: ViewModifier {
+    @AppStorage(FirstGuide.doneKey) private var done = false
+
+    func body(content: Content) -> some View {
+        content.fullScreenCover(isPresented: Binding(get: { !done }, set: { if !$0 { done = true } })) {
+            FirstGuideView(allowsSample: true) { sample in
+                done = true
+                guard sample else { return }
+                Task { @MainActor in
+                    // 案内が閉じきってから、見本の画面を開く(すぐ開くと出ないことがある)
+                    try? await Task.sleep(nanoseconds: 700_000_000)
+                    FirstGuide.shared.wantsSample = true
+                }
+            }
+        }
+    }
+}
+
+struct FirstGuideView: View {
+    var allowsSample = true
+    /// 閉じるとき。true = 見本で試す
+    let onClose: (Bool) -> Void
+    @State private var page = 0
+
+    private static let claudeURL = URL(string: "https://apps.apple.com/jp/app/claude-by-anthropic/id6473753684")!
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button(allowsSample ? "とばす" : "閉じる") { onClose(false) }
+                    .font(.subheadline.bold())
+                    .foregroundStyle(Theme.goldText)
+                    .padding(16)
+            }
+            TabView(selection: $page) {
+                first.tag(0)
+                claude.tag(1)
+                steps.tag(2)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .always))
+            bottom
+        }
+        .background(Theme.backdrop.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    private var first: some View {
+        guidePage(icon: "camera.viewfinder", title: "図面の写真から\nDXFを作ります") {
+            guideText("板金の図面を撮ると、寸法を読み取って、レーザー加工機で使うDXFファイルにします。")
+            guideText("曲げのある板は、曲げ控除表を使って展開した形にします。")
+        }
+    }
+
+    private var claude: some View {
+        guidePage(icon: "sparkles", title: "Claude のアプリを\n用意します") {
+            guideText("図面は「Claude」というAIのアプリで読みます。iPhone に入れて、ログインしておいてください。")
+            guideText("無料の登録でも読めます。続けて読める回数には、Claude 側の上限があります。")
+            Link(destination: Self.claudeURL) {
+                Label("App Store で Claude を開く", systemImage: "arrow.down.app.fill")
+                    .goldWideButton()
+            }
+            .padding(.top, 8)
+        }
+    }
+
+    private var steps: some View {
+        guidePage(icon: "list.number", title: "使い方は4つです") {
+            stepLine(1, "図面を撮る")
+            stepLine(2, "「Claudeで読む」を押して、Claude に送る")
+            stepLine(3, "答えをコピーして、SHEET MASTER に戻る")
+            stepLine(4, "図面と見比べて、DXFを作る")
+            guideText("見本の図面なら、申し込みの前でも試せます。")
+        }
+    }
+
+    private var bottom: some View {
+        VStack(spacing: 12) {
+            if page < 2 {
+                Button { withAnimation { page += 1 } } label: { Text("次へ").goldWideButton() }
+                    .buttonStyle(.smPress)
+            } else {
+                if allowsSample {
+                    Button { onClose(true) } label: { Text("見本で試す").goldWideButton() }
+                        .buttonStyle(.smPress)
+                }
+                Button(allowsSample ? "自分の図面ではじめる" : "閉じる") { onClose(false) }
+                    .font(.headline)
+                    .foregroundStyle(Theme.goldText)
+                    .padding(.vertical, 6)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(.bottom, 20)
+    }
+
+    private func guidePage<C: View>(icon: String, title: String, @ViewBuilder content: () -> C) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Image(systemName: icon)
+                    .font(.system(size: 60, weight: .light))
+                    .foregroundStyle(Theme.goldGradient)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 20)
+                Text(title)
+                    .font(.system(.title, design: .serif).weight(.heavy))
+                    .foregroundStyle(Theme.goldLight)
+                content()
+            }
+            .padding(.horizontal, 28)
+            .padding(.bottom, 50)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func guideText(_ t: String) -> some View {
+        Text(t).font(.body).foregroundStyle(.white.opacity(0.92)).lineSpacing(5)
+    }
+
+    private func stepLine(_ n: Int, _ t: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text("\(n)").font(.title2.bold()).foregroundStyle(Theme.gold)
+            Text(t).font(.body.bold()).foregroundStyle(.white)
+        }
+    }
+}
 
 // MARK: - v5.0.11 利用規約・プライバシーポリシー(日本語。アプリの中で表示)
 
@@ -247,9 +392,10 @@ enum LegalText {
         ("2. Claude のアプリへの受け渡し", "「Claudeで読む」を押すと、図面の写真と読み取りの指示を、iPhone の共有の画面で「Claude」のアプリ(Anthropic, PBC)に渡します。渡す先を選んで送信するのは利用者です。本アプリや作者が、図面をほかのサーバーに送ることはありません。\n・読み取りの指示には、前提の欄に書いた内容と、「お手本」がオンのときは、前に直した所の記録(会社名・図番・直した寸法など)が入ります。お手本は設定でオフにできます。\nClaude での情報の扱いは、Anthropic のプライバシーポリシーをご覧ください。"),
         ("3. コピーした文字の読み取り", "Claude の答えを取り込むため、コピーした文字を読みます。「ペースト」を押したときと、Claude に図面を送ったあと本アプリに戻ったときだけ読み、作者には送りません。"),
         ("4. 購入", "プランの購入・支払いは Apple の App Store で行われ、作者がクレジットカードなどの支払い情報を受け取ることはありません。"),
-        ("5. 広告・追跡", "本アプリは広告を表示せず、他社のアプリやウェブサイトをまたいで利用者を追跡しません。"),
-        ("6. メール", "DXFをメールで送る機能は、iPhone の「メール」アプリの作成画面を開くだけで、送信は利用者が行います。作者がメールの内容を受け取ることはありません。"),
-        ("7. 改定", "このポリシーを変えるときは、本アプリまたはこのページでお知らせします。"),
+        ("5. 通知", "許可いただいた場合、無料のお試しが終わる前に iPhone の通知でお知らせします。通知は iPhone の中で予約し、そのために情報を外に送ることはありません。"),
+        ("6. 広告・追跡", "本アプリは広告を表示せず、他社のアプリやウェブサイトをまたいで利用者を追跡しません。"),
+        ("7. メール", "DXFをメールで送る機能は、iPhone の「メール」アプリの作成画面を開くだけで、送信は利用者が行います。作者がメールの内容を受け取ることはありません。"),
+        ("8. 改定", "このポリシーを変えるときは、本アプリまたはこのページでお知らせします。"),
         ("お問い合わせ", "App Store の本アプリのページにある「Appサポート」からお願いします。\n\n制定日: 2026年12月2日\n改定日: 2026年12月29日"),
     ]
 }

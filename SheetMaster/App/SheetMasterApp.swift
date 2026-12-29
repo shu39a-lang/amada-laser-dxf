@@ -26,8 +26,14 @@ struct SheetMasterApp: App {
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         NavigationStack { HomeView() }
+            .modifier(FirstGuideHost())   // v5.1.1: はじめての案内
+            // v5.1.1: 戻ってきたときに、プランの状態(解約・期限切れ)を確かめ直す
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await PlanStore.shared.refresh() } }
+            }
             .modifier(PasteGuideHost())   // v5.0.96: ペーストの確認をなくす設定の案内
     }
 }

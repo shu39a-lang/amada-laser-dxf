@@ -770,6 +770,12 @@ struct HomeSampleAndCost: View {
             .buttonStyle(.smRaised)
             .disabled(disabled)
         }
+        // v5.1.1: はじめての案内の「見本で試す」から開く
+        .onChange(of: FirstGuide.shared.wantsSample) { _, want in
+            guard want else { return }
+            FirstGuide.shared.wantsSample = false
+            showSample = true
+        }
     }
 }
 

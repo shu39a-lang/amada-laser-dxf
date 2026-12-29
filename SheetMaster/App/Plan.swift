@@ -1,6 +1,7 @@
 import Foundation
 import StoreKit
 import Observation
+import UserNotifications
 
 // MARK: - v5.1.0 料金プラン(1週間の無料お試し → 月額・年額)
 //
@@ -37,6 +38,8 @@ final class PlanStore {
     var inTrial = false
     /// 今の期間が終わる日(お試し中は、お試しが終わる日)
     var expiresAt: Date?
+    /// 次も自動で更新されるか(解約の手続きをすると false)
+    var willRenew = true
     /// お試しをまだ使っていないか(App Store の答え。分かるまでは使っていないとみなす)
     var trialAvailable = true
     var productsError: String?
@@ -60,6 +63,7 @@ final class PlanStore {
     }
 
     var statusText: String {
+        if isSubscribed, !willRenew, let e = expiresAt { return "解約済み(\(Self.dateText(e))まで使えます)" }
         if inTrial {
             guard let d = trialDaysLeft else { return "無料お試し中" }
             return d == 0 ? "無料お試し中(今日まで)" : "無料お試し中(あと\(d)日)"
@@ -130,9 +134,25 @@ final class PlanStore {
         activeProductID = active?.productID
         expiresAt = active?.expirationDate
         inTrial = active?.offerType == .introductory
+        var renew = true
+        if let g = active?.subscriptionGroupID, let list = try? await Product.SubscriptionInfo.status(for: g) {
+            for st in list {
+                guard case .verified(let r) = st.renewalInfo, r.currentProductID == active?.productID else { continue }
+                renew = r.willAutoRenew
+            }
+        }
+        willRenew = renew
         isSubscribed = active != nil
         checked = true
         if isSubscribed { trialAvailable = false }
+        await TrialReminder.update(endsAt: inTrial && willRenew ? expiresAt : nil)
+    }
+
+    nonisolated static func dateText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "ja_JP")
+        f.dateFormat = "M月d日"
+        return f.string(from: d)
     }
 
     /// 購入する。うまくいかなかったときは理由を返す(取り消しは nil)
@@ -144,6 +164,7 @@ final class PlanStore {
             case .success(let verification):
                 guard case .verified(let t) = verification else { return "購入を確かめられませんでした。「購入を復元」を押してください" }
                 await t.finish()
+                await TrialReminder.askPermission()
                 await refresh()
                 return nil
             case .userCancelled:
@@ -167,6 +188,34 @@ final class PlanStore {
         } catch {
             return "復元できませんでした(\(error.localizedDescription))"
         }
+    }
+}
+
+// MARK: - v5.1.1 お試しが終わる前のお知らせ
+
+/// お試しが終わる2日前に、iPhone の通知で1回だけ知らせる(アプリを開いていなくても届く。どこにも送信しない)
+enum TrialReminder {
+    static let daysBefore = 2
+    private static let id = "trialEnd"
+
+    /// 申し込んだ直後に、通知の許可を聞く(許可しなくても使える。その場合は最初の画面の帯で知らせる)
+    static func askPermission() async {
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+    }
+
+    /// お試しが終わる日に合わせて予約し直す。お試し中でない・解約済みのときは予約を消す
+    @MainActor static func update(endsAt: Date?) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        guard let end = endsAt,
+              let day = Calendar.current.date(byAdding: .day, value: -daysBefore, to: end), day > Date() else { return }
+        let c = UNMutableNotificationContent()
+        c.title = "無料のお試しは \(PlanStore.dateText(end)) に終わります"
+        c.body = "続けてお使いになる場合は、手続きはいりません(料金がかかります)。続けない場合は、終わる24時間前までに解約してください。すでに解約したかたは、そのままで大丈夫です。"
+        c.sound = .default
+        let when = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: day)
+        let trigger = UNCalendarNotificationTrigger(dateMatching: when, repeats: false)
+        try? await center.add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
 }
 

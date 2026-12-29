@@ -1012,6 +1012,7 @@ struct SpinningGear: View {
 
 struct HelpView: View {
     @Environment(\.dismiss) private var dismiss
+    @State private var showGuide = false   // v5.1.1
 
     private struct Topic: Identifiable {
         let id = UUID()
@@ -1133,6 +1134,11 @@ struct HelpView: View {
 
     var body: some View {
         List {
+            Section {
+                Button { showGuide = true } label: {
+                    Label("はじめての案内を見る", systemImage: "hand.wave.fill").font(.headline)
+                }
+            }
             ForEach(topics) { t in
                 Section {
                     ForEach(Array(t.items.enumerated()), id: \.offset) { pair in
@@ -1150,6 +1156,7 @@ struct HelpView: View {
             // v5.0.19: 「会社のパソコンへの送り方」は上の「データを送るときの注意」にまとめ、バージョンは設定の画面だけにした
         }
         .smScreen()
+        .fullScreenCover(isPresented: $showGuide) { FirstGuideView(allowsSample: false) { _ in showGuide = false } }
         .navigationTitle("使い方")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
